@@ -10,6 +10,7 @@ import { bus } from "./repo.js";
 import * as canales from "./canales.js";
 import { emailDePortalDeEjemplo, esEmailDePortal, leerEmailPortal } from "./portal.js";
 import { esquemaComercial, esquemaConfig, esquemaInmueble } from "./validacion.js";
+import { normalizarEmailEntrante } from "./emailEntrante.js";
 import { filasAInmuebles, inmueblesACsv } from "./importar.js";
 import type { Lead, Rol } from "./tipos.js";
 
@@ -61,13 +62,23 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
   // Email entrante: cada agencia tiene su URL secreta (o su dirección <token>@dominio en el proveedor)
   app.post(
     "/webhooks/email/:token",
+    express.urlencoded({ extended: false, limit: "3mb" }), // Mailgun envía un formulario
     a(async (req, res) => {
       const ag = await agencias.porEmailToken(String(req.params.token));
       if (!ag) return res.sendStatus(404);
-      const { from, fromName, subject = "", text = "" } = req.body ?? {};
-      if (!from) return res.status(400).json({ error: "Falta from" });
+      const e = normalizarEmailEntrante(req.body);
+      if (!e) return res.status(400).json({ error: "No se reconoce el remitente del email" });
+      // Los avisos de portales se leen del cuerpo entero (también si llegan reenviados)
+      if (esEmailDePortal(e.asunto, e.completo)) {
+        res.sendStatus(202);
+        motor.recibirLeadPortal(ag.id, leerEmailPortal(e.asunto, e.completo, e.de), { asunto: e.asunto, texto: e.completo }).catch((x) => console.error("[email]", x));
+        return;
+      }
+      // Rebotes y respuestas automáticas no se contestan: evita bucles entre contestadores
+      if (e.automatico) return res.status(202).json({ ignorado: "respuesta automática" });
+      if (!e.texto) return res.status(202).json({ ignorado: "sin texto" });
       res.sendStatus(202);
-      entradaEmail(ag.id, { de: from, nombre: fromName, asunto: subject, texto: text }).catch((e) => console.error("[email]", e));
+      motor.recibirEmail(ag.id, { de: e.de, nombre: e.nombre, asunto: e.asunto, texto: e.texto }).catch((x) => console.error("[email]", x));
     }),
   );
 
