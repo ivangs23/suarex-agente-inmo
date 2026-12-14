@@ -1,0 +1,106 @@
+import crypto from "node:crypto";
+import nodemailer, { type Transporter } from "nodemailer";
+import { entorno } from "./config.js";
+import { normalizarTelefono } from "./store.js";
+
+/**
+ * Envío real por WhatsApp Cloud API, email (SMTP) y webhook de CRM.
+ * Si no hay credenciales en el entorno, no se envía nada fuera: la demo
+ * muestra los mensajes en el simulador.
+ */
+
+export async function whatsappTexto(telefono: string, texto: string) {
+  if (!entorno.whatsapp.activo) return { simulado: true };
+  return graph({
+    messaging_product: "whatsapp",
+    to: normalizarTelefono(telefono),
+    type: "text",
+    text: { body: texto, preview_url: false },
+  });
+}
+
+export async function whatsappPlantilla(telefono: string, nombre: string, parametros: string[]) {
+  if (!entorno.whatsapp.activo) return { simulado: true };
+  return graph({
+    messaging_product: "whatsapp",
+    to: normalizarTelefono(telefono),
+    type: "template",
+    template: {
+      name: nombre,
+      language: { code: entorno.whatsapp.idiomaPlantillas },
+      components: [{ type: "body", parameters: parametros.map((p) => ({ type: "text", text: p })) }],
+    },
+  });
+}
+
+async function graph(cuerpo: unknown) {
+  const w = entorno.whatsapp;
+  const r = await fetch(`https://graph.facebook.com/${w.apiVersion}/${w.phoneNumberId}/messages`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${w.token}`, "Content-Type": "application/json" },
+    body: JSON.stringify(cuerpo),
+  });
+  if (!r.ok) throw new Error(`WhatsApp API ${r.status}: ${await r.text()}`);
+  return r.json();
+}
+
+/** Comprueba la firma X-Hub-Signature-256 que Meta añade a cada webhook. */
+export function firmaWhatsAppValida(cuerpoCrudo: Buffer, firma: string | undefined, secreto = entorno.whatsapp.appSecret): boolean {
+  if (!secreto) return true; // sin secreto configurado (solo desarrollo)
+  if (!firma?.startsWith("sha256=")) return false;
+  const esperada = crypto.createHmac("sha256", secreto).update(cuerpoCrudo).digest("hex");
+  const a = Buffer.from(firma.slice(7));
+  const b = Buffer.from(esperada);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+/** Extrae los mensajes de texto entrantes del payload del webhook de WhatsApp Cloud API. */
+export function mensajesWhatsApp(payload: any): { telefono: string; nombre?: string; texto: string; idMeta: string }[] {
+  const res: { telefono: string; nombre?: string; texto: string; idMeta: string }[] = [];
+  for (const entry of payload?.entry ?? []) {
+    for (const change of entry?.changes ?? []) {
+      const v = change?.value;
+      const nombres = new Map<string, string>((v?.contacts ?? []).map((c: any) => [c.wa_id, c.profile?.name]));
+      for (const m of v?.messages ?? []) {
+        let texto: string | undefined;
+        if (m.type === "text") texto = m.text?.body;
+        else if (m.type === "button") texto = m.button?.text;
+        else if (m.type === "interactive") texto = m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title;
+        else texto = `[El contacto ha enviado un mensaje de tipo ${m.type} que no se puede leer automáticamente]`;
+        if (texto) res.push({ telefono: m.from, nombre: nombres.get(m.from), texto, idMeta: m.id });
+      }
+    }
+  }
+  return res;
+}
+
+let transporte: Transporter | null = null;
+
+export async function enviarEmail(para: string, asunto: string, texto: string) {
+  if (!entorno.email.activo) return { simulado: true };
+  transporte ??= nodemailer.createTransport({
+    host: entorno.email.host,
+    port: entorno.email.port,
+    secure: entorno.email.port === 465,
+    auth: entorno.email.user ? { user: entorno.email.user, pass: entorno.email.pass } : undefined,
+  });
+  return transporte.sendMail({ from: entorno.email.from, to: para, subject: asunto, text: texto });
+}
+
+/** Envía cada evento relevante a un webhook (Zapier, Make, n8n o el CRM del cliente). */
+export async function notificarCrm(evento: string, datos: unknown) {
+  if (!entorno.crmWebhookUrl) return;
+  try {
+    await fetch(entorno.crmWebhookUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ evento, datos, en: new Date().toISOString() }),
+    });
+  } catch (err) {
+    console.error("[crm] no se pudo notificar:", (err as Error).message);
+  }
+}
+
+export function rellenarPlantilla(texto: string, parametros: string[]) {
+  return texto.replace(/\{\{(\d+)\}\}/g, (_, n) => parametros[Number(n) - 1] ?? "");
+}

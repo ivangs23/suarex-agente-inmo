@@ -1,0 +1,112 @@
+{
+  "nombre": "Inmobiliaria Brisa Mediterránea",
+  "ciudad": "Valencia",
+  "telefono": "+34 960 000 000",
+  "web": "https://example.com",
+  "politicaPrivacidadUrl": "https://example.com/privacidad",
+  "asistente": {
+    "nombre": "Lucía",
+    "tono": "cercano y profesional, tuteando salvo que el cliente use usted; mensajes cortos, como en WhatsApp",
+    "idioma": "español (responde en el idioma del cliente si escribe en otro)"
+  },
+  "horarioVisitas": {
+    "zonaHoraria": "Europe/Madrid",
+    "duracionMinutos": 45,
+    "dias": {
+      "lunes": [
+        "10:00-14:00",
+        "16:30-19:30"
+      ],
+      "martes": [
+        "10:00-14:00",
+        "16:30-19:30"
+      ],
+      "miercoles": [
+        "10:00-14:00",
+        "16:30-19:30"
+      ],
+      "jueves": [
+        "10:00-14:00",
+        "16:30-19:30"
+      ],
+      "viernes": [
+        "10:00-14:00",
+        "16:30-19:00"
+      ],
+      "sabado": [
+        "10:00-13:30"
+      ],
+      "domingo": []
+    },
+    "antelacionMinimaHoras": 3,
+    "diasVista": 7
+  },
+  "comerciales": [
+    {
+      "id": "marta",
+      "nombre": "Marta Ruiz",
+      "email": "marta@example.com",
+      "telefono": "+34 600 000 001",
+      "zonas": [
+        "Ruzafa",
+        "Ciutat Vella",
+        "Extramurs",
+        "Benimaclet"
+      ]
+    },
+    {
+      "id": "javier",
+      "nombre": "Javier Soler",
+      "email": "javier@example.com",
+      "telefono": "+34 600 000 002",
+      "zonas": [
+        "Campanar",
+        "Patacona",
+        "Malvarrosa",
+        "Cabanyal",
+        "Paterna"
+      ]
+    }
+  ],
+  "cualificacion": [
+    {
+      "id": "operacion",
+      "pregunta": "¿Buscas comprar o alquilar?"
+    },
+    {
+      "id": "presupuesto",
+      "pregunta": "¿Qué presupuesto máximo manejas?"
+    },
+    {
+      "id": "financiacion",
+      "pregunta": "Si es compra: ¿necesitas hipoteca y la tienes ya preaprobada? Si es alquiler: ¿cuántas personas vivirían y cuáles son sus ingresos aproximados?"
+    },
+    {
+      "id": "plazo",
+      "pregunta": "¿Para cuándo lo necesitas?"
+    }
+  ],
+  "seguimientos": {
+    "minutosTrasSilencio": [
+      240,
+      1440,
+      4320
+    ],
+    "plantillaFueraDeVentana": "seguimiento_visita"
+  },
+  "pasarAHumanoSi": [
+    "el cliente pide hablar con una persona",
+    "quiere negociar el precio o hacer una oferta",
+    "preguntas legales, fiscales o de la hipoteca que van más allá de lo básico",
+    "una queja o un cliente molesto",
+    "es un propietario que quiere vender o alquilar su vivienda (captación: muy valioso, avisar ya)"
+  ],
+  "whatsapp": {
+    "primerContactoTrasLeadDePortal": true,
+    "plantillaPrimerContacto": "primer_contacto_lead",
+    "plantillas": {
+      "primer_contacto_lead": "Hola {{1}}, soy Lucía, el asistente automático de Inmobiliaria Brisa Mediterránea. Te acabo de responder por email sobre {{2}}. Si te va mejor, seguimos por aquí. Para dejar de recibir mensajes, responde BAJA.",
+      "seguimiento_visita": "Hola {{1}}, soy Lucía, de Inmobiliaria Brisa Mediterránea. ¿Sigues interesado en {{2}}? Si quieres, te propongo un par de horarios para verlo esta semana."
+    }
+  }
+}

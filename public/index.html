@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect width=%2216%22 height=%2216%22 rx=%224%22 fill=%22%230f766e%22/%3E%3C/svg%3E" />
+<title>Demo · Asistente de leads para inmobiliarias</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --panel: #fff; --ink: #1d2330; --muted: #6b7280; --line: #e5e7eb;
+    --brand: #0f766e; --brand-soft: #e6f4f2; --wa: #dcf8c6; --wa-bg: #efeae2; --hot: #dc2626; --warm: #d97706; --cold: #2563eb;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg); height: 100vh; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 16px; padding: 10px 18px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font-size: 16px; margin: 0; }
+  header h1 small { display: block; font-weight: 400; color: var(--muted); font-size: 12px; }
+  .metricas { display: flex; gap: 8px; margin-left: auto; flex-wrap: wrap; }
+  .metrica { background: var(--bg); border-radius: 8px; padding: 4px 10px; text-align: center; min-width: 88px; }
+  .metrica b { display: block; font-size: 17px; }
+  .metrica span { font-size: 11px; color: var(--muted); }
+  .acciones { display: flex; gap: 6px; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  button.primario { background: var(--brand); color: #fff; border-color: var(--brand); }
+  button:disabled { opacity: .5; cursor: default; }
+  main { flex: 1; display: grid; grid-template-columns: 280px 1fr 340px; min-height: 0; }
+  section { min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--panel); }
+  section h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0; padding: 12px 14px 8px; }
+  .scroll { overflow-y: auto; flex: 1; }
+  .lead { padding: 10px 14px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .lead:hover { background: #fafafa; }
+  .lead.activo { background: var(--brand-soft); }
+  .lead .fila { display: flex; justify-content: space-between; gap: 6px; }
+  .lead .nombre { font-weight: 600; }
+  .lead .prev { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chip { display: inline-block; font-size: 11px; border-radius: 999px; padding: 1px 8px; background: var(--bg); color: var(--muted); }
+  .chip.caliente { background: #fee2e2; color: var(--hot); } .chip.templado { background: #fef3c7; color: var(--warm); } .chip.frio { background: #dbeafe; color: var(--cold); }
+  .chip.humano { background: #fde68a; color: #92400e; } .chip.visita_agendada { background: #d1fae5; color: #065f46; }
+  .vacio { color: var(--muted); padding: 24px 14px; text-align: center; }
+  #chat { background: var(--wa-bg); }
+  #chat-cabecera { padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  #mensajes { padding: 16px 8%; display: flex; flex-direction: column; gap: 8px; }
+  .msg { max-width: 72%; padding: 7px 10px 18px; border-radius: 8px; position: relative; white-space: pre-wrap; box-shadow: 0 1px 1px rgba(0,0,0,.06); }
+  .msg .hora { position: absolute; right: 8px; bottom: 3px; font-size: 10px; color: var(--muted); }
+  .msg.lead { align-self: flex-start; background: #fff; }
+  .msg.agente, .msg.comercial { align-self: flex-end; background: var(--wa); }
+  .msg.comercial { background: #fff3c4; }
+  .msg.sistema { align-self: center; background: #fee2e2; font-size: 12px; }
+  .msg.email { background: #fff; border-left: 3px solid var(--brand); max-width: 80%; }
+  .msg.email.agente { background: #f0fdfa; }
+  .msg .meta { font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+  .msg .plantilla { font-size: 11px; color: #7c3aed; margin-bottom: 4px; }
+  .escribiendo { align-self: flex-end; font-size: 12px; color: var(--muted); font-style: italic; }
+  #composer { display: flex; gap: 8px; padding: 10px 16px; background: var(--panel); border-top: 1px solid var(--line); align-items: center; }
+  #composer textarea { flex: 1; resize: none; font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 8px; height: 40px; }
+  #composer select { font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 6px; }
+  .bloque { padding: 4px 14px 12px; border-bottom: 1px solid var(--line); }
+  .ficha dt { color: var(--muted); font-size: 12px; } .ficha dd { margin: 0 0 6px; }
+  .visita, .aviso { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 6px; font-size: 13px; }
+  .aviso.alta { border-color: #fca5a5; background: #fff7f7; }
+  .aviso .tipo { font-size: 11px; text-transform: uppercase; color: var(--muted); }
+  dialog { border: none; border-radius: 12px; padding: 20px; width: min(480px, 92vw); box-shadow: 0 20px 50px rgba(0,0,0,.2); }
+  dialog label { display: block; font-size: 12px; color: var(--muted); margin-top: 8px; }
+  dialog input, dialog select, dialog textarea { width: 100%; font: inherit; padding: 7px; border: 1px solid var(--line); border-radius: 8px; }
+  dialog textarea { height: 80px; }
+  dialog .botones { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+  .modo { font-size: 11px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="titulo">Asistente de leads<small id="subtitulo">Demo</small></h1>
+  <div class="acciones">
+    <button class="primario" id="btn-portal">Llega un lead de portal</button>
+    <button id="btn-wa">Nuevo WhatsApp</button>
+    <button id="btn-seg" title="Envía ya el siguiente seguimiento a quien no ha contestado">Seguimientos ahora</button>
+    <button id="btn-reset">Reiniciar</button>
+  </div>
+  <div class="metricas" id="metricas"></div>
+</header>
+<main>
+  <section>
+    <h2>Contactos</h2>
+    <div class="scroll" id="leads"></div>
+  </section>
+  <section id="chat">
+    <div id="chat-cabecera"><div><b id="chat-nombre">Elige un contacto</b><div class="modo" id="chat-sub"></div></div><div id="chat-acciones"></div></div>
+    <div class="scroll"><div id="mensajes"></div></div>
+    <div id="composer" hidden>
+      <select id="canal"><option value="whatsapp">WhatsApp</option><option value="email">Email</option></select>
+      <textarea id="texto" placeholder="Escribe como el cliente…"></textarea>
+      <button class="primario" id="enviar">Enviar</button>
+    </div>
+  </section>
+  <section>
+    <h2>Panel del comercial</h2>
+    <div class="scroll">
+      <div class="bloque" id="ficha"><div class="vacio">La ficha del contacto aparece aquí.</div></div>
+      <h2>Agenda de visitas</h2>
+      <div class="bloque" id="agenda"></div>
+      <h2>Avisos</h2>
+      <div class="bloque" id="avisos"></div>
+      <div class="bloque modo" id="modo"></div>
+    </div>
+  </section>
+</main>
+
+<dialog id="dlg-portal">
+  <form method="dialog" id="form-portal">
+    <b>Simular un lead que llega por email desde un portal</b>
+    <label>Escenario</label>
+    <select id="escenario"></select>
+    <label>Portal</label><select name="portal"><option>idealista</option><option>fotocasa</option><option>habitaclia</option><option>pisos.com</option></select>
+    <label>Inmueble</label><select name="ref" id="sel-ref"></select>
+    <label>Nombre</label><input name="nombre" required />
+    <label>Email</label><input name="email" type="email" required />
+    <label>Teléfono</label><input name="telefono" />
+    <label>Mensaje</label><textarea name="mensaje"></textarea>
+    <div class="botones"><button value="cancel" formnovalidate>Cancelar</button><button class="primario" value="ok">Enviar lead</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-wa">
+  <form method="dialog" id="form-wa">
+    <b>Simular un WhatsApp nuevo</b>
+    <label>Nombre de perfil</label><input name="nombre" value="Sergio" />
+    <label>Teléfono</label><input name="telefono" value="+34 611 223 344" required />
+    <label>Mensaje</label><textarea name="texto" required>Hola! He visto en vuestra web el ático de Extramurs. ¿Tiene garaje?</textarea>
+    <div class="botones"><button value="cancel" formnovalidate>Cancelar</button><button class="primario" value="ok">Enviar</button></div>
+  </form>
+</dialog>
+
+<script>
+const ESCENARIOS = [
+  { titulo: "Compra con prisa (Ruzafa)", portal: "idealista", ref: "BM-101", nombre: "Laura Gómez", email: "laura.gomez@example.com", telefono: "612 345 678",
+    mensaje: "Hola, me interesa este piso. ¿Sigue disponible? Me gustaría verlo esta semana si puede ser." },
+  { titulo: "Alquiler con mascota (Benimaclet)", portal: "fotocasa", ref: "BM-201", nombre: "Carlos Martí", email: "carlos.marti@example.com", telefono: "655 112 233",
+    mensaje: "Buenas, somos una pareja con un perro pequeño. ¿Lo admitís? Trabajamos los dos con contrato indefinido." },
+  { titulo: "Piso reservado: proponer alternativas", portal: "idealista", ref: "BM-104", nombre: "Ana Ferrer", email: "ana.ferrer@example.com", telefono: "699 887 766",
+    mensaje: "Hola! Busco algo cerca de la playa para comprar, hasta unos 260.000 €. ¿Se puede visitar?" },
+  { titulo: "Propietario que quiere vender (captación)", portal: "idealista", ref: "BM-105", nombre: "José Navarro", email: "jose.navarro@example.com", telefono: "644 556 677",
+    mensaje: "Tengo un piso parecido en la misma calle y estoy pensando en venderlo. ¿Cuánto podría pedir?" },
+];
+
+const $ = (s) => document.querySelector(s);
+let estado = null;
+let actual = null;
+
+const fmtHora = (iso) => new Date(iso).toLocaleString("es-ES", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const etiquetas = { operacion: "Operación", presupuesto: "Presupuesto", financiacion: "Financiación", plazo: "Plazo", preferencias: "Preferencias" };
+// Negrita al estilo WhatsApp (*texto*) sobre texto ya escapado
+const formato = (s) => esc(s).replace(/\*([^*\n]+)\*/g, "<b>$1</b>");
+const nombreEstado = { nuevo: "nuevo", conversando: "conversando", cualificado: "cualificado", visita_agendada: "visita agendada", humano: "lo lleva un comercial", descartado: "baja" };
+
+async function api(ruta, cuerpo) {
+  const r = await fetch(ruta, cuerpo ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) } : undefined);
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+
+async function cargar() {
+  estado = await api("/api/estado");
+  pintar();
+}
+
+function pintar() {
+  const { agencia, leads, visitas, avisos, metricas, modo } = estado;
+  $("#titulo").innerHTML = `${esc(agencia.nombre)}<small>Asistente de leads «${esc(agencia.asistente)}» · demo de SuarEx Soluciones Digitales</small>`;
+  const t = metricas.respuestaMediaSegundos;
+  $("#metricas").innerHTML = [
+    [metricas.leads, "contactos"],
+    [t === null ? "–" : t < 120 ? `${t} s` : `${Math.round(t / 60)} min`, "1ª respuesta media"],
+    [metricas.cualificados, "cualificados"],
+    [metricas.calientes, "calientes"],
+    [metricas.visitas, "visitas"],
+  ].map(([v, l]) => `<div class="metrica"><b>${v}</b><span>${l}</span></div>`).join("");
+
+  $("#leads").innerHTML = leads.length ? leads.map((l) => {
+    const ult = l.mensajes.at(-1);
+    return `<div class="lead ${l.id === actual ? "activo" : ""}" data-id="${l.id}">
+      <div class="fila"><span class="nombre">${esc(l.nombre ?? l.telefono ?? l.email)}</span><span class="chip">${l.canal === "whatsapp" ? "WhatsApp" : "Email"}</span></div>
+      <div class="prev">${esc(ult?.texto ?? "")}</div>
+      <div class="fila" style="margin-top:4px"><span class="chip ${l.estado}">${nombreEstado[l.estado]}</span>${l.temperatura ? `<span class="chip ${l.temperatura}">${l.temperatura}</span>` : ""}<span class="chip">${esc(l.origen)}</span></div>
+    </div>`;
+  }).join("") : `<div class="vacio">Sin contactos todavía.<br>Pulsa «Llega un lead de portal».</div>`;
+
+  const lead = leads.find((l) => l.id === actual);
+  pintarChat(lead);
+  pintarFicha(lead);
+
+  const ahora = Date.now();
+  const proximas = visitas.filter((v) => Date.parse(v.fin) > ahora).sort((a, b) => a.inicio.localeCompare(b.inicio));
+  $("#agenda").innerHTML = proximas.length ? proximas.map((v) => {
+    const l = leads.find((x) => x.id === v.leadId);
+    const c = agencia.comerciales.find((x) => x.id === v.comercialId);
+    return `<div class="visita"><b>${fmtHora(v.inicio)}</b> · ${esc(v.ref)}<br>${esc(l?.nombre ?? "")} · ${esc(l?.telefono ?? "")}<br><span class="modo">con ${esc(c?.nombre ?? "")}</span></div>`;
+  }).join("") : `<div class="vacio">Sin visitas agendadas.</div>`;
+
+  $("#avisos").innerHTML = avisos.length ? avisos.map((a) => {
+    const c = agencia.comerciales.find((x) => x.id === a.comercialId);
+    const tipo = { resumen: "Resumen", visita: "Visita", humano: "Requiere persona", captacion: "Captación: propietario" }[a.tipo];
+    return `<div class="aviso ${a.urgencia}"><div class="tipo">${tipo}${c ? " · para " + esc(c.nombre) : ""} · ${fmtHora(a.en)}</div>${esc(a.texto)}</div>`;
+  }).join("") : `<div class="vacio">Aquí llegan los avisos al comercial.</div>`;
+
+  $("#modo").innerHTML = `Modelo: ${esc(modo.modelo)} · WhatsApp: ${modo.whatsappReal ? "real" : "simulado"} · Email: ${modo.emailReal ? "real" : "simulado"}`;
+}
+
+function pintarChat(lead) {
+  if (!lead) {
+    $("#chat-nombre").textContent = "Elige un contacto";
+    $("#chat-sub").textContent = "";
+    $("#chat-acciones").innerHTML = "";
+    $("#mensajes").innerHTML = "";
+    $("#composer").hidden = true;
+    return;
+  }
+  $("#chat-nombre").textContent = lead.nombre ?? lead.telefono ?? lead.email;
+  $("#chat-sub").textContent = [lead.telefono, lead.email, "desde " + lead.origen].filter(Boolean).join(" · ");
+  $("#chat-acciones").innerHTML = lead.estado === "humano" ? `<button id="devolver">Devolver al asistente</button>` : "";
+  const msgs = lead.mensajes.map((m) => {
+    const clases = ["msg", m.de, m.canal === "email" ? "email" : ""].join(" ");
+    const quien = { lead: lead.nombre ?? "Cliente", agente: "Asistente", comercial: "Comercial", sistema: "Sistema" }[m.de];
+    const cab = m.canal === "email" ? `<div class="meta">✉ ${esc(quien)}${m.asunto ? " · " + esc(m.asunto) : ""}</div>` : (m.de === "comercial" ? `<div class="meta">Comercial</div>` : "");
+    const pl = m.plantilla ? `<div class="plantilla">Plantilla de WhatsApp aprobada: ${esc(m.plantilla)}</div>` : "";
+    return `<div class="${clases}">${pl}${cab}${formato(m.texto)}<span class="hora">${new Date(m.en).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}</span></div>`;
+  });
+  const ult = lead.mensajes.at(-1);
+  if (ult?.de === "lead" && !["humano", "descartado"].includes(lead.estado)) msgs.push(`<div class="escribiendo">${esc(estado.agencia.asistente)} está escribiendo…</div>`);
+  $("#mensajes").innerHTML = msgs.join("");
+  const sc = $("#mensajes").parentElement;
+  sc.scrollTop = sc.scrollHeight;
+
+  $("#composer").hidden = false;
+  const humano = lead.estado === "humano";
+  $("#canal").hidden = humano;
+  $("#texto").placeholder = humano ? "Responde como comercial…" : "Escribe como el cliente…";
+  if (!humano) $("#canal").value = lead.canal;
+  $("#canal").querySelector('[value="whatsapp"]').disabled = !lead.telefono;
+  $("#canal").querySelector('[value="email"]').disabled = !lead.email;
+}
+
+function pintarFicha(lead) {
+  if (!lead) { $("#ficha").innerHTML = `<div class="vacio">La ficha del contacto aparece aquí.</div>`; return; }
+  const i = estado.inmuebles.find((x) => x.ref === lead.inmuebleRef);
+  const c = estado.agencia.comerciales.find((x) => x.id === lead.comercialId);
+  const cual = Object.entries(lead.cualificacion);
+  $("#ficha").innerHTML = `<dl class="ficha">
+    <dt>Contacto</dt><dd><b>${esc(lead.nombre ?? "–")}</b> ${lead.temperatura ? `<span class="chip ${lead.temperatura}">${lead.temperatura}</span>` : ""}<br>${esc(lead.telefono ?? "")} ${esc(lead.email ?? "")}</dd>
+    <dt>Inmueble</dt><dd>${i ? `${esc(i.ref)} · ${esc(i.titulo)}` : "–"}</dd>
+    <dt>Comercial</dt><dd>${esc(c?.nombre ?? "–")}</dd>
+    ${cual.map(([k, v]) => `<dt>${esc(etiquetas[k] ?? k)}</dt><dd>${esc(v)}</dd>`).join("")}
+    ${lead.notas ? `<dt>Notas</dt><dd>${esc(lead.notas)}</dd>` : ""}
+  </dl>`;
+}
+
+$("#leads").addEventListener("click", (e) => {
+  const el = e.target.closest(".lead");
+  if (el) { actual = el.dataset.id; pintar(); }
+});
+
+$("#chat-acciones").addEventListener("click", async (e) => {
+  if (e.target.id === "devolver") await api(`/api/leads/${actual}/devolver`, {});
+});
+
+async function enviar() {
+  const texto = $("#texto").value.trim();
+  const lead = estado.leads.find((l) => l.id === actual);
+  if (!texto || !lead) return;
+  $("#texto").value = "";
+  if (lead.estado === "humano") return api(`/api/leads/${lead.id}/responder`, { texto });
+  if ($("#canal").value === "whatsapp") await api("/api/sim/whatsapp", { telefono: lead.telefono, nombre: lead.nombre, texto });
+  else await api("/api/sim/email", { de: lead.email, nombre: lead.nombre, asunto: "Re: " + (lead.asuntoEmail ?? "Consulta"), texto });
+}
+$("#enviar").addEventListener("click", enviar);
+$("#texto").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); enviar(); } });
+
+// Lead de portal
+$("#escenario").innerHTML = ESCENARIOS.map((s, i) => `<option value="${i}">${esc(s.titulo)}</option>`).join("");
+function rellenarEscenario(i) {
+  const s = ESCENARIOS[i];
+  const f = $("#form-portal");
+  for (const k of ["portal", "ref", "nombre", "email", "telefono", "mensaje"]) f.elements[k].value = s[k];
+}
+$("#escenario").addEventListener("change", (e) => rellenarEscenario(e.target.value));
+$("#btn-portal").addEventListener("click", () => {
+  $("#sel-ref").innerHTML = estado.inmuebles.map((i) => `<option value="${i.ref}">${i.ref} · ${esc(i.titulo)}${i.estado !== "disponible" ? " (" + i.estado + ")" : ""}</option>`).join("");
+  rellenarEscenario($("#escenario").value || 0);
+  $("#dlg-portal").showModal();
+});
+$("#dlg-portal").addEventListener("close", async () => {
+  if ($("#dlg-portal").returnValue !== "ok") return;
+  const datos = Object.fromEntries(new FormData($("#form-portal")));
+  const { leadId } = await api("/api/sim/portal", datos).catch((e) => (alert(e.message), {}));
+  if (leadId) { actual = leadId; cargar(); }
+});
+
+$("#btn-wa").addEventListener("click", () => $("#dlg-wa").showModal());
+$("#dlg-wa").addEventListener("close", async () => {
+  if ($("#dlg-wa").returnValue !== "ok") return;
+  const datos = Object.fromEntries(new FormData($("#form-wa")));
+  const { leadId } = await api("/api/sim/whatsapp", datos);
+  actual = leadId;
+  cargar();
+});
+
+$("#btn-seg").addEventListener("click", async (e) => {
+  e.target.disabled = true;
+  const { enviados } = await api("/api/demo/seguimientos", {});
+  e.target.disabled = false;
+  if (!enviados.length) alert("Nadie está esperando un seguimiento ahora mismo (el último mensaje de cada conversación es del cliente o ya se enviaron todos).");
+});
+$("#btn-reset").addEventListener("click", async () => {
+  if (!confirm("¿Borrar todos los contactos, visitas y avisos de la demo?")) return;
+  actual = null;
+  await api("/api/demo/reiniciar", {});
+});
+
+// Actualización en vivo
+let pendiente = null;
+new EventSource("/api/eventos").onmessage = () => {
+  clearTimeout(pendiente);
+  pendiente = setTimeout(cargar, 120);
+};
+cargar();
+</script>
+</body>
+</html>
