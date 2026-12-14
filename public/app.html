@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect width=%2216%22 height=%2216%22 rx=%224%22 fill=%22%230f766e%22/%3E%3C/svg%3E" />
+<title>Asistente de leads</title>
+<link rel="stylesheet" href="/estilos.css" />
+</head>
+<body>
+<header>
+  <h1 id="titulo">Asistente de leads<small id="subtitulo"></small></h1>
+  <select id="agencia" hidden></select>
+  <div class="acciones" id="acciones-demo" hidden>
+    <button class="primario" id="btn-portal">Llega un lead de portal</button>
+    <button id="btn-wa">Nuevo WhatsApp</button>
+    <button id="btn-seg" title="Envía ya el siguiente seguimiento a quien no ha contestado">Seguimientos ahora</button>
+    <button id="btn-reset">Reiniciar demo</button>
+  </div>
+  <div class="metricas" id="metricas"></div>
+  <div class="usuario"><span id="quien"></span><a href="/admin" id="enlace-admin" hidden>Agencias</a><button id="salir">Salir</button></div>
+</header>
+<nav class="pestanas" id="pestanas">
+  <button data-vista="conversaciones" class="activa">Conversaciones</button>
+  <button data-vista="inmuebles">Inmuebles</button>
+  <button data-vista="equipo" data-admin>Equipo</button>
+  <button data-vista="configuracion" data-admin>Configuración</button>
+  <button data-vista="integraciones" data-admin>WhatsApp y email</button>
+</nav>
+<main>
+  <div class="vista conversaciones" id="v-conversaciones">
+    <section>
+      <h2>Contactos</h2>
+      <div class="scroll" id="leads"></div>
+    </section>
+    <section id="chat">
+      <div id="chat-cabecera"><div><b id="chat-nombre">Elige un contacto</b><div class="modo" id="chat-sub"></div></div><div id="chat-acciones"></div></div>
+      <div class="scroll"><div id="mensajes"></div></div>
+      <div id="composer" hidden>
+        <select id="canal"><option value="whatsapp">WhatsApp</option><option value="email">Email</option></select>
+        <textarea id="texto"></textarea>
+        <button class="primario" id="enviar">Enviar</button>
+      </div>
+    </section>
+    <section>
+      <h2>Ficha</h2>
+      <div class="scroll">
+        <div class="bloque" id="ficha"><div class="vacio">La ficha del contacto aparece aquí.</div></div>
+        <h2>Agenda de visitas</h2>
+        <div class="bloque" id="agenda"></div>
+        <h2>Avisos</h2>
+        <div class="bloque" id="avisos"></div>
+        <div class="bloque modo" id="modo"></div>
+      </div>
+    </section>
+  </div>
+
+  <div class="vista" id="v-inmuebles" hidden>
+    <div class="contenedor">
+      <div class="fila-botones" style="justify-content:space-between;margin:0 0 12px"><b>Cartera</b><span class="fila-botones" style="margin:0">
+        <a id="exportar-inmuebles" href="#" download="inmuebles.csv">Descargar en CSV</a>
+        <label class="boton" data-admin>Importar CSV<input type="file" id="archivo-inmuebles" accept=".csv,text/csv,.txt" hidden /></label>
+        <button class="primario" id="nuevo-inmueble" data-admin>Añadir inmueble</button></span></div>
+      <table><thead><tr><th>Ref.</th><th>Título</th><th>Operación</th><th>Precio</th><th>Zona</th><th>Estado</th><th>Comercial</th><th></th></tr></thead><tbody id="tabla-inmuebles"></tbody></table>
+      <p class="ayuda">El asistente solo da datos que estén en la ficha. Lo que no esté, lo deja para el comercial.</p>
+      <p class="ayuda">Para cargar la cartera de golpe: en Excel, <i>Guardar como → CSV</i>. Columnas: ref, titulo, operacion, precio, barrio, direccion, m2, habitaciones, banos, planta, extras, comunidad, ibi, condiciones, estado, comercial (nombre o email). Solo son obligatorias ref y precio. Si una referencia ya existe, se actualiza. Descarga la cartera en CSV para tener la plantilla.</p>
+    </div>
+  </div>
+
+  <div class="vista" id="v-equipo" hidden>
+    <div class="contenedor">
+      <div class="tarjeta">
+        <div class="fila-botones" style="justify-content:space-between;margin:0 0 8px"><h3>Comerciales</h3><button id="nuevo-comercial">Añadir comercial</button></div>
+        <table><thead><tr><th>Nombre</th><th>Email</th><th>Teléfono</th><th>Zonas</th><th>Activo</th><th></th></tr></thead><tbody id="tabla-comerciales"></tbody></table>
+        <p class="ayuda">Las visitas se agendan en la agenda del comercial de cada inmueble.</p>
+      </div>
+      <div class="tarjeta">
+        <h3>Usuarios del panel</h3>
+        <table><thead><tr><th>Nombre</th><th>Email</th><th>Rol</th><th></th></tr></thead><tbody id="tabla-usuarios"></tbody></table>
+        <form id="form-usuario" class="rejilla" style="margin-top:12px">
+          <div class="campo"><label>Nombre</label><input name="nombre" required /></div>
+          <div class="campo"><label>Email</label><input name="email" type="email" required /></div>
+          <div class="campo"><label>Contraseña inicial (mín. 10)</label><input name="contrasena" type="password" minlength="10" required /></div>
+          <div class="campo"><label>Rol</label><select name="rol"><option value="comercial">Comercial (atiende conversaciones)</option><option value="admin">Administrador (además configura)</option></select></div>
+          <div class="campo"><label>Es el comercial…</label><select name="comercialId" id="sel-comercial-usuario"></select></div>
+          <div class="campo" style="align-self:end"><button class="primario">Crear usuario</button></div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div class="vista" id="v-configuracion" hidden>
+    <form class="contenedor" id="form-config">
+      <div class="tarjeta"><h3>Agencia</h3><div class="rejilla">
+        <div class="campo"><label>Nombre</label><input name="nombre" required /></div>
+        <div class="campo"><label>Ciudad</label><input name="ciudad" /></div>
+        <div class="campo"><label>Teléfono</label><input name="telefono" /></div>
+        <div class="campo"><label>Web</label><input name="web" /></div>
+        <div class="campo"><label>URL de la política de privacidad</label><input name="politicaPrivacidadUrl" /></div>
+      </div></div>
+      <div class="tarjeta"><h3>Asistente</h3><div class="rejilla">
+        <div class="campo"><label>Nombre</label><input name="asistente.nombre" required /></div>
+        <div class="campo"><label>Idioma</label><input name="asistente.idioma" /></div>
+      </div>
+        <div class="campo" style="margin-top:10px"><label>Tono</label><textarea name="asistente.tono" style="min-height:60px"></textarea></div>
+      </div>
+      <div class="tarjeta"><h3>Visitas</h3><div class="rejilla">
+        <div class="campo"><label>Zona horaria</label><input name="horarioVisitas.zonaHoraria" /></div>
+        <div class="campo"><label>Duración de cada visita (min)</label><input name="horarioVisitas.duracionMinutos" type="number" /></div>
+        <div class="campo"><label>Antelación mínima (h)</label><input name="horarioVisitas.antelacionMinimaHoras" type="number" /></div>
+        <div class="campo"><label>Días que se ofrecen</label><input name="horarioVisitas.diasVista" type="number" /></div>
+      </div>
+        <div class="rejilla" id="dias" style="margin-top:10px"></div>
+        <p class="ayuda">Tramos separados por comas, por ejemplo «10:00-14:00, 16:30-19:30». Vacío = cerrado.</p>
+      </div>
+      <div class="tarjeta"><h3>Cualificación y paso a persona</h3>
+        <div class="campo"><label>Preguntas de cualificación (una por línea: id: pregunta)</label><textarea name="cualificacion"></textarea></div>
+        <div class="campo" style="margin-top:10px"><label>Pasa la conversación a una persona si… (una por línea)</label><textarea name="pasarAHumanoSi"></textarea></div>
+      </div>
+      <div class="tarjeta"><h3>Seguimientos y WhatsApp</h3><div class="rejilla">
+        <div class="campo"><label>Seguimientos tras silencio (minutos, separados por comas)</label><input name="seguimientos.minutosTrasSilencio" /></div>
+        <div class="campo"><label>Plantilla fuera de la ventana de 24 h</label><input name="seguimientos.plantillaFueraDeVentana" /></div>
+        <div class="campo"><label>Plantilla de primer contacto</label><input name="whatsapp.plantillaPrimerContacto" /></div>
+        <div class="campo"><label><input type="checkbox" name="whatsapp.primerContactoTrasLeadDePortal" style="width:auto" /> Escribir por WhatsApp a los leads de portal con teléfono</label></div>
+      </div>
+        <div class="campo" style="margin-top:10px"><label>Plantillas aprobadas en Meta (una por línea: nombre: texto con {{1}}, {{2}})</label><textarea name="plantillas"></textarea></div>
+        <p class="ayuda">{{1}} es el nombre del contacto y {{2}} el inmueble. El texto debe ser idéntico al aprobado en Meta.</p>
+      </div>
+      <div class="tarjeta"><h3>CRM</h3>
+        <div class="campo"><label>Webhook del CRM, Zapier, Make o n8n (https://…, opcional)</label><input name="crmWebhookUrl" /></div>
+      </div>
+      <div class="fila-botones"><span id="estado-config"></span><button class="primario">Guardar configuración</button></div>
+    </form>
+  </div>
+
+  <div class="vista" id="v-integraciones" hidden>
+    <div class="contenedor">
+      <div class="tarjeta"><h3>Email</h3>
+        <p>Reenvía a esta agencia los avisos de los portales y el buzón de contacto. El proveedor de email entrante debe hacer un POST a:</p>
+        <div class="copiar" id="email-webhook"></div>
+        <p id="email-direccion-p" hidden>O reenvía directamente a la dirección: <span class="copiar" id="email-direccion"></span></p>
+        <div class="fila-botones"><button id="regenerar-email">Cambiar la URL secreta</button></div>
+      </div>
+      <div class="tarjeta"><h3>WhatsApp Business (Cloud API)</h3>
+        <p id="wa-estado"></p>
+        <p class="ayuda">Webhook (el mismo para todas las agencias): <span class="copiar" id="wa-webhook"></span></p>
+        <form id="form-wa-conectar" class="rejilla" style="margin-top:10px">
+          <div class="campo"><label>Phone number ID</label><input name="phoneNumberId" required /></div>
+          <div class="campo"><label>Token de acceso permanente</label><input name="token" type="password" required autocomplete="off" /></div>
+          <div class="campo" style="align-self:end"><button class="primario">Conectar número</button></div>
+        </form>
+        <div class="fila-botones"><button id="wa-desconectar">Desconectar</button></div>
+        <p class="ayuda">El token se guarda cifrado y no se vuelve a mostrar.</p>
+      </div>
+    </div>
+  </div>
+</main>
+
+<dialog id="dlg-portal">
+  <form method="dialog" id="form-portal">
+    <b>Simular un lead que llega por email desde un portal</b>
+    <label>Escenario</label>
+    <select id="escenario"></select>
+    <label>Portal</label><select name="portal"><option>idealista</option><option>fotocasa</option><option>habitaclia</option><option>pisos.com</option></select>
+    <label>Inmueble</label><select name="ref" id="sel-ref"></select>
+    <label>Nombre</label><input name="nombre" required />
+    <label>Email</label><input name="email" type="email" required />
+    <label>Teléfono</label><input name="telefono" />
+    <label>Mensaje</label><textarea name="mensaje"></textarea>
+    <div class="botones"><button value="cancel" formnovalidate>Cancelar</button><button class="primario" value="ok">Enviar lead</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-wa">
+  <form method="dialog" id="form-wa">
+    <b>Simular un WhatsApp nuevo</b>
+    <label>Nombre de perfil</label><input name="nombre" value="Sergio" />
+    <label>Teléfono</label><input name="telefono" value="+34 611 223 344" required />
+    <label>Mensaje</label><textarea name="texto" required>Hola! He visto en vuestra web el ático de Extramurs. ¿Tiene garaje?</textarea>
+    <div class="botones"><button value="cancel" formnovalidate>Cancelar</button><button class="primario" value="ok">Enviar</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-inmueble">
+  <form method="dialog" id="form-inmueble">
+    <b id="titulo-inmueble">Inmueble</b>
+    <label>Referencia</label><input name="ref" required pattern="[A-Za-z0-9._\-]+" />
+    <label>Título</label><input name="titulo" required />
+    <label>Operación</label><select name="operacion"><option value="venta">Venta</option><option value="alquiler">Alquiler</option></select>
+    <label>Precio (€, o €/mes en alquiler)</label><input name="precio" type="number" required />
+    <label>Barrio o zona</label><input name="barrio" />
+    <label>Dirección (se da al confirmar la visita)</label><input name="direccion" />
+    <label>m²</label><input name="m2" type="number" />
+    <label>Habitaciones</label><input name="habitaciones" type="number" />
+    <label>Baños</label><input name="banos" type="number" />
+    <label>Planta</label><input name="planta" />
+    <label>Extras (separados por comas)</label><input name="extras" />
+    <label>Comunidad (€/mes)</label><input name="comunidad" type="number" />
+    <label>IBI (€/año)</label><input name="ibi" type="number" />
+    <label>Condiciones (alquiler)</label><input name="condiciones" />
+    <label>Estado</label><select name="estado"><option>disponible</option><option>reservado</option><option>vendido</option><option>alquilado</option></select>
+    <label>Comercial</label><select name="comercial" id="sel-comercial-inmueble"></select>
+    <p class="error" id="error-inmueble"></p>
+    <div class="botones"><button value="cancel" formnovalidate>Cancelar</button><button class="primario" value="ok">Guardar</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-importar">
+  <form method="dialog">
+    <b>Importar inmuebles</b>
+    <div id="resumen-importar"></div>
+    <div class="botones"><button value="cancel">Cancelar</button><button class="primario" value="ok" id="confirmar-importar">Importar</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-comercial">
+  <form method="dialog" id="form-comercial">
+    <b>Comercial</b>
+    <input type="hidden" name="id" />
+    <label>Nombre</label><input name="nombre" required />
+    <label>Email</label><input name="email" type="email" />
+    <label>Teléfono</label><input name="telefono" />
+    <label>Zonas (separadas por comas)</label><input name="zonas" />
+    <label><input type="checkbox" name="activo" style="width:auto" checked /> Activo</label>
+    <div class="botones"><button value="cancel" formnovalidate>Cancelar</button><button class="primario" value="ok">Guardar</button></div>
+  </form>
+</dialog>
+
+<script src="/app.js" type="module"></script>
+</body>
+</html>

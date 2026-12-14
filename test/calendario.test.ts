@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cargarAgencia } from "../src/config.js";
+import { configPorDefecto } from "../src/agencias.js";
 import { huecosLibres, huecoValido } from "../src/calendario.js";
 import { localAUtc } from "../src/tiempo.js";
 import { LUNES_10H } from "./ayudas.js";
 
-const agencia = cargarAgencia();
+const agencia = configPorDefecto("Prueba");
 
 test("localAUtc respeta horario de invierno y de verano en Madrid", () => {
   assert.equal(localAUtc("2026-12-15", "10:00", "Europe/Madrid").toISOString(), "2026-12-15T09:00:00.000Z");

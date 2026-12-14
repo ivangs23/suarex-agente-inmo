@@ -1,148 +1,454 @@
-import express from "express";
+import express, { type Request, type Response, type NextFunction } from "express";
 import path from "node:path";
-import { cargarAgencia, cargarInmuebles, entorno } from "./config.js";
-import { Store, type Lead } from "./store.js";
-import { Agente, llamadaReal, type LlamadaModelo } from "./agente.js";
+import { entorno } from "./config.js";
+import type { Db } from "./db/index.js";
+import { Agencias } from "./agencias.js";
+import { Usuarios, requiereSesion, puedeEnAgencia, ponerCookieSesion, leerCookie, COOKIE } from "./auth.js";
 import { Motor } from "./motor.js";
-import type { Contexto } from "./herramientas.js";
+import { llamadaReal, type LlamadaModelo } from "./agente.js";
+import { bus } from "./repo.js";
 import * as canales from "./canales.js";
 import { emailDePortalDeEjemplo, esEmailDePortal, leerEmailPortal } from "./portal.js";
+import { esquemaComercial, esquemaConfig, esquemaInmueble } from "./validacion.js";
+import { filasAInmuebles, inmueblesACsv } from "./importar.js";
+import type { Lead, Rol } from "./tipos.js";
 
-export function crearApp(opciones: { store?: Store; llamar?: LlamadaModelo; ahora?: () => Date; agruparMs?: number } = {}) {
-  const agencia = cargarAgencia();
-  const inmuebles = cargarInmuebles();
-  const store = opciones.store ?? new Store(entorno.dbPath);
-  const ctx: Contexto = {
-    agencia,
-    inmuebles,
-    store,
+type Async = (req: Request, res: Response) => Promise<unknown>;
+const a = (f: Async) => (req: Request, res: Response, next: NextFunction) => f(req, res).catch(next);
+
+export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () => Date; agruparMs?: number } = {}) {
+  const agencias = new Agencias(db);
+  const usuarios = new Usuarios(db);
+  const motor = new Motor(db, opciones.llamar ?? llamadaReal(), {
+    agruparMs: opciones.agruparMs ?? entorno.agruparMs,
     ahora: opciones.ahora ?? (() => new Date()),
-    alNotificar: (evento, datos) => canales.notificarCrm(evento, datos),
-  };
-  store.reloj = ctx.ahora;
-  const agente = new Agente(ctx, opciones.llamar ?? llamadaReal());
-  const motor = new Motor(ctx, agente, { agruparMs: opciones.agruparMs ?? entorno.agruparMs });
+  });
 
   const app = express();
   app.disable("x-powered-by");
-
-  // Webhook de WhatsApp: necesita el cuerpo crudo para comprobar la firma
-  app.get("/webhooks/whatsapp", (req, res) => {
-    if (req.query["hub.mode"] === "subscribe" && req.query["hub.verify_token"] === entorno.whatsapp.verifyToken && entorno.whatsapp.verifyToken) {
-      res.send(String(req.query["hub.challenge"] ?? ""));
-    } else res.sendStatus(403);
+  app.set("trust proxy", 1);
+  app.use((_req, res, next) => {
+    res.set({ "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin", "X-Frame-Options": "DENY" });
+    next();
   });
+
+  // ---------- Webhooks (sin sesión) ----------
+
+  app.get("/webhooks/whatsapp", (req, res) => {
+    const ok = entorno.whatsapp.verifyToken && req.query["hub.mode"] === "subscribe" && req.query["hub.verify_token"] === entorno.whatsapp.verifyToken;
+    if (ok) res.send(String(req.query["hub.challenge"] ?? ""));
+    else res.sendStatus(403);
+  });
+
   app.post("/webhooks/whatsapp", express.raw({ type: "application/json", limit: "1mb" }), (req, res) => {
     if (!canales.firmaWhatsAppValida(req.body as Buffer, req.header("x-hub-signature-256"))) return res.sendStatus(401);
     res.sendStatus(200); // Meta espera respuesta rápida; el trabajo sigue en segundo plano
-    const payload = JSON.parse((req.body as Buffer).toString("utf8"));
-    for (const m of canales.mensajesWhatsApp(payload)) motor.recibirWhatsApp(m);
+    (async () => {
+      const payload = JSON.parse((req.body as Buffer).toString("utf8"));
+      for (const m of canales.mensajesWhatsApp(payload)) {
+        const ag = await agencias.porNumeroWhatsApp(m.phoneNumberId);
+        if (!ag) {
+          console.warn(`[whatsapp] número ${m.phoneNumberId} sin agencia asignada`);
+          continue;
+        }
+        await motor.recibirWhatsApp(ag.id, m);
+      }
+    })().catch((e) => console.error("[whatsapp]", e));
   });
 
-  app.use(express.json({ limit: "1mb" }));
+  app.use(express.json({ limit: "3mb" }));
 
-  // Email entrante desde el proveedor (Postmark, Mailgun, CloudMailin...) adaptado a {from, fromName, subject, text}
-  app.post("/webhooks/email", async (req, res) => {
-    if (!entorno.email.tokenEntrante || req.header("x-webhook-token") !== entorno.email.tokenEntrante) return res.sendStatus(401);
-    const { from, fromName, subject = "", text = "" } = req.body ?? {};
-    if (!from) return res.status(400).json({ error: "Falta from" });
-    res.sendStatus(202);
-    entradaEmail({ de: from, nombre: fromName, asunto: subject, texto: text });
-  });
+  // Email entrante: cada agencia tiene su URL secreta (o su dirección <token>@dominio en el proveedor)
+  app.post(
+    "/webhooks/email/:token",
+    a(async (req, res) => {
+      const ag = await agencias.porEmailToken(String(req.params.token));
+      if (!ag) return res.sendStatus(404);
+      const { from, fromName, subject = "", text = "" } = req.body ?? {};
+      if (!from) return res.status(400).json({ error: "Falta from" });
+      res.sendStatus(202);
+      entradaEmail(ag.id, { de: from, nombre: fromName, asunto: subject, texto: text }).catch((e) => console.error("[email]", e));
+    }),
+  );
 
-  function entradaEmail(e: { de: string; nombre?: string; asunto: string; texto: string }) {
+  function entradaEmail(agenciaId: string, e: { de: string; nombre?: string; asunto: string; texto: string }) {
     if (esEmailDePortal(e.asunto, e.texto)) {
-      const lead = leerEmailPortal(e.asunto, e.texto, e.de);
-      return motor.recibirLeadPortal(lead, { asunto: e.asunto, texto: e.texto });
+      return motor.recibirLeadPortal(agenciaId, leerEmailPortal(e.asunto, e.texto, e.de), { asunto: e.asunto, texto: e.texto });
     }
-    return motor.recibirEmail(e);
+    return motor.recibirEmail(agenciaId, e);
   }
 
-  // Protección opcional de la demo con usuario y contraseña
-  if (process.env.DEMO_PASSWORD) {
-    app.use((req, res, next) => {
-      const [tipo, cred] = (req.header("authorization") ?? "").split(" ");
-      const ok = tipo === "Basic" && Buffer.from(cred ?? "", "base64").toString().split(":")[1] === process.env.DEMO_PASSWORD;
-      if (ok) return next();
-      res.set("WWW-Authenticate", 'Basic realm="demo"').sendStatus(401);
-    });
-  }
+  // ---------- Sesión ----------
 
-  app.use(express.static(path.join(process.cwd(), "public")));
+  const intentos = new Map<string, { n: number; desde: number }>();
+  app.post(
+    "/api/auth/entrar",
+    a(async (req, res) => {
+      const ip = req.ip ?? "?";
+      const i = intentos.get(ip);
+      if (i && Date.now() - i.desde < 15 * 60_000 && i.n >= 10) return res.status(429).json({ error: "Demasiados intentos. Prueba en unos minutos." });
+      const token = await usuarios.iniciarSesion(String(req.body?.email ?? ""), String(req.body?.contrasena ?? ""));
+      if (!token) {
+        intentos.set(ip, i && Date.now() - i.desde < 15 * 60_000 ? { n: i.n + 1, desde: i.desde } : { n: 1, desde: Date.now() });
+        return res.status(401).json({ error: "Email o contraseña incorrectos" });
+      }
+      intentos.delete(ip);
+      ponerCookieSesion(res, token);
+      res.json({ ok: true });
+    }),
+  );
 
-  const sinHistorial = ({ historial, ...l }: Lead) => l;
+  app.post(
+    "/api/auth/salir",
+    a(async (req, res) => {
+      const t = leerCookie(req, COOKIE);
+      if (t) await usuarios.cerrarSesion(t);
+      ponerCookieSesion(res, null);
+      res.json({ ok: true });
+    }),
+  );
 
-  app.get("/api/estado", (_req, res) => {
-    res.json({
-      agencia: { nombre: agencia.nombre, ciudad: agencia.ciudad, asistente: agencia.asistente.nombre, comerciales: agencia.comerciales, zonaHoraria: agencia.horarioVisitas.zonaHoraria },
-      inmuebles,
-      leads: store.leads().map(sinHistorial),
-      visitas: store.visitas(),
-      avisos: store.avisos().slice(0, 50),
-      metricas: metricas(store.leads(), store.visitas().length),
-      modo: { whatsappReal: entorno.whatsapp.activo, emailReal: entorno.email.activo, modelo: entorno.modelo },
-    });
-  });
+  const sesion = requiereSesion(usuarios);
 
-  app.get("/api/eventos", (req, res) => {
+  app.get(
+    "/api/yo",
+    sesion,
+    a(async (req, res) => {
+      const u = req.usuario!;
+      const lista = u.rol === "superadmin" ? await agencias.listar() : [await agencias.porId(u.agenciaId!)].filter(Boolean);
+      res.json({ usuario: u, agencias: lista.map((x) => ({ id: x!.id, nombre: x!.nombre, slug: x!.slug, modoDemo: x!.modoDemo, activa: x!.activa })) });
+    }),
+  );
+
+  app.post(
+    "/api/yo/contrasena",
+    sesion,
+    a(async (req, res) => {
+      await usuarios.cambiarContrasena(req.usuario!.id, String(req.body?.contrasena ?? ""));
+      ponerCookieSesion(res, null);
+      res.json({ ok: true });
+    }),
+  );
+
+  // ---------- Superadmin (SuarEx) ----------
+
+  const soloSuperadmin = (req: Request, res: Response, next: NextFunction) => (req.usuario?.rol === "superadmin" ? next() : res.sendStatus(403));
+
+  app.get("/api/admin/agencias", sesion, soloSuperadmin, a(async (_req, res) => res.json(await agencias.listar())));
+
+  app.post(
+    "/api/admin/agencias",
+    sesion,
+    soloSuperadmin,
+    a(async (req, res) => {
+      const { nombre, modoDemo = false, admin } = req.body ?? {};
+      if (!nombre || !admin?.email || !admin?.contrasena) return res.status(400).json({ error: "Faltan el nombre de la agencia y el email y la contraseña de su administrador" });
+      const ag = await agencias.crear({ nombre, modoDemo });
+      try {
+        await usuarios.crear({ email: admin.email, nombre: admin.nombre ?? admin.email, contrasena: admin.contrasena, rol: "admin", agenciaId: ag.id });
+      } catch (e) {
+        await db.query("delete from agencias where id = $1", [ag.id]);
+        throw e;
+      }
+      res.json(ag);
+    }),
+  );
+
+  app.put(
+    "/api/admin/agencias/:id",
+    sesion,
+    soloSuperadmin,
+    a(async (req, res) => {
+      const { activa, modoDemo } = req.body ?? {};
+      res.json(await agencias.actualizar(String(req.params.id), { activa, modoDemo }));
+    }),
+  );
+
+  // ---------- Agencia ----------
+
+  const ag = express.Router({ mergeParams: true });
+  app.use("/api/agencias/:agenciaId", sesion, ag);
+
+  const acceso = (roles: Rol[]) => (req: Request, res: Response, next: NextFunction) =>
+    puedeEnAgencia(req.usuario!, String(req.params.agenciaId), roles) ? next() : res.sendStatus(403);
+  const lectura = acceso(["admin", "comercial"]);
+  const admin = acceso(["admin"]);
+  const idAg = (req: Request) => String(req.params.agenciaId);
+  const demo = (req: Request, res: Response, next: NextFunction) =>
+    agencias
+      .porId(idAg(req))
+      .then((x) => (x?.modoDemo ? next() : res.status(403).json({ error: "Solo disponible en agencias en modo demo" })))
+      .catch(next);
+
+  const sinHistorial = (l: Lead) => l;
+
+  ag.get(
+    "/estado",
+    lectura,
+    a(async (req, res) => {
+      const agencia = await agencias.porId(idAg(req));
+      if (!agencia) return res.sendStatus(404);
+      const repo = motor.repo(agencia.id);
+      const [leads, visitas, avisos, inmuebles, comerciales] = await Promise.all([repo.leads(), repo.visitas(), repo.avisos(), repo.inmuebles(), repo.comerciales()]);
+      res.json({
+        agencia: { id: agencia.id, nombre: agencia.nombre, asistente: agencia.config.asistente.nombre, zonaHoraria: agencia.config.horarioVisitas.zonaHoraria, modoDemo: agencia.modoDemo },
+        leads: leads.map(sinHistorial),
+        visitas,
+        avisos,
+        inmuebles,
+        comerciales,
+        metricas: metricas(leads, visitas.length),
+        modo: { whatsappReal: agencia.tieneWhatsapp, emailReal: entorno.email.activo, modelo: entorno.modelo },
+      });
+    }),
+  );
+
+  ag.get("/eventos", lectura, (req, res) => {
+    const id = idAg(req);
     res.set({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
     res.flushHeaders();
-    const enviar = (e: { evento: string }) => res.write(`data: ${JSON.stringify({ evento: e.evento })}\n\n`);
-    store.on("cambio", enviar);
+    const enviar = (e: { agenciaId: string; evento: string }) => {
+      if (e.agenciaId === id) res.write(`data: ${JSON.stringify({ evento: e.evento })}\n\n`);
+    };
+    bus.on("cambio", enviar);
     const latido = setInterval(() => res.write(": ok\n\n"), 25_000);
     req.on("close", () => {
-      store.off("cambio", enviar);
+      bus.off("cambio", enviar);
       clearInterval(latido);
     });
   });
 
-  // ----- Simulador -----
-  app.post("/api/sim/whatsapp", (req, res) => {
-    const { telefono, nombre, texto } = req.body ?? {};
-    if (!telefono || !texto) return res.status(400).json({ error: "Faltan teléfono o texto" });
-    const lead = motor.recibirWhatsApp({ telefono, nombre, texto });
-    res.json({ leadId: lead.id });
-  });
+  ag.post(
+    "/leads/:leadId/responder",
+    lectura,
+    a(async (req, res) => {
+      const texto = String(req.body?.texto ?? "").trim();
+      if (!texto) return res.status(400).json({ error: "Escribe un mensaje" });
+      try {
+        await motor.responderComoComercial(idAg(req), String(req.params.leadId), texto, req.usuario!.nombre);
+      } catch (e) {
+        return res.status(400).json({ error: (e as Error).message });
+      }
+      res.json({ ok: true });
+    }),
+  );
+  ag.post("/leads/:leadId/devolver", lectura, a(async (req, res) => res.json(await motor.devolverAlAgente(idAg(req), String(req.params.leadId)))));
+  ag.post("/leads/:leadId/pasar-a-persona", lectura, a(async (req, res) => res.json(await motor.pasarAPersona(idAg(req), String(req.params.leadId)))));
 
-  app.post("/api/sim/email", async (req, res) => {
-    const { de, nombre, asunto = "Consulta", texto } = req.body ?? {};
-    if (!de || !texto) return res.status(400).json({ error: "Faltan remitente o texto" });
-    const r = await entradaEmail({ de, nombre, asunto, texto });
-    res.json({ leadId: r.id });
-  });
+  // Simulador (agencias en modo demo)
+  ag.post(
+    "/sim/whatsapp",
+    lectura,
+    demo,
+    a(async (req, res) => {
+      const { telefono, nombre, texto } = req.body ?? {};
+      if (!telefono || !texto) return res.status(400).json({ error: "Faltan teléfono o texto" });
+      const lead = await motor.recibirWhatsApp(idAg(req), { telefono, nombre, texto });
+      res.json({ leadId: lead.id });
+    }),
+  );
+  ag.post(
+    "/sim/email",
+    lectura,
+    demo,
+    a(async (req, res) => {
+      const { de, nombre, asunto = "Consulta", texto } = req.body ?? {};
+      if (!de || !texto) return res.status(400).json({ error: "Faltan remitente o texto" });
+      const lead = await entradaEmail(idAg(req), { de, nombre, asunto, texto });
+      res.json({ leadId: lead.id });
+    }),
+  );
+  ag.post(
+    "/sim/portal",
+    lectura,
+    demo,
+    a(async (req, res) => {
+      const { portal = "idealista", ref, nombre, email, telefono, mensaje = "" } = req.body ?? {};
+      const inm = (await motor.repo(idAg(req)).inmuebles()).find((i) => i.ref === ref);
+      const correo = emailDePortalDeEjemplo({ portal, ref, nombre, email, telefono, mensaje, titulo: inm?.titulo });
+      // Se procesa igual que un email real: se detecta y se lee el formato del portal
+      const lead = await entradaEmail(idAg(req), { de: `avisos@${portal}.example`, asunto: correo.asunto, texto: correo.texto });
+      res.json({ leadId: lead.id });
+    }),
+  );
+  ag.post("/demo/seguimientos", lectura, demo, a(async (req, res) => res.json({ enviados: await motor.seguimientos(idAg(req), true) })));
+  ag.post(
+    "/demo/reiniciar",
+    admin,
+    demo,
+    a(async (req, res) => {
+      await motor.repo(idAg(req)).reiniciarConversaciones();
+      res.json({ ok: true });
+    }),
+  );
 
-  app.post("/api/sim/portal", async (req, res) => {
-    const { portal = "idealista", ref, nombre, email, telefono, mensaje = "" } = req.body ?? {};
-    const inm = inmuebles.find((i) => i.ref === ref);
-    const correo = emailDePortalDeEjemplo({ portal, ref, nombre, email, telefono, mensaje, titulo: inm?.titulo });
-    // Se procesa igual que un email real: se detecta y se lee el formato del portal
-    const lead = await entradaEmail({ de: `avisos@${portal}.example`, asunto: correo.asunto, texto: correo.texto });
-    res.json({ leadId: lead.id });
-  });
+  // Configuración (administradores de la agencia)
+  ag.get(
+    "/config",
+    admin,
+    a(async (req, res) => {
+      const x = await agencias.porId(idAg(req));
+      if (!x) return res.sendStatus(404);
+      res.json({
+        nombre: x.nombre,
+        config: x.config,
+        integraciones: {
+          emailWebhook: `${entorno.urlBase}/webhooks/email/${x.emailToken}`,
+          emailDireccion: entorno.email.dominioEntrante ? `${x.emailToken}@${entorno.email.dominioEntrante}` : null,
+          whatsappWebhook: `${entorno.urlBase}/webhooks/whatsapp`,
+          whatsappPhoneNumberId: x.whatsappPhoneNumberId,
+          whatsappConectado: x.tieneWhatsapp,
+        },
+      });
+    }),
+  );
+  ag.put(
+    "/config",
+    admin,
+    a(async (req, res) => {
+      const r = esquemaConfig.safeParse(req.body?.config);
+      if (!r.success) return res.status(400).json({ error: r.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
+      const nombre = String(req.body?.nombre ?? "").trim() || undefined;
+      await agencias.actualizar(idAg(req), { nombre, config: r.data as any });
+      res.json({ ok: true });
+    }),
+  );
+  ag.put(
+    "/whatsapp",
+    admin,
+    a(async (req, res) => {
+      const { phoneNumberId, token } = req.body ?? {};
+      if (!phoneNumberId || !token) return res.status(400).json({ error: "Faltan el phone number id y el token" });
+      const otra = await agencias.porNumeroWhatsApp(String(phoneNumberId));
+      if (otra && otra.id !== idAg(req)) return res.status(409).json({ error: "Ese número ya está en otra agencia" });
+      await agencias.guardarWhatsApp(idAg(req), { phoneNumberId: String(phoneNumberId), token: String(token) });
+      res.json({ ok: true });
+    }),
+  );
+  ag.delete(
+    "/whatsapp",
+    admin,
+    a(async (req, res) => {
+      await agencias.guardarWhatsApp(idAg(req), null);
+      res.json({ ok: true });
+    }),
+  );
+  ag.post("/email/regenerar", admin, a(async (req, res) => res.json(await agencias.regenerarEmailToken(idAg(req)))));
 
-  app.post("/api/leads/:id/responder", async (req, res) => {
-    if (!store.lead(req.params.id)) return res.sendStatus(404);
-    await motor.responderComoComercial(req.params.id, String(req.body?.texto ?? ""));
+  // Inmuebles
+  ag.post(
+    "/inmuebles/importar",
+    admin,
+    a(async (req, res) => {
+      const csv = String(req.body?.csv ?? "");
+      if (!csv.trim()) return res.status(400).json({ error: "El archivo está vacío" });
+      if (csv.length > 2_000_000) return res.status(400).json({ error: "El archivo es demasiado grande (máximo 2 MB)" });
+      const repo = motor.repo(idAg(req));
+      const r = filasAInmuebles(csv, await repo.comerciales());
+      const existentes = new Set((await repo.inmuebles()).map((i) => i.ref));
+      const nuevos = r.inmuebles.filter((i: { ref: string }) => !existentes.has(i.ref)).length;
+      if (req.body?.aplicar === true && r.inmuebles.length) {
+        for (const i of r.inmuebles) await repo.guardarInmueble(i as any);
+      }
+      res.json({ validos: r.inmuebles.length, nuevos, actualizados: r.inmuebles.length - nuevos, errores: r.errores, columnasIgnoradas: r.columnasIgnoradas, aplicado: req.body?.aplicar === true });
+    }),
+  );
+  ag.get(
+    "/inmuebles/exportar.csv",
+    lectura,
+    a(async (req, res) => {
+      const repo = motor.repo(idAg(req));
+      res.set({ "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="inmuebles.csv"' });
+      res.send(inmueblesACsv((await repo.inmuebles()) as any, await repo.comerciales()));
+    }),
+  );
+  ag.put(
+    "/inmuebles/:ref",
+    admin,
+    a(async (req, res) => {
+      const r = esquemaInmueble.safeParse({ ...req.body, ref: req.params.ref });
+      if (!r.success) return res.status(400).json({ error: r.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
+      const repo = motor.repo(idAg(req));
+      if (!(await repo.comerciales()).some((c) => c.id === r.data.comercial)) return res.status(400).json({ error: "El comercial no es de esta agencia" });
+      await repo.guardarInmueble(r.data as any);
+      res.json({ ok: true });
+    }),
+  );
+  ag.delete(
+    "/inmuebles/:ref",
+    admin,
+    a(async (req, res) => {
+      await motor.repo(idAg(req)).borrarInmueble(String(req.params.ref));
+      res.json({ ok: true });
+    }),
+  );
+
+  // Equipo
+  ag.post(
+    "/comerciales",
+    admin,
+    a(async (req, res) => {
+      const r = esquemaComercial.safeParse(req.body);
+      if (!r.success) return res.status(400).json({ error: r.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
+      res.json({ id: await motor.repo(idAg(req)).guardarComercial(r.data) });
+    }),
+  );
+  ag.put(
+    "/comerciales/:id",
+    admin,
+    a(async (req, res) => {
+      const r = esquemaComercial.safeParse(req.body);
+      if (!r.success) return res.status(400).json({ error: r.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
+      const repo = motor.repo(idAg(req));
+      if (!(await repo.comerciales()).some((c) => c.id === req.params.id)) return res.sendStatus(404);
+      await repo.guardarComercial({ ...r.data, id: String(req.params.id) });
+      res.json({ ok: true });
+    }),
+  );
+  ag.get("/usuarios", admin, a(async (req, res) => res.json(await usuarios.deAgencia(idAg(req)))));
+  ag.post(
+    "/usuarios",
+    admin,
+    a(async (req, res) => {
+      const { email, nombre, contrasena, rol = "comercial", comercialId = null } = req.body ?? {};
+      if (!["admin", "comercial"].includes(rol)) return res.status(400).json({ error: "Rol no válido" });
+      if (comercialId && !(await motor.repo(idAg(req)).comerciales()).some((c) => c.id === comercialId)) return res.status(400).json({ error: "El comercial no es de esta agencia" });
+      try {
+        res.json(await usuarios.crear({ email, nombre, contrasena, rol, agenciaId: idAg(req), comercialId }));
+      } catch (e) {
+        res.status(400).json({ error: /unique|duplicate/i.test((e as Error).message) ? "Ya existe un usuario con ese email" : (e as Error).message });
+      }
+    }),
+  );
+  ag.delete(
+    "/usuarios/:id",
+    admin,
+    a(async (req, res) => {
+      if (req.params.id === req.usuario!.id) return res.status(400).json({ error: "No puedes borrarte a ti mismo" });
+      await usuarios.borrar(idAg(req), String(req.params.id));
+      res.json({ ok: true });
+    }),
+  );
+
+  // ---------- Panel ----------
+
+  const publico = path.join(process.cwd(), "public");
+  app.get("/salud", a(async (_req, res) => {
+    await db.query("select 1");
     res.json({ ok: true });
+  }));
+  app.get("/", (_req, res) => res.redirect("/app"));
+  app.get("/app", (_req, res) => res.sendFile(path.join(publico, "app.html")));
+  app.get("/entrar", (_req, res) => res.sendFile(path.join(publico, "entrar.html")));
+  app.get("/admin", (_req, res) => res.sendFile(path.join(publico, "admin.html")));
+  app.use(express.static(publico, { index: false }));
+
+  app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
+    console.error("[api]", err);
+    res.status(500).json({ error: "Error interno" });
   });
 
-  app.post("/api/leads/:id/devolver", (req, res) => {
-    if (!store.lead(req.params.id)) return res.sendStatus(404);
-    motor.devolverAlAgente(req.params.id);
-    res.json({ ok: true });
-  });
-
-  app.post("/api/demo/seguimientos", async (_req, res) => {
-    const enviados = await motor.seguimientos(true);
-    res.json({ enviados });
-  });
-
-  app.post("/api/demo/reiniciar", (_req, res) => {
-    store.reiniciar();
-    res.json({ ok: true });
-  });
-
-  return { app, motor, store };
+  return { app, motor, agencias, usuarios };
 }
 
 export function metricas(leads: Lead[], visitas: number) {
@@ -153,11 +459,10 @@ export function metricas(leads: Lead[], visitas: number) {
       return primero && resp ? (Date.parse(resp.en) - Date.parse(primero.en)) / 1000 : null;
     })
     .filter((x): x is number => x !== null);
-  const cualificados = leads.filter((l) => l.temperatura || ["cualificado", "visita_agendada"].includes(l.estado)).length;
   return {
     leads: leads.length,
-    respuestaMediaSegundos: tiempos.length ? Math.round(tiempos.reduce((a, b) => a + b, 0) / tiempos.length) : null,
-    cualificados,
+    respuestaMediaSegundos: tiempos.length ? Math.round(tiempos.reduce((s, x) => s + x, 0) / tiempos.length) : null,
+    cualificados: leads.filter((l) => l.temperatura || ["cualificado", "visita_agendada"].includes(l.estado)).length,
     visitas,
     calientes: leads.filter((l) => l.temperatura === "caliente").length,
   };

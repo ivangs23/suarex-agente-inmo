@@ -1,0 +1,554 @@
+// Panel de la agencia: conversaciones, inmuebles, equipo, configuración e integraciones.
+
+const ESCENARIOS = [
+  { titulo: "Compra con prisa (Ruzafa)", portal: "idealista", ref: "BM-101", nombre: "Laura Gómez", email: "laura.gomez@example.com", telefono: "612 345 678",
+    mensaje: "Hola, me interesa este piso. ¿Sigue disponible? Me gustaría verlo esta semana si puede ser." },
+  { titulo: "Alquiler con mascota (Benimaclet)", portal: "fotocasa", ref: "BM-201", nombre: "Carlos Martí", email: "carlos.marti@example.com", telefono: "655 112 233",
+    mensaje: "Buenas, somos una pareja con un perro pequeño. ¿Lo admitís? Trabajamos los dos con contrato indefinido." },
+  { titulo: "Piso reservado: proponer alternativas", portal: "idealista", ref: "BM-104", nombre: "Ana Ferrer", email: "ana.ferrer@example.com", telefono: "699 887 766",
+    mensaje: "Hola! Busco algo cerca de la playa para comprar, hasta unos 260.000 €. ¿Se puede visitar?" },
+  { titulo: "Propietario que quiere vender (captación)", portal: "idealista", ref: "BM-105", nombre: "José Navarro", email: "jose.navarro@example.com", telefono: "644 556 677",
+    mensaje: "Tengo un piso parecido en la misma calle y estoy pensando en venderlo. ¿Cuánto podría pedir?" },
+];
+const DIAS = ["lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo"];
+const NOMBRE_DIA = { lunes: "Lunes", martes: "Martes", miercoles: "Miércoles", jueves: "Jueves", viernes: "Viernes", sabado: "Sábado", domingo: "Domingo" };
+
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const formato = (s) => esc(s).replace(/\*([^*\n]+)\*/g, "<b>$1</b>");
+const fmtHora = (iso) => new Date(iso).toLocaleString("es-ES", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const fmtEuros = (n) => (n == null ? "" : Number(n).toLocaleString("es-ES") + " €");
+const etiquetas = { operacion: "Operación", presupuesto: "Presupuesto", financiacion: "Financiación", plazo: "Plazo", preferencias: "Preferencias" };
+const nombreEstado = { nuevo: "nuevo", conversando: "conversando", cualificado: "cualificado", visita_agendada: "visita agendada", humano: "lo lleva una persona", descartado: "baja" };
+
+let yo = null;
+let agenciaId = null;
+let estado = null;
+let actual = null;
+let fuente = null;
+let vista = "conversaciones";
+
+function aviso(texto, error = false) {
+  const t = document.createElement("div");
+  t.className = "toast";
+  if (error) t.style.background = "#b91c1c";
+  t.textContent = texto;
+  document.body.append(t);
+  setTimeout(() => t.remove(), 3500);
+}
+
+async function api(ruta, metodo = "GET", cuerpo) {
+  const r = await fetch(ruta, {
+    method: metodo,
+    headers: metodo === "GET" ? undefined : { "Content-Type": "application/json" },
+    body: metodo === "GET" ? undefined : JSON.stringify(cuerpo ?? {}),
+  });
+  if (r.status === 401) {
+    location.href = "/entrar";
+    throw new Error("Sesión caducada");
+  }
+  if (!r.ok) {
+    let msg = `Error ${r.status}`;
+    try { msg = (await r.json()).error ?? msg; } catch {}
+    throw new Error(msg);
+  }
+  const texto = await r.text();
+  return texto ? JSON.parse(texto) : null;
+}
+const A = (ruta, metodo, cuerpo) => api(`/api/agencias/${agenciaId}${ruta}`, metodo, cuerpo);
+const seguro = (fn) => async (...args) => {
+  try { return await fn(...args); } catch (e) { aviso(e.message, true); }
+};
+const esAdmin = () => yo.usuario.rol !== "comercial";
+
+// ---------- Arranque ----------
+
+async function iniciar() {
+  yo = await api("/api/yo");
+  const u = yo.usuario;
+  $("#quien").textContent = `${u.nombre} · ${{ superadmin: "superadmin", admin: "administrador", comercial: "comercial" }[u.rol]}`;
+  $("#enlace-admin").hidden = u.rol !== "superadmin";
+  if (!esAdmin()) $$("[data-admin]").forEach((e) => (e.hidden = true));
+  if (!yo.agencias.length) {
+    if (u.rol === "superadmin") location.href = "/admin";
+    else document.querySelector("main").innerHTML = `<div class="vacio">Tu agencia no está activa. Escríbenos.</div>`;
+    return;
+  }
+  const sel = $("#agencia");
+  sel.innerHTML = yo.agencias.map((a) => `<option value="${a.id}">${esc(a.nombre)}${a.activa ? "" : " (inactiva)"}</option>`).join("");
+  sel.hidden = yo.agencias.length < 2;
+  const guardada = new URLSearchParams(location.search).get("agencia") ?? localStorage.getItem("agencia");
+  elegirAgencia(yo.agencias.some((a) => a.id === guardada) ? guardada : yo.agencias[0].id);
+}
+
+function elegirAgencia(id) {
+  agenciaId = id;
+  localStorage.setItem("agencia", id);
+  $("#agencia").value = id;
+  actual = null;
+  fuente?.close();
+  let pendiente = null;
+  fuente = new EventSource(`/api/agencias/${id}/eventos`);
+  fuente.onmessage = () => {
+    clearTimeout(pendiente);
+    pendiente = setTimeout(cargar, 120);
+  };
+  cargar().then(() => mostrarVista(vista));
+}
+$("#agencia").addEventListener("change", (e) => elegirAgencia(e.target.value));
+
+const cargar = seguro(async () => {
+  estado = await A("/estado");
+  pintar();
+  if (vista === "inmuebles") pintarInmuebles();
+  if (vista === "equipo") pintarEquipo();
+});
+
+$("#salir").addEventListener("click", async () => {
+  await api("/api/auth/salir", "POST").catch(() => {});
+  location.href = "/entrar";
+});
+
+// ---------- Pestañas ----------
+
+function mostrarVista(v) {
+  vista = v;
+  $$("#pestanas button").forEach((b) => b.classList.toggle("activa", b.dataset.vista === v));
+  $$(".vista").forEach((el) => (el.hidden = el.id !== `v-${v}`));
+  if (v === "inmuebles") pintarInmuebles();
+  if (v === "equipo") pintarEquipo();
+  if (v === "configuracion") cargarConfig();
+  if (v === "integraciones") cargarIntegraciones();
+}
+$("#pestanas").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (b) mostrarVista(b.dataset.vista);
+});
+
+// ---------- Conversaciones ----------
+
+const nombreComercial = (id) => estado.comerciales.find((c) => c.id === id)?.nombre ?? "";
+
+function pintar() {
+  const { agencia, leads, visitas, avisos, metricas, modo } = estado;
+  $("#titulo").innerHTML = `${esc(agencia.nombre)}<small>Asistente «${esc(agencia.asistente)}»${agencia.modoDemo ? " · modo demo" : ""}</small>`;
+  $("#acciones-demo").hidden = !agencia.modoDemo;
+  $("#btn-reset").hidden = !esAdmin();
+  const t = metricas.respuestaMediaSegundos;
+  $("#metricas").innerHTML = [
+    [metricas.leads, "contactos"],
+    [t === null ? "–" : t < 120 ? `${t} s` : `${Math.round(t / 60)} min`, "1ª respuesta media"],
+    [metricas.cualificados, "cualificados"],
+    [metricas.calientes, "calientes"],
+    [metricas.visitas, "visitas"],
+  ].map(([v, l]) => `<div class="metrica"><b>${v}</b><span>${l}</span></div>`).join("");
+
+  $("#leads").innerHTML = leads.length ? leads.map((l) => {
+    const ult = l.mensajes.at(-1);
+    return `<div class="lead ${l.id === actual ? "activo" : ""}" data-id="${l.id}">
+      <div class="fila"><span class="nombre">${esc(l.nombre ?? l.telefono ?? l.email)}</span><span class="chip">${l.canal === "whatsapp" ? "WhatsApp" : "Email"}</span></div>
+      <div class="prev">${esc(ult?.texto ?? "")}</div>
+      <div class="fila" style="margin-top:4px"><span class="chip ${l.estado}">${nombreEstado[l.estado]}</span>${l.temperatura ? `<span class="chip ${l.temperatura}">${l.temperatura}</span>` : ""}<span class="chip">${esc(l.origen)}</span></div>
+    </div>`;
+  }).join("") : `<div class="vacio">Sin contactos todavía.${agencia.modoDemo ? "<br>Pulsa «Llega un lead de portal»." : "<br>Aparecerán aquí en cuanto escriba alguien."}</div>`;
+
+  const lead = leads.find((l) => l.id === actual);
+  pintarChat(lead);
+  pintarFicha(lead);
+
+  const ahora = Date.now();
+  const proximas = visitas.filter((v) => v.estado !== "cancelada" && Date.parse(v.fin) > ahora).sort((a, b) => a.inicio.localeCompare(b.inicio));
+  $("#agenda").innerHTML = proximas.length ? proximas.map((v) => {
+    const l = leads.find((x) => x.id === v.leadId);
+    return `<div class="visita"><b>${fmtHora(v.inicio)}</b> · ${esc(v.ref)}<br>${esc(l?.nombre ?? "")} · ${esc(l?.telefono ?? "")}<br><span class="modo">con ${esc(nombreComercial(v.comercialId))}</span></div>`;
+  }).join("") : `<div class="vacio">Sin visitas agendadas.</div>`;
+
+  $("#avisos").innerHTML = avisos.length ? avisos.map((a) => {
+    const tipo = { resumen: "Resumen", visita: "Visita", humano: "Requiere persona", captacion: "Captación: propietario" }[a.tipo];
+    const c = nombreComercial(a.comercialId);
+    return `<div class="aviso ${a.urgencia}"><div class="tipo">${tipo}${c ? " · para " + esc(c) : ""} · ${fmtHora(a.en)}</div>${esc(a.texto)}</div>`;
+  }).join("") : `<div class="vacio">Aquí llegan los avisos al comercial.</div>`;
+
+  $("#modo").innerHTML = `Modelo: ${esc(modo.modelo)} · WhatsApp: ${modo.whatsappReal ? "conectado" : "simulado"} · Email saliente: ${modo.emailReal ? "real" : "simulado"}`;
+}
+
+function pintarChat(lead) {
+  if (!lead) {
+    $("#chat-nombre").textContent = "Elige un contacto";
+    $("#chat-sub").textContent = "";
+    $("#chat-acciones").innerHTML = "";
+    $("#mensajes").innerHTML = "";
+    $("#composer").hidden = true;
+    return;
+  }
+  const demo = estado.agencia.modoDemo;
+  const humano = lead.estado === "humano";
+  $("#chat-nombre").textContent = lead.nombre ?? lead.telefono ?? lead.email;
+  $("#chat-sub").textContent = [lead.telefono, lead.email, "desde " + lead.origen].filter(Boolean).join(" · ");
+  $("#chat-acciones").innerHTML = humano
+    ? `<button id="devolver">Devolver al asistente</button>`
+    : lead.estado !== "descartado" ? `<button id="tomar" title="El asistente deja de contestar y respondes tú">Tomar la conversación</button>` : "";
+
+  const msgs = lead.mensajes.map((m) => {
+    const clases = ["msg", m.de, m.canal === "email" ? "email" : ""].join(" ");
+    const quien = { lead: lead.nombre ?? "Cliente", agente: "Asistente", comercial: "Comercial", sistema: "Sistema" }[m.de];
+    const cab = m.canal === "email" ? `<div class="meta">✉ ${esc(quien)}${m.asunto ? " · " + esc(m.asunto) : ""}</div>` : m.de === "comercial" ? `<div class="meta">Comercial</div>` : "";
+    const pl = m.plantilla ? `<div class="plantilla">Plantilla de WhatsApp aprobada: ${esc(m.plantilla)}</div>` : "";
+    return `<div class="${clases}">${pl}${cab}${formato(m.texto)}<span class="hora">${new Date(m.en).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}</span></div>`;
+  });
+  const ult = lead.mensajes.at(-1);
+  if (ult?.de === "lead" && !["humano", "descartado"].includes(lead.estado)) msgs.push(`<div class="escribiendo">${esc(estado.agencia.asistente)} está escribiendo…</div>`);
+  $("#mensajes").innerHTML = msgs.join("");
+  const sc = $("#mensajes").parentElement;
+  sc.scrollTop = sc.scrollHeight;
+
+  // Con la conversación en manos de una persona se responde como agencia.
+  // En modo demo, si la lleva el asistente, se escribe como si fuera el cliente.
+  $("#composer").hidden = !humano && !demo;
+  $("#canal").hidden = humano;
+  $("#texto").placeholder = humano ? "Responde como agencia…" : "Escribe como el cliente (simulación)…";
+  if (!humano) $("#canal").value = lead.canal;
+  $("#canal").querySelector('[value="whatsapp"]').disabled = !lead.telefono;
+  $("#canal").querySelector('[value="email"]').disabled = !lead.email;
+}
+
+function pintarFicha(lead) {
+  if (!lead) { $("#ficha").innerHTML = `<div class="vacio">La ficha del contacto aparece aquí.</div>`; return; }
+  const i = estado.inmuebles.find((x) => x.ref === lead.inmuebleRef);
+  const cual = Object.entries(lead.cualificacion ?? {});
+  $("#ficha").innerHTML = `<dl class="ficha">
+    <dt>Contacto</dt><dd><b>${esc(lead.nombre ?? "–")}</b> ${lead.temperatura ? `<span class="chip ${lead.temperatura}">${lead.temperatura}</span>` : ""}<br>${esc(lead.telefono ?? "")} ${esc(lead.email ?? "")}</dd>
+    <dt>Inmueble</dt><dd>${i ? `${esc(i.ref)} · ${esc(i.titulo)}` : "–"}</dd>
+    <dt>Comercial</dt><dd>${esc(nombreComercial(lead.comercialId) || "–")}</dd>
+    ${cual.map(([k, v]) => `<dt>${esc(etiquetas[k] ?? k)}</dt><dd>${esc(v)}</dd>`).join("")}
+    ${lead.notas ? `<dt>Notas</dt><dd>${esc(lead.notas)}</dd>` : ""}
+  </dl>`;
+}
+
+$("#leads").addEventListener("click", (e) => {
+  const el = e.target.closest(".lead");
+  if (el) { actual = el.dataset.id; pintar(); }
+});
+
+$("#chat-acciones").addEventListener("click", seguro(async (e) => {
+  if (e.target.id === "devolver") await A(`/leads/${actual}/devolver`, "POST");
+  if (e.target.id === "tomar") await A(`/leads/${actual}/pasar-a-persona`, "POST");
+}));
+
+const enviar = seguro(async () => {
+  const texto = $("#texto").value.trim();
+  const lead = estado.leads.find((l) => l.id === actual);
+  if (!texto || !lead) return;
+  $("#texto").value = "";
+  if (lead.estado === "humano") return A(`/leads/${lead.id}/responder`, "POST", { texto });
+  if ($("#canal").value === "whatsapp") await A("/sim/whatsapp", "POST", { telefono: lead.telefono, nombre: lead.nombre, texto });
+  else await A("/sim/email", "POST", { de: lead.email, nombre: lead.nombre, asunto: "Re: " + (lead.asuntoEmail ?? "Consulta"), texto });
+});
+$("#enviar").addEventListener("click", enviar);
+$("#texto").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); enviar(); }
+});
+
+// Simulador (modo demo)
+$("#escenario").innerHTML = ESCENARIOS.map((s, i) => `<option value="${i}">${esc(s.titulo)}</option>`).join("");
+function rellenarEscenario(i) {
+  const s = ESCENARIOS[i];
+  const f = $("#form-portal");
+  for (const k of ["portal", "nombre", "email", "telefono", "mensaje"]) f.elements[k].value = s[k];
+  if (estado.inmuebles.some((x) => x.ref === s.ref)) f.elements.ref.value = s.ref;
+}
+$("#escenario").addEventListener("change", (e) => rellenarEscenario(e.target.value));
+$("#btn-portal").addEventListener("click", () => {
+  if (!estado.inmuebles.length) return aviso("Primero añade algún inmueble", true);
+  $("#sel-ref").innerHTML = estado.inmuebles.map((i) => `<option value="${esc(i.ref)}">${esc(i.ref)} · ${esc(i.titulo)}${i.estado !== "disponible" ? " (" + i.estado + ")" : ""}</option>`).join("");
+  rellenarEscenario($("#escenario").value || 0);
+  $("#dlg-portal").showModal();
+});
+$("#dlg-portal").addEventListener("close", seguro(async () => {
+  if ($("#dlg-portal").returnValue !== "ok") return;
+  const { leadId } = await A("/sim/portal", "POST", Object.fromEntries(new FormData($("#form-portal"))));
+  actual = leadId;
+  cargar();
+}));
+$("#btn-wa").addEventListener("click", () => $("#dlg-wa").showModal());
+$("#dlg-wa").addEventListener("close", seguro(async () => {
+  if ($("#dlg-wa").returnValue !== "ok") return;
+  const { leadId } = await A("/sim/whatsapp", "POST", Object.fromEntries(new FormData($("#form-wa"))));
+  actual = leadId;
+  cargar();
+}));
+$("#btn-seg").addEventListener("click", seguro(async (e) => {
+  e.target.disabled = true;
+  try {
+    const { enviados } = await A("/demo/seguimientos", "POST");
+    aviso(enviados.length ? `Seguimientos enviados: ${enviados.length}` : "Nadie está esperando un seguimiento ahora mismo.");
+  } finally {
+    e.target.disabled = false;
+  }
+}));
+$("#btn-reset").addEventListener("click", seguro(async () => {
+  if (!confirm("¿Borrar todos los contactos, visitas y avisos de esta agencia de demo?")) return;
+  actual = null;
+  await A("/demo/reiniciar", "POST");
+}));
+
+// ---------- Inmuebles ----------
+
+function pintarInmuebles() {
+  if (!estado) return;
+  $("#tabla-inmuebles").innerHTML = estado.inmuebles.length ? estado.inmuebles.map((i) => `<tr>
+    <td>${esc(i.ref)}</td><td>${esc(i.titulo)}</td><td>${esc(i.operacion)}</td>
+    <td>${fmtEuros(i.precio)}${i.operacion === "alquiler" ? "/mes" : ""}</td><td>${esc(i.barrio)}</td>
+    <td><span class="chip">${esc(i.estado)}</span></td><td>${esc(nombreComercial(i.comercial))}</td>
+    <td style="white-space:nowrap">${esAdmin() ? `<button data-editar="${esc(i.ref)}">Editar</button> <button data-borrar="${esc(i.ref)}">Borrar</button>` : ""}</td>
+  </tr>`).join("") : `<tr><td colspan="8" class="vacio">Todavía no hay inmuebles. Sin cartera, el asistente solo puede tomar datos y pasar el contacto a un comercial.</td></tr>`;
+}
+
+function abrirInmueble(i) {
+  const activos = estado.comerciales.filter((c) => c.activo || c.id === i?.comercial);
+  if (!activos.length) return aviso("Primero añade un comercial en la pestaña Equipo", true);
+  const f = $("#form-inmueble");
+  f.reset();
+  $("#error-inmueble").textContent = "";
+  $("#sel-comercial-inmueble").innerHTML = activos.map((c) => `<option value="${c.id}">${esc(c.nombre)}</option>`).join("");
+  $("#titulo-inmueble").textContent = i ? `Editar ${i.ref}` : "Nuevo inmueble";
+  f.elements.ref.readOnly = !!i;
+  if (i) {
+    for (const k of ["ref", "titulo", "operacion", "precio", "barrio", "direccion", "m2", "habitaciones", "banos", "planta", "comunidad", "ibi", "condiciones", "estado", "comercial"]) {
+      f.elements[k].value = i[k] ?? "";
+    }
+    f.elements.extras.value = (i.extras ?? []).join(", ");
+  }
+  $("#dlg-inmueble").showModal();
+}
+$("#nuevo-inmueble").addEventListener("click", () => abrirInmueble(null));
+$("#tabla-inmuebles").addEventListener("click", seguro(async (e) => {
+  const ed = e.target.dataset.editar;
+  const bo = e.target.dataset.borrar;
+  if (ed) abrirInmueble(estado.inmuebles.find((i) => i.ref === ed));
+  if (bo && confirm(`¿Borrar el inmueble ${bo}? El asistente dejará de ofrecerlo.`)) {
+    await A(`/inmuebles/${encodeURIComponent(bo)}`, "DELETE");
+    await cargar();
+  }
+}));
+$("#form-inmueble").addEventListener("submit", async (e) => {
+  if (e.submitter?.value !== "ok") return;
+  e.preventDefault();
+  const f = e.target.elements;
+  const num = (k) => (f[k].value === "" ? undefined : Number(f[k].value));
+  const datos = {
+    titulo: f.titulo.value.trim(), operacion: f.operacion.value, precio: num("precio"),
+    barrio: f.barrio.value.trim(), direccion: f.direccion.value.trim(),
+    m2: num("m2") ?? 0, habitaciones: num("habitaciones") ?? 0, banos: num("banos") ?? 0, planta: f.planta.value.trim(),
+    extras: f.extras.value.split(",").map((x) => x.trim()).filter(Boolean),
+    comunidad: num("comunidad"), ibi: num("ibi"), condiciones: f.condiciones.value.trim() || undefined,
+    estado: f.estado.value, comercial: f.comercial.value,
+  };
+  try {
+    await A(`/inmuebles/${encodeURIComponent(f.ref.value.trim())}`, "PUT", datos);
+    $("#dlg-inmueble").close();
+    aviso("Inmueble guardado");
+    await cargar();
+  } catch (err) {
+    $("#error-inmueble").textContent = err.message;
+  }
+});
+
+// Importar y exportar en CSV
+async function leerArchivoTexto(archivo) {
+  const bytes = await archivo.arrayBuffer();
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder("windows-1252").decode(bytes); // CSV guardado por Excel en español
+  }
+}
+let csvPendiente = null;
+$("#archivo-inmuebles").addEventListener("change", seguro(async (e) => {
+  const archivo = e.target.files[0];
+  e.target.value = "";
+  if (!archivo) return;
+  csvPendiente = await leerArchivoTexto(archivo);
+  const r = await A("/inmuebles/importar", "POST", { csv: csvPendiente, aplicar: false });
+  $("#resumen-importar").innerHTML = `
+    <p>${r.validos ? `Se van a importar <b>${r.validos}</b> inmuebles: ${r.nuevos} nuevos y ${r.actualizados} que ya existían y se actualizan.` : "No hay ningún inmueble válido."}</p>
+    ${r.columnasIgnoradas.length ? `<p class="ayuda">Columnas que no se usan: ${r.columnasIgnoradas.map(esc).join(", ")}</p>` : ""}
+    ${r.errores.length ? `<p class="error">${r.errores.length} filas con problemas (no se importan):</p><ul>${r.errores.map((x) => `<li>Fila ${x.fila}${x.ref ? " (" + esc(x.ref) + ")" : ""}: ${esc(x.error)}</li>`).join("")}</ul>` : ""}`;
+  $("#confirmar-importar").hidden = !r.validos;
+  $("#dlg-importar").showModal();
+}));
+$("#dlg-importar").addEventListener("close", seguro(async () => {
+  if ($("#dlg-importar").returnValue !== "ok" || !csvPendiente) return;
+  const r = await A("/inmuebles/importar", "POST", { csv: csvPendiente, aplicar: true });
+  csvPendiente = null;
+  aviso(`Importados ${r.validos} inmuebles`);
+  await cargar();
+}));
+$("#exportar-inmuebles").addEventListener("click", (e) => {
+  e.currentTarget.href = `/api/agencias/${agenciaId}/inmuebles/exportar.csv`;
+});
+
+// ---------- Equipo ----------
+
+async function pintarEquipo() {
+  if (!estado || !esAdmin()) return;
+  $("#tabla-comerciales").innerHTML = estado.comerciales.length ? estado.comerciales.map((c) => `<tr>
+    <td>${esc(c.nombre)}</td><td>${esc(c.email)}</td><td>${esc(c.telefono)}</td><td>${esc((c.zonas ?? []).join(", "))}</td>
+    <td>${c.activo ? "Sí" : "No"}</td><td><button data-comercial="${c.id}">Editar</button></td></tr>`).join("")
+    : `<tr><td colspan="6" class="vacio">Añade al menos un comercial: las visitas se agendan en su agenda.</td></tr>`;
+  $("#sel-comercial-usuario").innerHTML = `<option value="">(ninguno)</option>` + estado.comerciales.map((c) => `<option value="${c.id}">${esc(c.nombre)}</option>`).join("");
+  const lista = await A("/usuarios").catch(() => []);
+  $("#tabla-usuarios").innerHTML = lista.map((u) => `<tr><td>${esc(u.nombre)}</td><td>${esc(u.email)}</td><td>${u.rol === "admin" ? "Administrador" : "Comercial"}</td>
+    <td>${u.id === yo.usuario.id ? "(tú)" : `<button data-borrar-usuario="${u.id}">Quitar acceso</button>`}</td></tr>`).join("");
+}
+
+function abrirComercial(c) {
+  const f = $("#form-comercial");
+  f.reset();
+  f.elements.id.value = c?.id ?? "";
+  f.elements.nombre.value = c?.nombre ?? "";
+  f.elements.email.value = c?.email ?? "";
+  f.elements.telefono.value = c?.telefono ?? "";
+  f.elements.zonas.value = (c?.zonas ?? []).join(", ");
+  f.elements.activo.checked = c?.activo ?? true;
+  $("#dlg-comercial").showModal();
+}
+$("#nuevo-comercial").addEventListener("click", () => abrirComercial(null));
+$("#tabla-comerciales").addEventListener("click", (e) => {
+  const id = e.target.dataset.comercial;
+  if (id) abrirComercial(estado.comerciales.find((c) => c.id === id));
+});
+$("#dlg-comercial").addEventListener("close", seguro(async () => {
+  if ($("#dlg-comercial").returnValue !== "ok") return;
+  const f = $("#form-comercial").elements;
+  const datos = {
+    nombre: f.nombre.value.trim(), email: f.email.value.trim(), telefono: f.telefono.value.trim(),
+    zonas: f.zonas.value.split(",").map((x) => x.trim()).filter(Boolean), activo: f.activo.checked,
+  };
+  if (f.id.value) await A(`/comerciales/${f.id.value}`, "PUT", datos);
+  else await A("/comerciales", "POST", datos);
+  aviso("Comercial guardado");
+  await cargar();
+}));
+$("#form-usuario").addEventListener("submit", seguro(async (e) => {
+  e.preventDefault();
+  const datos = Object.fromEntries(new FormData(e.target));
+  if (!datos.comercialId) datos.comercialId = null;
+  await A("/usuarios", "POST", datos);
+  e.target.reset();
+  aviso("Usuario creado. Pásale su email y contraseña por un canal seguro.");
+  pintarEquipo();
+}));
+$("#tabla-usuarios").addEventListener("click", seguro(async (e) => {
+  const id = e.target.dataset.borrarUsuario;
+  if (id && confirm("¿Quitar el acceso al panel a este usuario?")) {
+    await A(`/usuarios/${id}`, "DELETE");
+    pintarEquipo();
+  }
+}));
+
+// ---------- Configuración ----------
+
+const tramos = (s) => s.split(",").map((x) => x.trim().replace(/\s*-\s*/, "-")).filter(Boolean)
+  .map((x) => x.replace(/^(\d):/, "0$1:").replace(/-(\d):/, "-0$1:"));
+const lineas = (s) => s.split("\n").map((x) => x.trim()).filter(Boolean);
+const parDe = (linea) => {
+  const i = linea.indexOf(":");
+  return i < 0 ? [linea.trim(), ""] : [linea.slice(0, i).trim(), linea.slice(i + 1).trim()];
+};
+
+const cargarConfig = seguro(async () => {
+  const { nombre, config: c } = await A("/config");
+  const f = $("#form-config").elements;
+  f.nombre.value = nombre;
+  for (const k of ["ciudad", "telefono", "web", "politicaPrivacidadUrl", "crmWebhookUrl"]) f[k].value = c[k] ?? "";
+  f["asistente.nombre"].value = c.asistente.nombre;
+  f["asistente.idioma"].value = c.asistente.idioma;
+  f["asistente.tono"].value = c.asistente.tono;
+  for (const k of ["zonaHoraria", "duracionMinutos", "antelacionMinimaHoras", "diasVista"]) f[`horarioVisitas.${k}`].value = c.horarioVisitas[k];
+  $("#dias").innerHTML = DIAS.map((d) => `<div class="campo"><label>${NOMBRE_DIA[d]}</label><input name="dia.${d}" value="${esc((c.horarioVisitas.dias[d] ?? []).join(", "))}" placeholder="cerrado" /></div>`).join("");
+  f.cualificacion.value = c.cualificacion.map((q) => `${q.id}: ${q.pregunta}`).join("\n");
+  f.pasarAHumanoSi.value = c.pasarAHumanoSi.join("\n");
+  f["seguimientos.minutosTrasSilencio"].value = c.seguimientos.minutosTrasSilencio.join(", ");
+  f["seguimientos.plantillaFueraDeVentana"].value = c.seguimientos.plantillaFueraDeVentana;
+  f["whatsapp.plantillaPrimerContacto"].value = c.whatsapp.plantillaPrimerContacto;
+  f["whatsapp.primerContactoTrasLeadDePortal"].checked = c.whatsapp.primerContactoTrasLeadDePortal;
+  f.plantillas.value = Object.entries(c.whatsapp.plantillas).map(([k, v]) => `${k}: ${v}`).join("\n");
+  $("#estado-config").textContent = "";
+});
+
+$("#form-config").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target.elements;
+  const v = (k) => f[k].value.trim();
+  const config = {
+    ciudad: v("ciudad"), telefono: v("telefono"), web: v("web"), politicaPrivacidadUrl: v("politicaPrivacidadUrl"),
+    asistente: { nombre: v("asistente.nombre"), tono: v("asistente.tono"), idioma: v("asistente.idioma") },
+    horarioVisitas: {
+      zonaHoraria: v("horarioVisitas.zonaHoraria"),
+      duracionMinutos: Number(v("horarioVisitas.duracionMinutos")),
+      antelacionMinimaHoras: Number(v("horarioVisitas.antelacionMinimaHoras")),
+      diasVista: Number(v("horarioVisitas.diasVista")),
+      dias: Object.fromEntries(DIAS.map((d) => [d, tramos(f[`dia.${d}`].value)])),
+    },
+    cualificacion: lineas(f.cualificacion.value).map(parDe).map(([id, pregunta]) => ({ id: id.toLowerCase().normalize("NFD").replace(/[^a-z_]/g, "_"), pregunta })),
+    pasarAHumanoSi: lineas(f.pasarAHumanoSi.value),
+    seguimientos: {
+      minutosTrasSilencio: v("seguimientos.minutosTrasSilencio").split(",").map((x) => Number(x.trim())).filter((n) => n > 0),
+      plantillaFueraDeVentana: v("seguimientos.plantillaFueraDeVentana"),
+    },
+    whatsapp: {
+      primerContactoTrasLeadDePortal: f["whatsapp.primerContactoTrasLeadDePortal"].checked,
+      plantillaPrimerContacto: v("whatsapp.plantillaPrimerContacto"),
+      plantillas: Object.fromEntries(lineas(f.plantillas.value).map(parDe)),
+    },
+    crmWebhookUrl: v("crmWebhookUrl"),
+  };
+  const s = $("#estado-config");
+  try {
+    await A("/config", "PUT", { nombre: v("nombre"), config });
+    s.className = "ok";
+    s.textContent = "Guardado. El asistente ya usa la nueva configuración.";
+    cargar();
+  } catch (err) {
+    s.className = "error";
+    s.textContent = err.message;
+  }
+});
+
+// ---------- Integraciones ----------
+
+const cargarIntegraciones = seguro(async () => {
+  const { integraciones: i } = await A("/config");
+  $("#email-webhook").textContent = i.emailWebhook;
+  $("#email-direccion-p").hidden = !i.emailDireccion;
+  $("#email-direccion").textContent = i.emailDireccion ?? "";
+  $("#wa-webhook").textContent = i.whatsappWebhook;
+  $("#wa-estado").innerHTML = i.whatsappConectado
+    ? `<span class="ok">Conectado</span> · phone number ID <b>${esc(i.whatsappPhoneNumberId)}</b>`
+    : `Sin conectar. Mientras tanto los WhatsApp salientes se simulan en el panel.`;
+  $("#wa-desconectar").hidden = !i.whatsappConectado;
+  $("#form-wa-conectar").elements.phoneNumberId.value = i.whatsappPhoneNumberId ?? "";
+});
+$("#form-wa-conectar").addEventListener("submit", seguro(async (e) => {
+  e.preventDefault();
+  await A("/whatsapp", "PUT", Object.fromEntries(new FormData(e.target)));
+  e.target.elements.token.value = "";
+  aviso("Número de WhatsApp conectado");
+  cargarIntegraciones();
+  cargar();
+}));
+$("#wa-desconectar").addEventListener("click", seguro(async () => {
+  if (!confirm("¿Desconectar el número de WhatsApp? El asistente dejará de recibir y enviar por WhatsApp.")) return;
+  await A("/whatsapp", "DELETE");
+  cargarIntegraciones();
+  cargar();
+}));
+$("#regenerar-email").addEventListener("click", seguro(async () => {
+  if (!confirm("La URL actual dejará de funcionar y tendrás que cambiarla en el proveedor de email. ¿Seguir?")) return;
+  await A("/email/regenerar", "POST");
+  cargarIntegraciones();
+}));
+
+iniciar().catch((e) => aviso(e.message, true));

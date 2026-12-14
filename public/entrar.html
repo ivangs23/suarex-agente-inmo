@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Entrar · Asistente de leads</title>
+<link rel="stylesheet" href="/estilos.css" />
+<style>
+  body { display: grid; place-items: center; min-height: 100vh; }
+  .caja { width: min(360px, 92vw); }
+  .caja h1 { font-size: 18px; margin: 0 0 4px; }
+  .caja .campo { margin-top: 12px; }
+  .caja button { width: 100%; margin-top: 16px; }
+</style>
+</head>
+<body>
+<form class="tarjeta caja" id="form">
+  <h1>Asistente de leads</h1>
+  <div class="ayuda">SuarEx Soluciones Digitales</div>
+  <div class="campo"><label>Email</label><input name="email" type="email" autocomplete="username" required autofocus /></div>
+  <div class="campo"><label>Contraseña</label><input name="contrasena" type="password" autocomplete="current-password" required /></div>
+  <p class="error" id="error"></p>
+  <button class="primario">Entrar</button>
+</form>
+<script>
+  document.getElementById("form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const err = document.getElementById("error");
+    err.textContent = "";
+    const r = await fetch("/api/auth/entrar", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(Object.fromEntries(new FormData(e.target))),
+    });
+    if (r.ok) return (location.href = "/app");
+    err.textContent = (await r.json().catch(() => ({}))).error ?? "No se pudo entrar";
+  });
+</script>
+</body>
+</html>

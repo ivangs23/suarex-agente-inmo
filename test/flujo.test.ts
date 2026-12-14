@@ -1,31 +1,11 @@
-import { test, type TestContext } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { AddressInfo } from "node:net";
-import { crearApp } from "../src/app.js";
-import { Store } from "../src/store.js";
 import { huecosLibres } from "../src/calendario.js";
-import { cargarAgencia } from "../src/config.js";
-import { modeloFalso, LUNES_10H } from "./ayudas.js";
+import { LUNES_10H } from "./ayudas.js";
+import { montar } from "./montaje.js";
 
-async function montar(tc: TestContext, guion: Parameters<typeof modeloFalso>[0]) {
-  let ahora = LUNES_10H;
-  const modelo = modeloFalso(guion);
-  const store = new Store(null);
-  const { app, motor } = crearApp({ store, llamar: modelo.llamar, ahora: () => ahora, agruparMs: 30 });
-  const server = app.listen(0);
-  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const post = async (ruta: string, cuerpo: unknown) => {
-    const r = await fetch(base + ruta, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
-    assert.ok(r.ok, `${ruta} -> ${r.status}`);
-    return r.json();
-  };
-  const fin = async () => {
-    await motor.esperar();
-    server.closeAllConnections();
-    await new Promise((r) => server.close(r));
-  };
-  tc.after(fin);
-  return { modelo, store, motor, post, base, mover: (ms: number) => (ahora = new Date(ahora.getTime() + ms)) };
+async function idMarta(t: Awaited<ReturnType<typeof montar>>) {
+  return (await t.repo.comerciales()).find((c) => c.nombre === "Marta Ruiz")!.id;
 }
 
 const LAURA = { portal: "idealista", ref: "BM-101", nombre: "Laura Gómez", email: "laura@example.com", telefono: "612 345 678", mensaje: "¿Sigue disponible? Quiero verlo esta semana." };
@@ -35,10 +15,10 @@ test("lead de portal: responde por email, guarda datos y abre WhatsApp con plant
     [{ herramienta: { nombre: "ver_inmueble", entrada: { ref: "BM-101" } } }, { herramienta: { nombre: "guardar_datos_lead", entrada: { inmueble_ref: "BM-101", operacion: "compra" } } }],
     [{ texto: "Asunto: Re: Tu consulta\n\nHola Laura, soy Lucía, el asistente automático... Sigue disponible." }],
   ]);
-  const { leadId } = await t.post("/api/sim/portal", LAURA);
-  const lead = t.store.lead(leadId)!;
+  const { leadId } = await t.post(t.A + "/sim/portal", LAURA);
+  const lead = (await t.repo.lead(leadId))!;
   assert.equal(lead.origen, "idealista");
-  assert.equal(lead.comercialId, "marta");
+  assert.equal(lead.comercialId, await idMarta(t));
   assert.equal(lead.estado, "conversando");
   assert.equal(lead.cualificacion.operacion, "compra");
 
@@ -72,9 +52,11 @@ test("lead de portal: responde por email, guarda datos y abre WhatsApp con plant
 });
 
 test("WhatsApp: agrupa mensajes seguidos, ofrece huecos reales y agenda la visita", async (tc) => {
-  const agencia = cargarAgencia();
-  const huecos = huecosLibres(agencia, "marta", [], LUNES_10H);
-  const t = await montar(tc, [
+  const guion: Parameters<typeof montar>[1] = [];
+  const t = await montar(tc, guion);
+  const marta = await idMarta(t);
+  const huecos = huecosLibres(t.demo.config, marta, [], LUNES_10H);
+  guion.push(
     // Turno 1 (dos mensajes agrupados)
     [{ herramienta: { nombre: "guardar_datos_lead", entrada: { nombre: "Laura Gómez", inmueble_ref: "BM-101", operacion: "compra", presupuesto: "hasta 300.000 €", plazo: "1-2 meses", financiacion: "hipoteca preaprobada", temperatura: "caliente" } } }, { herramienta: { nombre: "ver_huecos_visita", entrada: { ref: "BM-101" } } }],
     [{ texto: `Te puedo ofrecer ${huecos[0].texto} o ${huecos[1].texto}. ¿Cuál te va mejor?` }],
@@ -82,45 +64,47 @@ test("WhatsApp: agrupa mensajes seguidos, ofrece huecos reales y agenda la visit
     [{ herramienta: { nombre: "agendar_visita", entrada: { ref: "BM-101", inicio: huecos[1].inicio } } }],
     [{ herramienta: { nombre: "avisar_comercial", entrada: { resumen: "Laura, compra, caliente. Visita agendada.", urgencia: "normal" } } }],
     [{ texto: "¡Hecho! Te espera Marta." }],
-  ]);
+  );
   const tel = "+34 612 345 678";
-  await t.post("/api/sim/whatsapp", { telefono: tel, nombre: "Laura", texto: "Hola, ¿el piso de Ruzafa sigue?" });
-  const { leadId } = await t.post("/api/sim/whatsapp", { telefono: "612345678", texto: "Busco comprar, hasta 300.000, con hipoteca preaprobada, en 1-2 meses" });
+  await t.post(t.A + "/sim/whatsapp", { telefono: tel, nombre: "Laura", texto: "Hola, ¿el piso de Ruzafa sigue?" });
+  const { leadId } = await t.post(t.A + "/sim/whatsapp", { telefono: "612345678", texto: "Busco comprar, hasta 300.000, con hipoteca preaprobada, en 1-2 meses" });
   await t.motor.esperar();
   assert.equal(t.modelo.consumidos(), 2, "los dos mensajes se responden en un solo turno");
-  assert.equal(t.store.leads().length, 1, "el mismo teléfono en otro formato es el mismo contacto");
+  assert.equal((await t.repo.leads()).length, 1, "el mismo teléfono en otro formato es el mismo contacto");
   const enviado = JSON.stringify(t.modelo.peticiones[0].messages[0]);
   assert.match(enviado, /sigue\?.*\\nBusco comprar/);
 
-  await t.post("/api/sim/whatsapp", { telefono: tel, texto: "El segundo me va bien" });
+  await t.post(t.A + "/sim/whatsapp", { telefono: tel, texto: "El segundo me va bien" });
   await t.motor.esperar();
-  const lead = t.store.lead(leadId)!;
+  const lead = (await t.repo.lead(leadId))!;
   assert.equal(lead.estado, "visita_agendada");
   assert.equal(lead.temperatura, "caliente");
-  const [visita] = t.store.visitas();
+  const [visita] = (await t.repo.visitas());
   assert.equal(visita.inicio, huecos[1].inicio);
-  assert.equal(visita.comercialId, "marta");
-  assert.deepEqual(t.store.avisos().map((a) => a.tipo).sort(), ["resumen", "visita"]);
+  assert.equal(visita.comercialId, marta);
+  assert.deepEqual((await t.repo.avisos()).map((a) => a.tipo).sort(), ["resumen", "visita"]);
   assert.equal(lead.mensajes.at(-1)!.texto, "¡Hecho! Te espera Marta.");
 
-  const estado = await (await fetch(t.base + "/api/estado")).json();
+  const { json: estado } = await t.pedir("GET", t.A + "/estado");
   assert.equal(estado.metricas.visitas, 1);
   assert.equal(estado.metricas.calientes, 1);
   assert.equal(estado.leads[0].historial, undefined, "el historial del modelo no se expone en la API");
 });
 
 test("no deja agendar sin teléfono y le devuelve el error al modelo", async (tc) => {
-  const huecos = huecosLibres(cargarAgencia(), "marta", [], LUNES_10H);
-  const t = await montar(tc, [
+  const guion: Parameters<typeof montar>[1] = [];
+  const t = await montar(tc, guion);
+  const huecos = huecosLibres(t.demo.config, await idMarta(t), [], LUNES_10H);
+  guion.push(
     [{ herramienta: { nombre: "agendar_visita", entrada: { ref: "BM-101", inicio: huecos[0].inicio } } }],
     [{ texto: "Para reservarte la visita necesito tu nombre y un teléfono." }],
-  ]);
-  await t.post("/api/sim/email", { de: "pepe@example.com", asunto: "Piso Ruzafa", texto: "Quiero verlo mañana a primera hora" });
+  );
+  await t.post(t.A + "/sim/email", { de: "pepe@example.com", asunto: "Piso Ruzafa", texto: "Quiero verlo mañana a primera hora" });
   await t.motor.esperar();
   const resultado = (t.modelo.peticiones[1].messages.at(-1)!.content as any[])[0];
   assert.equal(resultado.is_error, true);
   assert.match(resultado.content, /nombre y el teléfono/);
-  assert.equal(t.store.visitas().length, 0);
+  assert.equal((await t.repo.visitas()).length, 0);
 });
 
 test("paso a persona: el agente se calla, avisa y el comercial puede responder y devolverlo", async (tc) => {
@@ -129,20 +113,20 @@ test("paso a persona: el agente se calla, avisa y el comercial puede responder y
     [{ texto: "Un compañero te escribe en breve." }],
     [{ texto: "Perfecto, cuéntame qué más necesitas." }],
   ]);
-  const { leadId } = await t.post("/api/sim/whatsapp", { telefono: "600111222", nombre: "Pedro", texto: "¿Aceptaríais 260.000?" });
+  const { leadId } = await t.post(t.A + "/sim/whatsapp", { telefono: "600111222", nombre: "Pedro", texto: "¿Aceptaríais 260.000?" });
   await t.motor.esperar();
-  assert.equal(t.store.lead(leadId)!.estado, "humano");
-  await t.post("/api/sim/whatsapp", { telefono: "600111222", texto: "¿Hola?" });
+  assert.equal((await t.repo.lead(leadId))!.estado, "humano");
+  await t.post(t.A + "/sim/whatsapp", { telefono: "600111222", texto: "¿Hola?" });
   await t.motor.esperar();
   assert.equal(t.modelo.consumidos(), 2, "no llama al modelo mientras lo lleva una persona");
-  assert.equal(t.store.avisos().filter((a) => a.urgencia === "alta").length, 2);
+  assert.equal((await t.repo.avisos()).filter((a) => a.urgencia === "alta").length, 2);
 
-  await t.post(`/api/leads/${leadId}/responder`, { texto: "Hola Pedro, soy Marta. Lo consulto con la propiedad." });
-  await t.post(`/api/leads/${leadId}/devolver`, {});
-  await t.post("/api/sim/whatsapp", { telefono: "600111222", texto: "Gracias. ¿Tiene trastero?" });
+  await t.post(`${t.A}/leads/${leadId}/responder`, { texto: "Hola Pedro, soy Marta. Lo consulto con la propiedad." });
+  await t.post(`${t.A}/leads/${leadId}/devolver`, {});
+  await t.post(t.A + "/sim/whatsapp", { telefono: "600111222", texto: "Gracias. ¿Tiene trastero?" });
   await t.motor.esperar();
   assert.equal(t.modelo.consumidos(), 3);
-  assert.match(JSON.stringify(t.modelo.peticiones[2].messages), /un comercial de la agencia ha escrito al contacto/);
+  assert.match(JSON.stringify(t.modelo.peticiones[2].messages), /Admin Brisa, de la agencia, ha escrito al contacto/);
 });
 
 test("seguimientos: email con el modelo; WhatsApp fuera de 24 h con plantilla", async (tc) => {
@@ -151,27 +135,27 @@ test("seguimientos: email con el modelo; WhatsApp fuera de 24 h con plantilla", 
     [{ texto: "Hola, te escribo..." }], // respuesta al WhatsApp
     [{ texto: "¿Pudiste ver la info? Si quieres te propongo hora." }], // seguimiento por email
   ]);
-  await t.post("/api/sim/email", { de: "ana@example.com", nombre: "Ana", asunto: "Consulta", texto: "Info del ático" });
-  const { leadId: wa } = await t.post("/api/sim/whatsapp", { telefono: "699000111", nombre: "Rosa", texto: "Hola" });
+  await t.post(t.A + "/sim/email", { de: "ana@example.com", nombre: "Ana", asunto: "Consulta", texto: "Info del ático" });
+  const { leadId: wa } = await t.post(t.A + "/sim/whatsapp", { telefono: "699000111", nombre: "Rosa", texto: "Hola" });
   await t.motor.esperar();
 
-  assert.deepEqual(await t.motor.seguimientos(), [], "aún no toca");
+  assert.deepEqual(await t.motor.seguimientos(t.demo.id), [], "aún no toca");
   t.mover(25 * 3_600_000);
-  const enviados = await t.motor.seguimientos();
+  const enviados = await t.motor.seguimientos(t.demo.id);
   assert.equal(enviados.length, 2);
   await t.motor.esperar();
   assert.equal(t.modelo.consumidos(), 3, "la plantilla de WhatsApp no gasta llamada al modelo");
-  const ultimoWa = t.store.lead(wa)!.mensajes.at(-1)!;
+  const ultimoWa = (await t.repo.lead(wa))!.mensajes.at(-1)!;
   assert.equal(ultimoWa.plantilla, "seguimiento_visita");
   assert.match(JSON.stringify(t.modelo.peticiones[2].messages.at(-1)), /Es el seguimiento 1 de 3/);
 });
 
 test("BAJA en WhatsApp descarta el contacto y no responde", async (tc) => {
   const t = await montar(tc, [[{ texto: "Hola" }]]);
-  const { leadId } = await t.post("/api/sim/whatsapp", { telefono: "611000000", texto: "Hola" });
+  const { leadId } = await t.post(t.A + "/sim/whatsapp", { telefono: "611000000", texto: "Hola" });
   await t.motor.esperar();
-  await t.post("/api/sim/whatsapp", { telefono: "611000000", texto: "BAJA" });
+  await t.post(t.A + "/sim/whatsapp", { telefono: "611000000", texto: "BAJA" });
   await t.motor.esperar();
-  assert.equal(t.store.lead(leadId)!.estado, "descartado");
+  assert.equal((await t.repo.lead(leadId))!.estado, "descartado");
   assert.equal(t.modelo.consumidos(), 1);
 });

@@ -1,0 +1,75 @@
+# Despliegue con Coolify (o con `docker compose up -d` en cualquier servidor).
+# - En Coolify: nuevo recurso «Docker Compose» desde el repositorio, dominio en el servicio «app»
+#   (puerto 3000) y las variables de abajo en la pestaña Environment Variables.
+# - Postgres no expone ningún puerto fuera de esta red.
+# - Copia de la base de datos cada noche en el volumen «copias» (se guardan 14 días).
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://suarex:${POSTGRES_PASSWORD:?}@db:5432/suarex
+      URL_BASE: ${URL_BASE:?}
+      CLAVE_CIFRADO: ${CLAVE_CIFRADO:?}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?}
+      CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-opus-5-5}
+      CLAUDE_EFFORT: ${CLAUDE_EFFORT:-low}
+      SUPERADMIN_EMAIL: ${SUPERADMIN_EMAIL:-}
+      SUPERADMIN_PASSWORD: ${SUPERADMIN_PASSWORD:-}
+      WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-}
+      WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET:-}
+      WHATSAPP_API_VERSION: ${WHATSAPP_API_VERSION:-v23.0}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      EMAIL_DOMINIO_ENTRANTE: ${EMAIL_DOMINIO_ENTRANTE:-}
+    expose:
+      - "3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    mem_limit: 512m
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: suarex
+      POSTGRES_DB: suarex
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes:
+      - datos:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U suarex -d suarex"]
+      interval: 10s
+      retries: 6
+    mem_limit: 512m
+
+  copias:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes:
+      - copias:/copias
+    depends_on:
+      db:
+        condition: service_healthy
+    entrypoint:
+      - sh
+      - -c
+      - |
+        while true; do
+          f=/copias/suarex-$$(date +%F).sql.gz
+          pg_dump -h db -U suarex suarex | gzip > $$f.tmp && mv $$f.tmp $$f && echo "copia $$f"
+          find /copias -name 'suarex-*.sql.gz' -mtime +14 -delete
+          sleep 86400
+        done
+    mem_limit: 128m
+
+volumes:
+  datos:
+  copias:

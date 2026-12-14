@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Agencias · SuarEx</title>
+<link rel="stylesheet" href="/estilos.css" />
+</head>
+<body>
+<header>
+  <h1>Agencias<small>Panel de SuarEx Soluciones Digitales</small></h1>
+  <div class="usuario" style="margin-left:auto"><a href="/app">Ir al panel</a><button id="salir">Salir</button></div>
+</header>
+<main>
+  <div class="vista"><div class="contenedor">
+    <div class="tarjeta">
+      <h3>Clientes</h3>
+      <table><thead><tr><th>Agencia</th><th>Alta</th><th>WhatsApp</th><th>Activa</th><th>Modo demo</th><th></th></tr></thead><tbody id="tabla"></tbody></table>
+      <p class="ayuda">Una agencia inactiva no puede entrar al panel. En modo demo aparece el simulador de leads.</p>
+    </div>
+    <form class="tarjeta" id="form-alta">
+      <h3>Dar de alta una agencia</h3>
+      <div class="rejilla">
+        <div class="campo"><label>Nombre de la agencia</label><input name="nombre" required /></div>
+        <div class="campo"><label>Nombre del administrador</label><input name="adminNombre" required /></div>
+        <div class="campo"><label>Email del administrador</label><input name="adminEmail" type="email" required /></div>
+        <div class="campo"><label>Contraseña inicial (mín. 10)</label><input name="adminContrasena" type="password" minlength="10" required autocomplete="new-password" /></div>
+        <div class="campo"><label><input type="checkbox" name="modoDemo" style="width:auto" /> Empezar en modo demo</label></div>
+      </div>
+      <div class="fila-botones"><span id="estado"></span><button class="primario">Crear agencia</button></div>
+      <p class="ayuda">Se crea con una configuración por defecto, sin inmuebles ni comerciales. El administrador los completa desde su panel.</p>
+    </form>
+  </div></div>
+</main>
+<script type="module">
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  async function api(ruta, metodo = "GET", cuerpo) {
+    const r = await fetch(ruta, { method: metodo, headers: metodo === "GET" ? undefined : { "Content-Type": "application/json" }, body: metodo === "GET" ? undefined : JSON.stringify(cuerpo ?? {}) });
+    if (r.status === 401) return (location.href = "/entrar");
+    if (r.status === 403) return (location.href = "/app");
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `Error ${r.status}`);
+    return r.json();
+  }
+  async function cargar() {
+    const lista = await api("/api/admin/agencias");
+    $("#tabla").innerHTML = lista.map((a) => `<tr>
+      <td><b>${esc(a.nombre)}</b><br><span class="modo">${esc(a.slug)}</span></td>
+      <td>${new Date(a.creadaEn).toLocaleDateString("es-ES")}</td>
+      <td>${a.tieneWhatsapp ? "Conectado" : "–"}</td>
+      <td><input type="checkbox" data-id="${a.id}" data-campo="activa" ${a.activa ? "checked" : ""} /></td>
+      <td><input type="checkbox" data-id="${a.id}" data-campo="modoDemo" ${a.modoDemo ? "checked" : ""} /></td>
+      <td><a href="/app?agencia=${a.id}">Abrir</a></td></tr>`).join("");
+  }
+  $("#tabla").addEventListener("change", async (e) => {
+    const { id, campo } = e.target.dataset;
+    if (!id) return;
+    await api(`/api/admin/agencias/${id}`, "PUT", { [campo]: e.target.checked }).catch((err) => alert(err.message));
+    cargar();
+  });
+  $("#form-alta").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target.elements;
+    const s = $("#estado");
+    try {
+      await api("/api/admin/agencias", "POST", {
+        nombre: f.nombre.value.trim(),
+        modoDemo: f.modoDemo.checked,
+        admin: { nombre: f.adminNombre.value.trim(), email: f.adminEmail.value.trim(), contrasena: f.adminContrasena.value },
+      });
+      e.target.reset();
+      s.className = "ok";
+      s.textContent = "Agencia creada";
+      cargar();
+    } catch (err) {
+      s.className = "error";
+      s.textContent = err.message;
+    }
+  });
+  $("#salir").addEventListener("click", async () => {
+    await fetch("/api/auth/salir", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    location.href = "/entrar";
+  });
+  cargar().catch((e) => alert(e.message));
+</script>
+</body>
+</html>

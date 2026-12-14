@@ -1,4 +1,4 @@
-import type { AgenciaConfig } from "./config.js";
+import type { AgenciaConfig } from "./tipos.js";
 import { diaSemana, fechaLocal, localAUtc, sumarDias, legible } from "./tiempo.js";
 
 export interface Hueco {

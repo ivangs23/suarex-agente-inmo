@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import nodemailer, { type Transporter } from "nodemailer";
 import { entorno } from "./config.js";
-import { normalizarTelefono } from "./store.js";
+import { normalizarTelefono } from "./repo.js";
 
 /**
  * Envío real por WhatsApp Cloud API, email (SMTP) y webhook de CRM.
@@ -9,9 +9,14 @@ import { normalizarTelefono } from "./store.js";
  * muestra los mensajes en el simulador.
  */
 
-export async function whatsappTexto(telefono: string, texto: string) {
-  if (!entorno.whatsapp.activo) return { simulado: true };
-  return graph({
+export interface CredWhatsApp {
+  phoneNumberId: string;
+  token: string;
+}
+
+export async function whatsappTexto(cred: CredWhatsApp | null, telefono: string, texto: string) {
+  if (!cred) return { simulado: true };
+  return graph(cred, {
     messaging_product: "whatsapp",
     to: normalizarTelefono(telefono),
     type: "text",
@@ -19,9 +24,9 @@ export async function whatsappTexto(telefono: string, texto: string) {
   });
 }
 
-export async function whatsappPlantilla(telefono: string, nombre: string, parametros: string[]) {
-  if (!entorno.whatsapp.activo) return { simulado: true };
-  return graph({
+export async function whatsappPlantilla(cred: CredWhatsApp | null, telefono: string, nombre: string, parametros: string[]) {
+  if (!cred) return { simulado: true };
+  return graph(cred, {
     messaging_product: "whatsapp",
     to: normalizarTelefono(telefono),
     type: "template",
@@ -33,11 +38,10 @@ export async function whatsappPlantilla(telefono: string, nombre: string, parame
   });
 }
 
-async function graph(cuerpo: unknown) {
-  const w = entorno.whatsapp;
-  const r = await fetch(`https://graph.facebook.com/${w.apiVersion}/${w.phoneNumberId}/messages`, {
+async function graph(cred: CredWhatsApp, cuerpo: unknown) {
+  const r = await fetch(`https://graph.facebook.com/${entorno.whatsapp.apiVersion}/${cred.phoneNumberId}/messages`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${w.token}`, "Content-Type": "application/json" },
+    headers: { Authorization: `Bearer ${cred.token}`, "Content-Type": "application/json" },
     body: JSON.stringify(cuerpo),
   });
   if (!r.ok) throw new Error(`WhatsApp API ${r.status}: ${await r.text()}`);
@@ -46,7 +50,7 @@ async function graph(cuerpo: unknown) {
 
 /** Comprueba la firma X-Hub-Signature-256 que Meta añade a cada webhook. */
 export function firmaWhatsAppValida(cuerpoCrudo: Buffer, firma: string | undefined, secreto = entorno.whatsapp.appSecret): boolean {
-  if (!secreto) return true; // sin secreto configurado (solo desarrollo)
+  if (!secreto) return process.env.NODE_ENV !== "production"; // sin secreto solo se acepta en desarrollo
   if (!firma?.startsWith("sha256=")) return false;
   const esperada = crypto.createHmac("sha256", secreto).update(cuerpoCrudo).digest("hex");
   const a = Buffer.from(firma.slice(7));
@@ -55,11 +59,21 @@ export function firmaWhatsAppValida(cuerpoCrudo: Buffer, firma: string | undefin
 }
 
 /** Extrae los mensajes de texto entrantes del payload del webhook de WhatsApp Cloud API. */
-export function mensajesWhatsApp(payload: any): { telefono: string; nombre?: string; texto: string; idMeta: string }[] {
-  const res: { telefono: string; nombre?: string; texto: string; idMeta: string }[] = [];
+export interface MensajeEntranteWA {
+  phoneNumberId: string;
+  telefono: string;
+  nombre?: string;
+  texto: string;
+  idMeta: string;
+}
+
+export function mensajesWhatsApp(payload: any): MensajeEntranteWA[] {
+  const res: MensajeEntranteWA[] = [];
   for (const entry of payload?.entry ?? []) {
     for (const change of entry?.changes ?? []) {
       const v = change?.value;
+      // Número de la agencia que recibe el mensaje: así se sabe de qué cliente es
+      const phoneNumberId = String(v?.metadata?.phone_number_id ?? "");
       const nombres = new Map<string, string>((v?.contacts ?? []).map((c: any) => [c.wa_id, c.profile?.name]));
       for (const m of v?.messages ?? []) {
         let texto: string | undefined;
@@ -67,7 +81,7 @@ export function mensajesWhatsApp(payload: any): { telefono: string; nombre?: str
         else if (m.type === "button") texto = m.button?.text;
         else if (m.type === "interactive") texto = m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title;
         else texto = `[El contacto ha enviado un mensaje de tipo ${m.type} que no se puede leer automáticamente]`;
-        if (texto) res.push({ telefono: m.from, nombre: nombres.get(m.from), texto, idMeta: m.id });
+        if (texto) res.push({ phoneNumberId, telefono: m.from, nombre: nombres.get(m.from), texto, idMeta: m.id });
       }
     }
   }
@@ -76,7 +90,7 @@ export function mensajesWhatsApp(payload: any): { telefono: string; nombre?: str
 
 let transporte: Transporter | null = null;
 
-export async function enviarEmail(para: string, asunto: string, texto: string) {
+export async function enviarEmail(d: { para: string; asunto: string; texto: string; nombreRemitente: string; responderA?: string }) {
   if (!entorno.email.activo) return { simulado: true };
   transporte ??= nodemailer.createTransport({
     host: entorno.email.host,
@@ -84,14 +98,20 @@ export async function enviarEmail(para: string, asunto: string, texto: string) {
     secure: entorno.email.port === 465,
     auth: entorno.email.user ? { user: entorno.email.user, pass: entorno.email.pass } : undefined,
   });
-  return transporte.sendMail({ from: entorno.email.from, to: para, subject: asunto, text: texto });
+  return transporte.sendMail({
+    from: { name: d.nombreRemitente, address: entorno.email.from },
+    replyTo: d.responderA,
+    to: d.para,
+    subject: d.asunto,
+    text: d.texto,
+  });
 }
 
 /** Envía cada evento relevante a un webhook (Zapier, Make, n8n o el CRM del cliente). */
-export async function notificarCrm(evento: string, datos: unknown) {
-  if (!entorno.crmWebhookUrl) return;
+export async function notificarCrm(url: string | undefined, evento: string, datos: unknown) {
+  if (!url) return;
   try {
-    await fetch(entorno.crmWebhookUrl, {
+    await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ evento, datos, en: new Date().toISOString() }),

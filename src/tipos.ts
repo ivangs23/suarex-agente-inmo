@@ -1,0 +1,139 @@
+import type Anthropic from "@anthropic-ai/sdk";
+
+/** Configuración de cada agencia, editable desde el panel. */
+export interface AgenciaConfig {
+  ciudad: string;
+  telefono: string;
+  web: string;
+  politicaPrivacidadUrl: string;
+  asistente: { nombre: string; tono: string; idioma: string };
+  horarioVisitas: {
+    zonaHoraria: string;
+    duracionMinutos: number;
+    dias: Record<string, string[]>;
+    antelacionMinimaHoras: number;
+    diasVista: number;
+  };
+  cualificacion: { id: string; pregunta: string }[];
+  seguimientos: { minutosTrasSilencio: number[]; plantillaFueraDeVentana: string };
+  whatsapp: {
+    primerContactoTrasLeadDePortal: boolean;
+    plantillaPrimerContacto: string;
+    /** Texto de cada plantilla tal como está aprobada en Meta; {{1}}, {{2}}... son parámetros. */
+    plantillas: Record<string, string>;
+  };
+  pasarAHumanoSi: string[];
+  /** Opcional: recibe un POST JSON por cada visita, aviso y mensaje (Zapier, Make, n8n o el CRM). */
+  crmWebhookUrl?: string;
+}
+
+export interface Agencia {
+  id: string;
+  slug: string;
+  nombre: string;
+  config: AgenciaConfig;
+  modoDemo: boolean;
+  activa: boolean;
+  emailToken: string;
+  whatsappPhoneNumberId: string | null;
+  tieneWhatsapp: boolean;
+  creadaEn: string;
+}
+
+export interface Comercial {
+  id: string;
+  nombre: string;
+  email: string;
+  telefono: string;
+  zonas: string[];
+  activo: boolean;
+}
+
+export interface Inmueble {
+  ref: string;
+  titulo: string;
+  operacion: "venta" | "alquiler";
+  precio: number;
+  barrio: string;
+  direccion: string;
+  m2: number;
+  habitaciones: number;
+  banos: number;
+  planta: string;
+  extras: string[];
+  comunidad?: number;
+  ibi?: number;
+  condiciones?: string;
+  estado: "disponible" | "reservado" | "vendido" | "alquilado";
+  /** id del comercial responsable */
+  comercial: string;
+}
+
+export type Canal = "whatsapp" | "email";
+export type EstadoLead = "nuevo" | "conversando" | "cualificado" | "visita_agendada" | "humano" | "descartado";
+
+export interface MensajeVisible {
+  id: string;
+  de: "lead" | "agente" | "comercial" | "sistema";
+  canal: Canal;
+  texto: string;
+  en: string;
+  asunto?: string | null;
+  plantilla?: string | null;
+}
+
+export interface Lead {
+  id: string;
+  nombre?: string | null;
+  telefono?: string | null;
+  email?: string | null;
+  canal: Canal;
+  origen: string;
+  inmuebleRef?: string | null;
+  estado: EstadoLead;
+  temperatura?: "caliente" | "templado" | "frio" | null;
+  cualificacion: Record<string, string>;
+  notas?: string | null;
+  comercialId?: string | null;
+  creadoEn: string;
+  primeraRespuestaEn?: string | null;
+  ultimoMensajeLeadEn?: string | null;
+  ultimoMensajeAgenteEn?: string | null;
+  seguimientosEnviados: number;
+  asuntoEmail?: string | null;
+  mensajes: MensajeVisible[];
+}
+
+export type HistorialModelo = Anthropic.Beta.Messages.BetaMessageParam[];
+
+export interface Visita {
+  id: string;
+  leadId: string;
+  ref: string;
+  comercialId: string;
+  inicio: string;
+  fin: string;
+  estado: "agendada" | "cancelada";
+  creadaEn: string;
+}
+
+export interface Aviso {
+  id: string;
+  comercialId?: string | null;
+  leadId: string;
+  tipo: "resumen" | "visita" | "humano" | "captacion";
+  urgencia: "normal" | "alta";
+  texto: string;
+  en: string;
+}
+
+export type Rol = "superadmin" | "admin" | "comercial";
+
+export interface Usuario {
+  id: string;
+  agenciaId: string | null;
+  email: string;
+  nombre: string;
+  rol: Rol;
+  comercialId: string | null;
+}

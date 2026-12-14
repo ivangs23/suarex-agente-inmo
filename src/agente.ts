@@ -3,7 +3,7 @@ import type { Contexto } from "./herramientas.js";
 import { definiciones, ejecutar } from "./herramientas.js";
 import { promptSistema } from "./prompt.js";
 import { entorno } from "./config.js";
-import type { Canal, Lead } from "./store.js";
+import type { Canal } from "./tipos.js";
 
 type Beta = Anthropic.Beta.Messages.BetaMessage;
 type Params = Anthropic.Beta.Messages.MessageCreateParamsNonStreaming;
@@ -24,6 +24,7 @@ export interface ResultadoTurno {
 
 const MAX_VUELTAS = 8;
 
+/** Atiende los turnos de una agencia. Se crea con el contexto fresco de cada agencia. */
 export class Agente {
   private sistema: string;
 
@@ -31,11 +32,11 @@ export class Agente {
     private ctx: Contexto,
     private llamar: LlamadaModelo,
   ) {
-    this.sistema = promptSistema(ctx.agencia, ctx.inmuebles);
+    this.sistema = promptSistema(ctx.agencia, ctx.comerciales.filter((c) => c.activo), ctx.inmuebles);
   }
 
   cabecera(canal: Canal): string {
-    const zona = this.ctx.agencia.horarioVisitas.zonaHoraria;
+    const zona = this.ctx.agencia.config.horarioVisitas.zonaHoraria;
     const ahora = new Intl.DateTimeFormat("es-ES", { timeZone: zona, dateStyle: "full", timeStyle: "short" }).format(this.ctx.ahora());
     return `[Canal: ${canal} · ${ahora} (${zona})]`;
   }
@@ -45,28 +46,29 @@ export class Agente {
    * bucle de herramientas hasta que el modelo termina. Devuelve el texto a enviar.
    */
   async turno(leadId: string, texto: string): Promise<ResultadoTurno> {
-    const store = this.ctx.store;
-    const lead = store.lead(leadId);
-    if (!lead) throw new Error(`Lead ${leadId} no existe`);
-
-    store.anadirHistorial(leadId, { role: "user", content: [{ type: "text", text: texto }] });
+    const repo = this.ctx.repo;
+    const historial = await repo.historial(leadId);
+    const nuevo: Anthropic.Beta.Messages.BetaMessageParam = { role: "user", content: [{ type: "text", text: texto }] };
+    historial.push(nuevo);
+    await repo.anadirHistorial(leadId, nuevo);
     const usadas: string[] = [];
 
     for (let vuelta = 0; vuelta < MAX_VUELTAS; vuelta++) {
-      const actual = store.lead(leadId) as Lead;
       const resp = await this.llamar({
         model: entorno.modelo,
         max_tokens: 16000,
         system: [{ type: "text", text: this.sistema, cache_control: { type: "ephemeral" } }],
         tools: definiciones,
-        messages: actual.historial,
+        messages: historial,
         cache_control: { type: "ephemeral" },
         output_config: { effort: entorno.esfuerzo },
         betas: ["server-side-fallback-2026-07-01"],
         fallbacks: "default",
       });
 
-      store.anadirHistorial(leadId, { role: "assistant", content: resp.content as Anthropic.Beta.Messages.BetaContentBlockParam[] });
+      const respuesta: Anthropic.Beta.Messages.BetaMessageParam = { role: "assistant", content: resp.content as Anthropic.Beta.Messages.BetaContentBlockParam[] };
+      historial.push(respuesta);
+      await repo.anadirHistorial(leadId, respuesta);
 
       if (resp.stop_reason === "refusal") {
         return { texto: null, herramientas: usadas, rechazado: true };
@@ -82,16 +84,22 @@ export class Agente {
         return { texto: textoFinal || null, herramientas: usadas };
       }
 
-      const resultados: Anthropic.Beta.Messages.BetaToolResultBlockParam[] = usos.map((u) => {
+      // En orden, no en paralelo: varias herramientas pueden tocar la misma ficha
+      const resultados: Anthropic.Beta.Messages.BetaToolResultBlockParam[] = [];
+      for (const u of usos) {
         usadas.push(u.name);
         try {
-          const salida = ejecutar(this.ctx, store.lead(leadId) as Lead, u.name, u.input);
-          return { type: "tool_result", tool_use_id: u.id, content: salida };
+          const lead = await repo.lead(leadId);
+          if (!lead) throw new Error("El contacto ya no existe");
+          const salida = await ejecutar(this.ctx, lead, u.name, u.input);
+          resultados.push({ type: "tool_result", tool_use_id: u.id, content: salida });
         } catch (err) {
-          return { type: "tool_result", tool_use_id: u.id, content: (err as Error).message, is_error: true };
+          resultados.push({ type: "tool_result", tool_use_id: u.id, content: (err as Error).message, is_error: true });
         }
-      });
-      store.anadirHistorial(leadId, { role: "user", content: resultados });
+      }
+      const msgResultados: Anthropic.Beta.Messages.BetaMessageParam = { role: "user", content: resultados };
+      historial.push(msgResultados);
+      await repo.anadirHistorial(leadId, msgResultados);
     }
     return { texto: null, herramientas: usadas };
   }

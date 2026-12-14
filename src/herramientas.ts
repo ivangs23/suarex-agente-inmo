@@ -1,15 +1,17 @@
 import { z } from "zod";
 import type Anthropic from "@anthropic-ai/sdk";
-import type { AgenciaConfig, Inmueble } from "./config.js";
-import type { Store, Lead } from "./store.js";
+import type { Agencia, Comercial, Inmueble, Lead } from "./tipos.js";
+import type { Repo } from "./repo.js";
 import { huecosLibres, huecoValido } from "./calendario.js";
 import { legible } from "./tiempo.js";
 import { formatoPrecio } from "./prompt.js";
 
+/** Todo lo que el agente necesita de UNA agencia para atender un turno. */
 export interface Contexto {
-  agencia: AgenciaConfig;
+  agencia: Agencia;
+  comerciales: Comercial[];
   inmuebles: Inmueble[];
-  store: Store;
+  repo: Repo;
   ahora: () => Date;
   alNotificar?: (evento: "visita" | "aviso" | "humano", datos: unknown) => void;
 }
@@ -159,18 +161,20 @@ function buscarRef(ctx: Contexto, ref: string) {
   return ctx.inmuebles.find((i) => i.ref.toLowerCase() === ref.trim().toLowerCase());
 }
 
-function comercialDe(ctx: Contexto, i: Inmueble) {
-  return ctx.agencia.comerciales.find((c) => c.id === i.comercial) ?? ctx.agencia.comerciales[0];
+function comercialDe(ctx: Contexto, i: Inmueble): Comercial {
+  const c = ctx.comerciales.find((c) => c.id === i.comercial && c.activo) ?? ctx.comerciales.find((c) => c.activo);
+  if (!c) throw new Error("La agencia no tiene comerciales activos: pasa la conversación a una persona.");
+  return c;
 }
 
 /** Ejecuta una herramienta y devuelve el texto (JSON) para el tool_result. Lanza Error si falla. */
-export function ejecutar(ctx: Contexto, lead: Lead, nombre: string, entrada: unknown): string {
+export async function ejecutar(ctx: Contexto, lead: Lead, nombre: string, entrada: unknown): Promise<string> {
   if (!(nombre in esquemas)) throw new Error(`Herramienta desconocida: ${nombre}`);
   const n = nombre as NombreHerramienta;
   const parsed = esquemas[n].safeParse(entrada);
   if (!parsed.success) throw new Error(`Entrada no válida: ${parsed.error.message}`);
   const e = parsed.data as any;
-  const zona = ctx.agencia.horarioVisitas.zonaHoraria;
+  const zona = ctx.agencia.config.horarioVisitas.zonaHoraria;
 
   switch (n) {
     case "buscar_inmuebles": {
@@ -202,14 +206,14 @@ export function ejecutar(ctx: Contexto, lead: Lead, nombre: string, entrada: unk
         const i = buscarRef(ctx, inmueble_ref);
         if (i) {
           cambios.inmuebleRef = i.ref;
-          cambios.comercialId = lead.comercialId ?? i.comercial;
+          cambios.comercialId = lead.comercialId ?? comercialDe(ctx, i).id;
         }
       }
       if (temperatura) cambios.temperatura = temperatura;
       if (notas) cambios.notas = notas;
       const tieneCual = ["operacion", "presupuesto", "plazo"].every((k) => (cambios.cualificacion ?? {})[k]);
       if (lead.estado === "nuevo" || lead.estado === "conversando") cambios.estado = tieneCual ? "cualificado" : "conversando";
-      ctx.store.actualizarLead(lead.id, cambios);
+      await ctx.repo.actualizarLead(lead.id, cambios);
       return JSON.stringify({ ok: true });
     }
     case "ver_huecos_visita": {
@@ -217,7 +221,7 @@ export function ejecutar(ctx: Contexto, lead: Lead, nombre: string, entrada: unk
       if (!i) throw new Error(`No existe el inmueble ${e.ref}`);
       if (i.estado !== "disponible") return JSON.stringify({ resultado: `El inmueble está ${i.estado}; no se puede visitar.` });
       const c = comercialDe(ctx, i);
-      const huecos = huecosLibres(ctx.agencia, c.id, ctx.store.visitas(), ctx.ahora(), { desdeFecha: e.desde_fecha });
+      const huecos = huecosLibres(ctx.agencia.config, c.id, await ctx.repo.visitas(), ctx.ahora(), { desdeFecha: e.desde_fecha });
       return JSON.stringify({ comercial: c.nombre, huecos: huecos.map((h) => ({ inicio: h.inicio, texto: h.texto })) });
     }
     case "agendar_visita": {
@@ -227,18 +231,18 @@ export function ejecutar(ctx: Contexto, lead: Lead, nombre: string, entrada: unk
         throw new Error("Faltan el nombre y el teléfono del contacto. Pídelos y guárdalos antes de agendar.");
       }
       const c = comercialDe(ctx, i);
-      const hueco = huecoValido(ctx.agencia, c.id, ctx.store.visitas(), ctx.ahora(), e.inicio);
+      const hueco = huecoValido(ctx.agencia.config, c.id, await ctx.repo.visitas(), ctx.ahora(), e.inicio);
       if (!hueco) throw new Error("Ese hueco ya no está libre o no es válido. Vuelve a consultar ver_huecos_visita.");
-      const visita = ctx.store.crearVisita({ leadId: lead.id, ref: i.ref, comercialId: c.id, inicio: hueco.inicio, fin: hueco.fin });
-      ctx.store.actualizarLead(lead.id, { estado: "visita_agendada", inmuebleRef: i.ref, comercialId: c.id });
-      ctx.store.crearAviso({
+      const visita = await ctx.repo.crearVisita({ leadId: lead.id, ref: i.ref, comercialId: c.id, inicio: hueco.inicio, fin: hueco.fin });
+      const actualizado = await ctx.repo.actualizarLead(lead.id, { estado: "visita_agendada", inmuebleRef: i.ref, comercialId: c.id });
+      await ctx.repo.crearAviso({
         comercialId: c.id,
         leadId: lead.id,
         tipo: "visita",
         urgencia: "normal",
         texto: `Visita agendada: ${lead.nombre} (${lead.telefono}) · ${i.ref} ${i.titulo} · ${legible(new Date(hueco.inicio), zona)}`,
       });
-      ctx.alNotificar?.("visita", { visita, lead: ctx.store.lead(lead.id), inmueble: i });
+      ctx.alNotificar?.("visita", { visita, lead: actualizado, inmueble: i });
       return JSON.stringify({
         ok: true,
         confirmacion: `${legible(new Date(hueco.inicio), zona)} con ${c.nombre}`,
@@ -246,21 +250,22 @@ export function ejecutar(ctx: Contexto, lead: Lead, nombre: string, entrada: unk
       });
     }
     case "avisar_comercial": {
-      const comercialId = lead.comercialId ?? (lead.inmuebleRef ? buscarRef(ctx, lead.inmuebleRef)?.comercial : undefined);
-      const aviso = ctx.store.crearAviso({ comercialId, leadId: lead.id, tipo: "resumen", urgencia: e.urgencia, texto: e.resumen });
-      ctx.alNotificar?.("aviso", { aviso, lead: ctx.store.lead(lead.id) });
+      const inm = lead.inmuebleRef ? buscarRef(ctx, lead.inmuebleRef) : undefined;
+      const comercialId = lead.comercialId ?? (inm ? comercialDe(ctx, inm).id : null);
+      const aviso = await ctx.repo.crearAviso({ comercialId, leadId: lead.id, tipo: "resumen", urgencia: e.urgencia, texto: e.resumen });
+      ctx.alNotificar?.("aviso", { aviso, lead });
       return JSON.stringify({ ok: true });
     }
     case "pasar_a_humano": {
-      ctx.store.actualizarLead(lead.id, { estado: "humano" });
-      const aviso = ctx.store.crearAviso({
+      const actualizado = await ctx.repo.actualizarLead(lead.id, { estado: "humano" });
+      const aviso = await ctx.repo.crearAviso({
         comercialId: lead.comercialId,
         leadId: lead.id,
         tipo: e.es_propietario ? "captacion" : "humano",
         urgencia: "alta",
         texto: `${e.motivo}. ${e.resumen}`,
       });
-      ctx.alNotificar?.("humano", { aviso, lead: ctx.store.lead(lead.id) });
+      ctx.alNotificar?.("humano", { aviso, lead: actualizado });
       return JSON.stringify({ ok: true, nota: "Las respuestas automáticas quedan paradas para este contacto." });
     }
   }

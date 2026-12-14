@@ -1,0 +1,273 @@
+import { randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
+import type { Db } from "./db/index.js";
+import type { Aviso, Comercial, HistorialModelo, Inmueble, Lead, MensajeVisible, Visita } from "./tipos.js";
+
+/** Avisa de cambios para refrescar los paneles en vivo (SSE). */
+export const bus = new EventEmitter();
+bus.setMaxListeners(1000);
+
+export function normalizarTelefono(t: string) {
+  const d = t.replace(/[^\d]/g, "");
+  return d.length === 9 ? "34" + d : d;
+}
+
+const COLUMNAS_LEAD: Record<string, string> = {
+  nombre: "nombre",
+  telefono: "telefono",
+  email: "email",
+  canal: "canal",
+  origen: "origen",
+  inmuebleRef: "inmueble_ref",
+  estado: "estado",
+  temperatura: "temperatura",
+  cualificacion: "cualificacion",
+  notas: "notas",
+  comercialId: "comercial_id",
+  asuntoEmail: "asunto_email",
+  seguimientosEnviados: "seguimientos_enviados",
+  primeraRespuestaEn: "primera_respuesta_en",
+  ultimoMensajeLeadEn: "ultimo_mensaje_lead_en",
+  ultimoMensajeAgenteEn: "ultimo_mensaje_agente_en",
+};
+
+function filaALead(f: any, mensajes: MensajeVisible[] = []): Lead {
+  return {
+    id: f.id,
+    nombre: f.nombre,
+    telefono: f.telefono,
+    email: f.email,
+    canal: f.canal,
+    origen: f.origen,
+    inmuebleRef: f.inmueble_ref,
+    estado: f.estado,
+    temperatura: f.temperatura,
+    cualificacion: f.cualificacion ?? {},
+    notas: f.notas,
+    comercialId: f.comercial_id,
+    asuntoEmail: f.asunto_email,
+    seguimientosEnviados: f.seguimientos_enviados,
+    creadoEn: f.creado_en,
+    primeraRespuestaEn: f.primera_respuesta_en,
+    ultimoMensajeLeadEn: f.ultimo_mensaje_lead_en,
+    ultimoMensajeAgenteEn: f.ultimo_mensaje_agente_en,
+    mensajes,
+  };
+}
+
+const filaAMensaje = (f: any): MensajeVisible => ({ id: f.id, de: f.de, canal: f.canal, texto: f.texto, en: f.en, asunto: f.asunto, plantilla: f.plantilla });
+const filaAVisita = (f: any): Visita => ({ id: f.id, leadId: f.lead_id, ref: f.ref, comercialId: f.comercial_id, inicio: f.inicio, fin: f.fin, estado: f.estado, creadaEn: f.creada_en });
+const filaAAviso = (f: any): Aviso => ({ id: f.id, leadId: f.lead_id, comercialId: f.comercial_id, tipo: f.tipo, urgencia: f.urgencia, texto: f.texto, en: f.en });
+export const filaAComercial = (f: any): Comercial => ({ id: f.id, nombre: f.nombre, email: f.email, telefono: f.telefono, zonas: f.zonas ?? [], activo: f.activo });
+
+/**
+ * Acceso a los datos de UNA agencia. Todas las consultas filtran por agencia_id:
+ * es la frontera que separa a los clientes entre sí.
+ */
+export class Repo {
+  reloj: () => Date = () => new Date();
+
+  constructor(
+    private db: Db,
+    readonly agenciaId: string,
+  ) {}
+
+  private ahora() {
+    return this.reloj().toISOString();
+  }
+
+  private avisar(evento: string) {
+    bus.emit("cambio", { agenciaId: this.agenciaId, evento });
+  }
+
+  // ----- Cartera y equipo -----
+
+  async inmuebles(): Promise<Inmueble[]> {
+    const filas = await this.db.query("select ref, datos from inmuebles where agencia_id = $1 order by ref", [this.agenciaId]);
+    return filas.map((f) => ({ ...f.datos, ref: f.ref }));
+  }
+
+  async guardarInmueble(i: Inmueble) {
+    await this.db.query(
+      `insert into inmuebles (id, agencia_id, ref, datos) values ($1, $2, $3, $4::jsonb)
+       on conflict (agencia_id, ref) do update set datos = excluded.datos, actualizado_en = now()`,
+      [randomUUID(), this.agenciaId, i.ref, JSON.stringify(i)],
+    );
+    this.avisar("inmueble");
+  }
+
+  async borrarInmueble(ref: string) {
+    await this.db.query("delete from inmuebles where agencia_id = $1 and ref = $2", [this.agenciaId, ref]);
+    this.avisar("inmueble");
+  }
+
+  async comerciales(soloActivos = false): Promise<Comercial[]> {
+    const filas = await this.db.query(
+      `select * from comerciales where agencia_id = $1 ${soloActivos ? "and activo" : ""} order by nombre`,
+      [this.agenciaId],
+    );
+    return filas.map(filaAComercial);
+  }
+
+  async guardarComercial(c: Omit<Comercial, "id"> & { id?: string }) {
+    const id = c.id ?? randomUUID();
+    await this.db.query(
+      `insert into comerciales (id, agencia_id, nombre, email, telefono, zonas, activo) values ($1, $2, $3, $4, $5, $6::jsonb, $7)
+       on conflict (id) do update set nombre = excluded.nombre, email = excluded.email, telefono = excluded.telefono, zonas = excluded.zonas, activo = excluded.activo
+       where comerciales.agencia_id = excluded.agencia_id`,
+      [id, this.agenciaId, c.nombre, c.email, c.telefono, JSON.stringify(c.zonas), c.activo],
+    );
+    this.avisar("comercial");
+    return id;
+  }
+
+  // ----- Leads -----
+
+  async leads(limite = 200): Promise<Lead[]> {
+    const filas = await this.db.query(
+      `select ${Object.values(COLUMNAS_LEAD).join(", ")}, id, creado_en from leads where agencia_id = $1 order by greatest(creado_en, ultimo_mensaje_lead_en, ultimo_mensaje_agente_en) desc nulls last limit $2`,
+      [this.agenciaId, limite],
+    );
+    if (!filas.length) return [];
+    const msgs = await this.db.query(`select * from mensajes where agencia_id = $1 and lead_id = any($2::uuid[]) order by seq`, [
+      this.agenciaId,
+      filas.map((f) => f.id),
+    ]);
+    const porLead = new Map<string, MensajeVisible[]>();
+    for (const m of msgs) porLead.set(m.lead_id, [...(porLead.get(m.lead_id) ?? []), filaAMensaje(m)]);
+    return filas.map((f) => filaALead(f, porLead.get(f.id) ?? []));
+  }
+
+  async lead(id: string): Promise<Lead | undefined> {
+    const [f] = await this.db.query("select * from leads where agencia_id = $1 and id = $2", [this.agenciaId, id]);
+    if (!f) return undefined;
+    const msgs = await this.db.query("select * from mensajes where agencia_id = $1 and lead_id = $2 order by seq", [this.agenciaId, id]);
+    return filaALead(f, msgs.map(filaAMensaje));
+  }
+
+  async historial(id: string): Promise<HistorialModelo> {
+    const [f] = await this.db.query("select historial from leads where agencia_id = $1 and id = $2", [this.agenciaId, id]);
+    return f?.historial ?? [];
+  }
+
+  async buscarLead(por: { telefono?: string | null; email?: string | null }): Promise<Lead | undefined> {
+    const tel = por.telefono ? normalizarTelefono(por.telefono) : null;
+    const email = por.email?.toLowerCase() ?? null;
+    if (!tel && !email) return undefined;
+    const [f] = await this.db.query(
+      `select id from leads where agencia_id = $1 and estado <> 'descartado'
+       and (($2::text is not null and telefono_norm = $2) or ($3::text is not null and lower(email) = $3))
+       order by creado_en desc limit 1`,
+      [this.agenciaId, tel, email],
+    );
+    return f ? this.lead(f.id) : undefined;
+  }
+
+  async crearLead(d: Partial<Lead> & Pick<Lead, "canal" | "origen">): Promise<Lead> {
+    const id = randomUUID();
+    await this.db.query(
+      `insert into leads (id, agencia_id, nombre, telefono, telefono_norm, email, canal, origen, inmueble_ref, comercial_id, asunto_email, creado_en)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+      [id, this.agenciaId, d.nombre ?? null, d.telefono ?? null, d.telefono ? normalizarTelefono(d.telefono) : null, d.email ?? null, d.canal, d.origen, d.inmuebleRef ?? null, d.comercialId ?? null, d.asuntoEmail ?? null, this.ahora()],
+    );
+    this.avisar("lead");
+    return (await this.lead(id))!;
+  }
+
+  async actualizarLead(id: string, cambios: Partial<Lead>) {
+    const sets: string[] = [];
+    const vals: unknown[] = [this.agenciaId, id];
+    for (const [k, v] of Object.entries(cambios)) {
+      const col = COLUMNAS_LEAD[k];
+      if (!col || v === undefined) continue;
+      vals.push(col === "cualificacion" ? JSON.stringify(v) : v);
+      sets.push(`${col} = $${vals.length}${col === "cualificacion" ? "::jsonb" : ""}`);
+      if (col === "telefono") {
+        vals.push(v ? normalizarTelefono(String(v)) : null);
+        sets.push(`telefono_norm = $${vals.length}`);
+      }
+    }
+    if (sets.length) {
+      await this.db.query(`update leads set ${sets.join(", ")} where agencia_id = $1 and id = $2`, vals);
+      this.avisar("lead");
+    }
+    return (await this.lead(id))!;
+  }
+
+  async anadirMensaje(leadId: string, m: Omit<MensajeVisible, "id" | "en">) {
+    const msg: MensajeVisible = { id: randomUUID(), en: this.ahora(), ...m };
+    await this.db.query(
+      "insert into mensajes (id, agencia_id, lead_id, de, canal, texto, asunto, plantilla, en) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+      [msg.id, this.agenciaId, leadId, msg.de, msg.canal, msg.texto, msg.asunto ?? null, msg.plantilla ?? null, msg.en],
+    );
+    if (m.de === "lead") {
+      await this.db.query("update leads set ultimo_mensaje_lead_en = $3 where agencia_id = $1 and id = $2", [this.agenciaId, leadId, msg.en]);
+    } else if (m.de === "agente" || m.de === "comercial") {
+      await this.db.query(
+        "update leads set ultimo_mensaje_agente_en = $3, primera_respuesta_en = coalesce(primera_respuesta_en, $3) where agencia_id = $1 and id = $2",
+        [this.agenciaId, leadId, msg.en],
+      );
+    }
+    this.avisar("mensaje");
+    return msg;
+  }
+
+  /** El historial del modelo solo crece por el final: nunca se reescribe. */
+  async anadirHistorial(leadId: string, ...mensajes: HistorialModelo) {
+    await this.db.query("update leads set historial = historial || $3::jsonb where agencia_id = $1 and id = $2", [
+      this.agenciaId,
+      leadId,
+      JSON.stringify(mensajes),
+    ]);
+  }
+
+  // ----- Visitas y avisos -----
+
+  async visitas(): Promise<Visita[]> {
+    const filas = await this.db.query("select * from visitas where agencia_id = $1 and estado = 'agendada' order by inicio", [this.agenciaId]);
+    return filas.map(filaAVisita);
+  }
+
+  async crearVisita(v: Omit<Visita, "id" | "estado" | "creadaEn">): Promise<Visita> {
+    const id = randomUUID();
+    await this.db.query(
+      "insert into visitas (id, agencia_id, lead_id, ref, comercial_id, inicio, fin, creada_en) values ($1, $2, $3, $4, $5, $6, $7, $8)",
+      [id, this.agenciaId, v.leadId, v.ref, v.comercialId, v.inicio, v.fin, this.ahora()],
+    );
+    this.avisar("visita");
+    const [f] = await this.db.query("select * from visitas where id = $1", [id]);
+    return filaAVisita(f);
+  }
+
+  async avisos(limite = 50): Promise<Aviso[]> {
+    const filas = await this.db.query("select * from avisos where agencia_id = $1 order by en desc limit $2", [this.agenciaId, limite]);
+    return filas.map(filaAAviso);
+  }
+
+  async crearAviso(a: Omit<Aviso, "id" | "en">): Promise<Aviso> {
+    const aviso: Aviso = { id: randomUUID(), en: this.ahora(), ...a };
+    await this.db.query(
+      "insert into avisos (id, agencia_id, lead_id, comercial_id, tipo, urgencia, texto, en) values ($1, $2, $3, $4, $5, $6, $7, $8)",
+      [aviso.id, this.agenciaId, aviso.leadId, aviso.comercialId ?? null, aviso.tipo, aviso.urgencia, aviso.texto, aviso.en],
+    );
+    this.avisar("aviso");
+    return aviso;
+  }
+
+  /** Borra contactos, conversaciones, visitas y avisos (solo agencias en modo demo). */
+  async reiniciarConversaciones() {
+    await this.db.query("delete from leads where agencia_id = $1", [this.agenciaId]);
+    this.avisar("reinicio");
+  }
+
+  /** Leads que esperan seguimiento: el último mensaje es nuestro y siguen abiertos. */
+  async candidatosSeguimiento(): Promise<string[]> {
+    const filas = await this.db.query(
+      `select l.id from leads l
+       where l.agencia_id = $1 and l.estado in ('nuevo', 'conversando', 'cualificado') and l.ultimo_mensaje_agente_en is not null
+         and (l.ultimo_mensaje_lead_en is null or l.ultimo_mensaje_agente_en >= l.ultimo_mensaje_lead_en)`,
+      [this.agenciaId],
+    );
+    return filas.map((f) => f.id);
+  }
+}
