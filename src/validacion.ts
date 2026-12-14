@@ -1,0 +1,57 @@
+import { z } from "zod";
+
+const tramo = z.string().regex(/^\d{2}:\d{2}-\d{2}:\d{2}$/, "Formato HH:MM-HH:MM");
+
+export const esquemaConfig = z.object({
+  ciudad: z.string().max(80),
+  telefono: z.string().max(40),
+  web: z.string().max(200),
+  politicaPrivacidadUrl: z.string().max(300),
+  asistente: z.object({ nombre: z.string().min(1).max(40), tono: z.string().max(500), idioma: z.string().max(200) }),
+  horarioVisitas: z.object({
+    zonaHoraria: z.string().min(1),
+    duracionMinutos: z.number().int().min(15).max(240),
+    dias: z.object({
+      lunes: z.array(tramo), martes: z.array(tramo), miercoles: z.array(tramo), jueves: z.array(tramo),
+      viernes: z.array(tramo), sabado: z.array(tramo), domingo: z.array(tramo),
+    }),
+    antelacionMinimaHoras: z.number().min(0).max(168),
+    diasVista: z.number().int().min(1).max(60),
+  }),
+  cualificacion: z.array(z.object({ id: z.string().regex(/^[a-z_]+$/), pregunta: z.string().min(1).max(400) })).max(10),
+  seguimientos: z.object({ minutosTrasSilencio: z.array(z.number().int().min(10)).max(6), plantillaFueraDeVentana: z.string() }),
+  whatsapp: z.object({
+    primerContactoTrasLeadDePortal: z.boolean(),
+    plantillaPrimerContacto: z.string(),
+    plantillas: z.record(z.string(), z.string().max(1024)),
+  }),
+  pasarAHumanoSi: z.array(z.string().max(300)).max(15),
+  crmWebhookUrl: z.string().url().startsWith("https://").optional().or(z.literal("")),
+});
+
+export const esquemaInmueble = z.object({
+  ref: z.string().min(1).max(30).regex(/^[A-Za-z0-9._-]+$/),
+  titulo: z.string().min(1).max(200),
+  operacion: z.enum(["venta", "alquiler"]),
+  precio: z.number().positive(),
+  barrio: z.string().max(100),
+  direccion: z.string().max(200),
+  m2: z.number().nonnegative(),
+  habitaciones: z.number().int().nonnegative(),
+  banos: z.number().int().nonnegative(),
+  planta: z.string().max(100),
+  extras: z.array(z.string().max(100)).max(30),
+  comunidad: z.number().nonnegative().optional(),
+  ibi: z.number().nonnegative().optional(),
+  condiciones: z.string().max(500).optional(),
+  estado: z.enum(["disponible", "reservado", "vendido", "alquilado"]),
+  comercial: z.string(),
+});
+
+export const esquemaComercial = z.object({
+  nombre: z.string().min(1).max(80),
+  email: z.string().max(120),
+  telefono: z.string().max(40),
+  zonas: z.array(z.string().max(60)).max(30),
+  activo: z.boolean(),
+});

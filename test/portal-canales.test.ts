@@ -17,6 +17,7 @@ test("un email normal no se confunde con uno de portal", () => {
 
 test("extrae mensajes del webhook de WhatsApp Cloud API", () => {
   const payload = { entry: [{ changes: [{ value: {
+    metadata: { phone_number_id: "111" },
     contacts: [{ wa_id: "34611223344", profile: { name: "Sergio" } }],
     messages: [
       { from: "34611223344", id: "wamid.1", type: "text", text: { body: "Hola" } },
@@ -25,7 +26,7 @@ test("extrae mensajes del webhook de WhatsApp Cloud API", () => {
   } }] }] };
   const m = mensajesWhatsApp(payload);
   assert.equal(m.length, 2);
-  assert.deepEqual(m[0], { telefono: "34611223344", nombre: "Sergio", texto: "Hola", idMeta: "wamid.1" });
+  assert.deepEqual(m[0], { phoneNumberId: "111", telefono: "34611223344", nombre: "Sergio", texto: "Hola", idMeta: "wamid.1" });
   assert.match(m[1].texto, /audio/);
 });
 
@@ -39,4 +40,14 @@ test("firma de webhook de WhatsApp", () => {
   assert.equal(firmaWhatsAppValida(cuerpo, firma, "secreto"), true);
   assert.equal(firmaWhatsAppValida(cuerpo, "sha256=" + "0".repeat(64), "secreto"), false);
   assert.equal(firmaWhatsAppValida(cuerpo, undefined, "secreto"), false);
+});
+
+test("cifrado de credenciales: ida y vuelta y detección de manipulación", async () => {
+  const { cifrar, descifrar } = await import("../src/cifrado.js");
+  const c = cifrar('{"token":"EAAG-secreto"}');
+  assert.doesNotMatch(c, /secreto/);
+  assert.equal(descifrar(c), '{"token":"EAAG-secreto"}');
+  const partes = c.split(".");
+  partes[3] = Buffer.from("otra cosa").toString("base64");
+  assert.throws(() => descifrar(partes.join(".")));
 });

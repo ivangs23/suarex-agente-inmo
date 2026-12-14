@@ -1,0 +1,117 @@
+-- Esquema multitenant: cada tabla de negocio lleva agencia_id y toda consulta filtra por ella.
+
+create table if not exists agencias (
+  id uuid primary key,
+  slug text not null unique,
+  nombre text not null,
+  config jsonb not null,
+  modo_demo boolean not null default false,
+  activa boolean not null default true,
+  email_token text not null unique,
+  whatsapp_phone_number_id text unique,
+  whatsapp_credenciales text, -- JSON cifrado: { token, appSecret? }
+  creada_en timestamptz not null default now()
+);
+
+create table if not exists comerciales (
+  id uuid primary key,
+  agencia_id uuid not null references agencias(id) on delete cascade,
+  nombre text not null,
+  email text not null default '',
+  telefono text not null default '',
+  zonas jsonb not null default '[]',
+  activo boolean not null default true
+);
+create index if not exists comerciales_agencia on comerciales(agencia_id);
+
+create table if not exists usuarios (
+  id uuid primary key,
+  agencia_id uuid references agencias(id) on delete cascade, -- null = superadmin de SuarEx
+  email text not null unique,
+  nombre text not null,
+  hash text not null,
+  rol text not null check (rol in ('superadmin', 'admin', 'comercial')),
+  comercial_id uuid references comerciales(id) on delete set null,
+  creado_en timestamptz not null default now()
+);
+
+create table if not exists sesiones (
+  id text primary key, -- hash del token de la cookie
+  usuario_id uuid not null references usuarios(id) on delete cascade,
+  expira timestamptz not null
+);
+
+create table if not exists inmuebles (
+  id uuid primary key,
+  agencia_id uuid not null references agencias(id) on delete cascade,
+  ref text not null,
+  datos jsonb not null,
+  actualizado_en timestamptz not null default now(),
+  unique (agencia_id, ref)
+);
+
+create table if not exists leads (
+  id uuid primary key,
+  agencia_id uuid not null references agencias(id) on delete cascade,
+  nombre text,
+  telefono text,
+  telefono_norm text,
+  email text,
+  canal text not null,
+  origen text not null,
+  inmueble_ref text,
+  estado text not null default 'nuevo',
+  temperatura text,
+  cualificacion jsonb not null default '{}',
+  notas text,
+  comercial_id uuid references comerciales(id) on delete set null,
+  asunto_email text,
+  seguimientos_enviados int not null default 0,
+  creado_en timestamptz not null,
+  primera_respuesta_en timestamptz,
+  ultimo_mensaje_lead_en timestamptz,
+  ultimo_mensaje_agente_en timestamptz,
+  historial jsonb not null default '[]'
+);
+create index if not exists leads_agencia on leads(agencia_id, creado_en desc);
+create index if not exists leads_telefono on leads(agencia_id, telefono_norm);
+create index if not exists leads_email on leads(agencia_id, lower(email));
+
+create table if not exists mensajes (
+  id uuid primary key,
+  seq bigserial, -- orden de llegada (varios mensajes pueden compartir marca de tiempo)
+  agencia_id uuid not null references agencias(id) on delete cascade,
+  lead_id uuid not null references leads(id) on delete cascade,
+  de text not null,
+  canal text not null,
+  texto text not null,
+  asunto text,
+  plantilla text,
+  en timestamptz not null
+);
+create index if not exists mensajes_lead on mensajes(lead_id, seq);
+
+create table if not exists visitas (
+  id uuid primary key,
+  agencia_id uuid not null references agencias(id) on delete cascade,
+  lead_id uuid not null references leads(id) on delete cascade,
+  ref text not null,
+  comercial_id uuid not null references comerciales(id) on delete cascade,
+  inicio timestamptz not null,
+  fin timestamptz not null,
+  estado text not null default 'agendada',
+  creada_en timestamptz not null
+);
+create index if not exists visitas_agencia on visitas(agencia_id, inicio);
+
+create table if not exists avisos (
+  id uuid primary key,
+  agencia_id uuid not null references agencias(id) on delete cascade,
+  lead_id uuid not null references leads(id) on delete cascade,
+  comercial_id uuid references comerciales(id) on delete set null,
+  tipo text not null,
+  urgencia text not null,
+  texto text not null,
+  en timestamptz not null
+);
+create index if not exists avisos_agencia on avisos(agencia_id, en desc);

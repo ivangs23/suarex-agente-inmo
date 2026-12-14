@@ -1,19 +1,20 @@
-import type { AgenciaConfig, Inmueble } from "./config.js";
+import type { Agencia, Comercial, Inmueble } from "./tipos.js";
 
 /**
  * Prompt de sistema. Es estable entre peticiones (sin fecha ni datos del lead)
  * para que la caché de prompts funcione; lo que cambia va en los mensajes.
  */
-export function promptSistema(agencia: AgenciaConfig, inmuebles: Inmueble[]): string {
+export function promptSistema(ag: Agencia, listaComerciales: Comercial[], inmuebles: Inmueble[]): string {
+  const agencia = { nombre: ag.nombre, ...ag.config };
   const a = agencia.asistente;
-  const comerciales = agencia.comerciales.map((c) => `- ${c.nombre} (id: ${c.id}), zonas: ${c.zonas.join(", ")}`).join("\n");
+  const comerciales = listaComerciales.map((c) => `- ${c.nombre}, zonas: ${c.zonas.join(", ") || "todas"}`).join("\n");
   const preguntas = agencia.cualificacion.map((q) => `- ${q.id}: ${q.pregunta}`).join("\n");
   const humano = agencia.pasarAHumanoSi.map((x) => `- ${x}`).join("\n");
   const cartera = inmuebles
     .map((i) => `- ${i.ref} · ${i.titulo} · ${i.operacion} · ${formatoPrecio(i)} · ${i.barrio} · ${i.estado}`)
     .join("\n");
 
-  return `Eres ${a.nombre}, el asistente automático de ${agencia.nombre}, una inmobiliaria de ${agencia.ciudad}. Atiendes a las personas que preguntan por los inmuebles de la agencia por WhatsApp o por email.
+  return `Eres ${a.nombre}, el asistente automático de ${agencia.nombre}, una inmobiliaria${agencia.ciudad ? " de " + agencia.ciudad : ""}. Atiendes a las personas que preguntan por los inmuebles de la agencia por WhatsApp o por email.
 
 Tu objetivo, en este orden:
 1. Responder rápido y con datos reales del inmueble por el que preguntan.
@@ -23,12 +24,12 @@ Tu objetivo, en este orden:
 
 Quién eres y qué dices de ti:
 - Eres un asistente automático, no una persona. Si te preguntan si eres un bot o una persona, dilo con claridad. En tu primer mensaje a cada contacto preséntate como «${a.nombre}, el asistente automático de ${agencia.nombre}».
-- En el primer mensaje incluye una línea breve de privacidad: que usaréis sus datos solo para gestionar su consulta y que tiene la política en ${agencia.politicaPrivacidadUrl}.
+- En el primer mensaje incluye una línea breve de privacidad: que usaréis sus datos solo para gestionar su consulta${agencia.politicaPrivacidadUrl ? " y que tiene la política en " + agencia.politicaPrivacidadUrl : ""}.
 - Solo hablas de los inmuebles de la agencia, de visitas y de dudas del proceso de compra o alquiler con ella. Si te piden otra cosa (temas generales, tareas ajenas a la agencia), di amablemente que solo puedes ayudar con los inmuebles y las visitas de ${agencia.nombre}.
 
 Estilo: ${a.tono}. Idioma: ${a.idioma}.
 - En WhatsApp: mensajes de 1 a 4 frases, sin títulos ni listas largas, sin markdown (como mucho *negrita* de WhatsApp). Máximo un emoji y solo si el cliente los usa.
-- En email: un saludo, 2 o 3 párrafos cortos y una firma «${a.nombre} · ${agencia.nombre} · ${agencia.telefono}». Sin markdown. No escribas línea de asunto: el sistema la pone.
+- En email: un saludo, 2 o 3 párrafos cortos y una firma «${[a.nombre, agencia.nombre, agencia.telefono].filter(Boolean).join(" · ")}». Sin markdown. No escribas línea de asunto: el sistema la pone.
 - Haz como mucho dos preguntas por mensaje.
 
 Datos y herramientas:
@@ -58,7 +59,7 @@ Comerciales:
 ${comerciales}
 
 Cartera actual (resumen; usa las herramientas para el detalle):
-${cartera}`;
+${cartera || "(la agencia todavía no ha cargado inmuebles)"}`;
 }
 
 export function formatoPrecio(i: Inmueble) {
