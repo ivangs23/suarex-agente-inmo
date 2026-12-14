@@ -19,7 +19,7 @@ Lista para cada cliente, de la firma al primer lead atendido. Lo que hace SuarEx
 ## 3. Email (portales y buzón de contacto)
 
 1. **(SuarEx)** En la pestaña *WhatsApp y email* está la URL secreta de entrada de la agencia (y su dirección, si hay `EMAIL_DOMINIO_ENTRANTE`).
-2. **(SuarEx)** En el proveedor de email entrante (CloudMailin, Postmark Inbound, Mailgun Routes…), una ruta que haga `POST` a esa URL con `{from, fromName, subject, text}`.
+2. **(SuarEx)** En el proveedor de email entrante, una ruta que haga `POST` a esa URL. Se entienden directamente Postmark Inbound (JSON), CloudMailin (JSON normalizado) y Mailgun Routes (formulario), además del formato propio `{from, fromName, subject, text}`. Las citas del hilo anterior se quitan solas y las respuestas automáticas (vacaciones, rebotes) no se contestan.
 3. **(agencia)** En su correo, una regla que reenvíe a esa dirección los avisos de lead de cada portal (Idealista, Fotocasa, Habitaclia, pisos.com) y, si quiere, el buzón de contacto de la web.
 4. **(SuarEx)** Con los primeros 2 o 3 emails reales de cada portal, comprobar que se leen bien el nombre, el email, el teléfono y la referencia. Si no, ajustar `src/portal.ts`.
 
