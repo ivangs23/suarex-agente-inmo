@@ -7,6 +7,7 @@ import { Agencias } from "./agencias.js";
 import { entorno } from "./config.js";
 import * as canales from "./canales.js";
 import type { LeadPortal } from "./portal.js";
+import { diaYHora } from "./tiempo.js";
 
 const VENTANA_WHATSAPP_MS = 24 * 3_600_000;
 
@@ -258,9 +259,9 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
     canales.notificarCrm(ctx.agencia.config.crmWebhookUrl, "mensaje_enviado", { leadId, canal, texto, de });
   }
 
-  private async enviarPlantilla(ctx: Contexto & { cred: canales.CredWhatsApp | null }, lead: Lead, nombre: string) {
-    const inmueble = ctx.inmuebles.find((i) => i.ref === lead.inmuebleRef);
-    const parametros = [lead.nombre?.split(" ")[0] ?? "", inmueble ? inmueble.titulo.replace(/^Alquiler: /, "el ") : "el inmueble"];
+  private async enviarPlantilla(ctx: Contexto & { cred: canales.CredWhatsApp | null }, lead: Lead, nombre: string, extra: string[] = [], ref = lead.inmuebleRef) {
+    const inmueble = ctx.inmuebles.find((i) => i.ref === ref);
+    const parametros = [lead.nombre?.split(" ")[0] ?? "", inmueble ? inmueble.titulo.replace(/^Alquiler: /, "el ") : "el inmueble", ...extra];
     const plantilla = ctx.agencia.config.whatsapp.plantillas[nombre] ?? "";
     await canales.whatsappPlantilla(ctx.cred, lead.telefono!, nombre, parametros);
     await ctx.repo.anadirMensaje(lead.id, { de: "agente", canal: "whatsapp", texto: canales.rellenarPlantilla(plantilla, parametros), plantilla: nombre });
@@ -314,7 +315,51 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
   }
 
   async seguimientosTodas() {
-    for (const a of await this.agencias.listar()) if (a.activa) await this.seguimientos(a.id);
+    for (const a of await this.agencias.listar()) {
+      if (!a.activa) continue;
+      await this.seguimientos(a.id);
+      await this.recordatorios(a.id);
+    }
+  }
+
+  /**
+   * Recordatorio al cliente antes de su visita, con un texto fijo (sin modelo). En WhatsApp,
+   * fuera de la ventana de 24 h se usa la plantilla aprobada; si no hay forma de enviarlo, se pasa.
+   */
+  async recordatorios(agenciaId: string) {
+    const ctx = await this.contexto(agenciaId);
+    const conf = ctx.agencia.config.recordatorios ?? { horasAntes: 24, plantilla: "recordatorio_visita" };
+    if (!conf.horasAntes) return [];
+    const enviados: string[] = [];
+    for (const v of await ctx.repo.visitasParaRecordar(this.opciones.ahora(), conf.horasAntes)) {
+      const lead = await ctx.repo.lead(v.leadId);
+      if (!lead) continue;
+      await ctx.repo.marcarRecordatorio(v.id); // antes de enviar: un fallo no provoca reenvíos cada minuto
+      const zona = ctx.agencia.config.horarioVisitas.zonaHoraria;
+      const cuando = diaYHora(new Date(v.inicio), zona);
+      const inm = ctx.inmuebles.find((i) => i.ref === v.ref);
+      const comercial = ctx.comerciales.find((c) => c.id === v.comercialId);
+      const nombre = lead.nombre?.split(" ")[0];
+      const texto = [
+        `Hola${nombre ? " " + nombre : ""}, te recuerdo tu visita a *${inm?.titulo ?? v.ref}* el *${cuando}*.`,
+        inm?.direccion ? `Dirección: ${inm.direccion}.` : "",
+        comercial ? `Te atenderá ${comercial.nombre}${comercial.telefono ? ` (${comercial.telefono})` : ""}.` : "",
+        "Si no puedes venir, contéstame y buscamos otro hueco.",
+      ].filter(Boolean).join(" ");
+      try {
+        await this.encolar(lead.id, async () => {
+          if (lead.telefono && (lead.canal === "whatsapp" || !lead.email)) {
+            if (!this.fueraDeVentana(lead)) return this.enviar(ctx, lead.id, texto, "whatsapp");
+            if (ctx.agencia.config.whatsapp.plantillas[conf.plantilla]) return this.enviarPlantilla(ctx, lead, conf.plantilla, [cuando], v.ref);
+          }
+          if (lead.email) return this.enviar(ctx, lead.id, texto.replace(/\*/g, ""), "email");
+        });
+        enviados.push(v.id);
+      } catch (e) {
+        console.error(`[recordatorio ${ctx.agencia.slug}]`, (e as Error).message);
+      }
+    }
+    return enviados;
   }
 
   /** Envía el siguiente seguimiento a quien lleve el tiempo configurado sin responder. `forzar` ignora los tiempos (demo). */

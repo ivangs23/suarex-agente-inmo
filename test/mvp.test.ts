@@ -78,3 +78,35 @@ test("cambiar la contraseña pide la actual y cierra las sesiones", async (tc) =
   assert.equal(await t.entrar("admin@brisa.es"), null);
   assert.ok(await t.entrar("admin@brisa.es", "nueva-contrasena-1"));
 });
+
+test("recordatorio de la visita: plantilla fuera de la ventana de WhatsApp, email, una sola vez", async (tc) => {
+  const { t, marta, lead } = await preparar(tc);
+  const T0 = t.motor.repo(t.demo.id).reloj();
+  await t.repo.anadirMensaje(lead.id, { de: "lead", canal: "whatsapp", texto: "¿Se puede ver?" });
+  const horas = (h: number) => new Date(T0.getTime() + h * 3_600_000).toISOString();
+  await t.repo.crearVisita({ leadId: lead.id, ref: "BM-101", comercialId: marta.id, inicio: horas(48), fin: horas(48.75) });
+  const email = await t.repo.crearLead({ canal: "email", origen: "idealista", nombre: "Ana Ferrer", email: "ana@x.com", comercialId: marta.id });
+  await t.repo.crearVisita({ leadId: email.id, ref: "BM-102", comercialId: marta.id, inicio: horas(50), fin: horas(50.75) });
+
+  // Todavía faltan más de 24 h: nada
+  assert.deepEqual(await t.motor.recordatorios(t.demo.id), []);
+
+  t.mover(30 * 3_600_000); // faltan 18 y 20 h; el último WhatsApp del cliente fue hace 30 h
+  const enviados = await t.motor.recordatorios(t.demo.id);
+  await t.motor.esperar();
+  assert.equal(enviados.length, 2);
+  const wa = (await t.repo.lead(lead.id))!.mensajes.at(-1)!;
+  assert.equal(wa.plantilla, "recordatorio_visita", "fuera de 24 h solo vale la plantilla aprobada");
+  assert.match(wa.texto, /Hola Laura, te recuerdo tu visita a Piso reformado.*el miércoles 16 de diciembre a las 10:00/);
+  const correo = t.correos.find((c) => c.para === "ana@x.com")!;
+  assert.match(correo.texto, /Hola Ana, te recuerdo tu visita a Ático.*Te atenderá Marta Ruiz/);
+  assert.doesNotMatch(correo.texto, /\*/, "sin negritas de WhatsApp en el email");
+
+  // No se repite
+  assert.deepEqual(await t.motor.recordatorios(t.demo.id), []);
+
+  // Una visita agendada ya dentro de la ventana no lleva recordatorio (se acaba de confirmar)
+  const otra = await t.repo.crearLead({ canal: "email", origen: "web", nombre: "Pepe", email: "pepe@x.com" });
+  await t.repo.crearVisita({ leadId: otra.id, ref: "BM-103", comercialId: marta.id, inicio: horas(40), fin: horas(40.75) });
+  assert.deepEqual(await t.motor.recordatorios(t.demo.id), []);
+});

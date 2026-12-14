@@ -43,8 +43,10 @@ export function configPorDefecto(nombre: string): AgenciaConfig {
       plantillas: {
         primer_contacto_lead: `Hola {{1}}, soy Lucía, el asistente automático de ${nombre}. Te acabo de responder por email sobre {{2}}. Si te va mejor, seguimos por aquí. Para dejar de recibir mensajes, responde BAJA.`,
         seguimiento_visita: `Hola {{1}}, soy Lucía, de ${nombre}. ¿Sigues interesado en {{2}}? Si quieres, te propongo un par de horarios para verlo esta semana.`,
+        recordatorio_visita: `Hola {{1}}, te recuerdo tu visita a {{2}} el {{3}}. Si no puedes venir, contesta a este mensaje y buscamos otro hueco.`,
       },
     },
+    recordatorios: { horasAntes: 24, plantilla: "recordatorio_visita" },
     pasarAHumanoSi: [
       "el cliente pide hablar con una persona",
       "quiere negociar el precio o hacer una oferta",

@@ -17,6 +17,11 @@ function capturarGraph(tc: import("node:test").TestContext) {
   const original = globalThis.fetch;
   const llamadas: { url: string; auth: string; cuerpo: any }[] = [];
   globalThis.fetch = (async (url: any, init?: any) => {
+    if (String(url).startsWith("https://graph.facebook.com/") && !init?.method) {
+      // Comprobación del número al conectarlo
+      if (String(init?.headers?.Authorization).includes("malo")) return new Response(JSON.stringify({ error: { message: "Invalid OAuth access token" } }), { status: 401 });
+      return new Response(JSON.stringify({ display_phone_number: "+34 600 000 222", verified_name: "Fincas Norte" }), { status: 200 });
+    }
     if (String(url).startsWith("https://graph.facebook.com/")) {
       llamadas.push({ url: String(url), auth: init.headers.Authorization, cuerpo: JSON.parse(init.body) });
       return new Response(JSON.stringify({ messages: [{ id: "wamid.x" }] }), { status: 200 });
@@ -79,7 +84,12 @@ test("WhatsApp: un único webhook reparte cada mensaje a su agencia y responde c
   const llamadas = capturarGraph(tc);
   const t = await montar(tc, [[{ texto: "Hola, soy el asistente de Fincas Norte" }]]);
   const { b, cookieB, B } = await segundaAgencia(t);
-  assert.equal((await t.pedir("PUT", B + "/whatsapp", { phoneNumberId: "222", token: "token-de-norte" }, cookieB)).status, 200);
+  const malo = await t.pedir("PUT", B + "/whatsapp", { phoneNumberId: "222", token: "token-malo" }, cookieB);
+  assert.equal(malo.status, 400);
+  assert.match(malo.json.error, /Meta rechaza el token/);
+  const bueno = await t.pedir("PUT", B + "/whatsapp", { phoneNumberId: "222", token: "token-de-norte" }, cookieB);
+  assert.equal(bueno.status, 200);
+  assert.equal(bueno.json.nombre, "Fincas Norte");
   assert.equal((await t.pedir("PUT", t.A + "/whatsapp", { phoneNumberId: "222", token: "otro" })).status, 409, "un número no puede estar en dos agencias");
 
   const [fila] = await t.db.query("select whatsapp_credenciales from agencias where id = $1", [b.id]);

@@ -38,6 +38,18 @@ export async function whatsappPlantilla(cred: CredWhatsApp | null, telefono: str
   });
 }
 
+/** Comprueba que el token tiene acceso a ese número y devuelve cómo lo ve Meta. */
+export async function comprobarWhatsApp(cred: CredWhatsApp): Promise<{ numero: string; nombre: string; calidad?: string }> {
+  const url = `https://graph.facebook.com/${entorno.whatsapp.apiVersion}/${encodeURIComponent(cred.phoneNumberId)}?fields=display_phone_number,verified_name,quality_rating`;
+  const r = await fetch(url, { headers: { Authorization: `Bearer ${cred.token}` } });
+  const j: any = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const m = j?.error?.message ?? `HTTP ${r.status}`;
+    throw new Error(/token/i.test(m) ? `Meta rechaza el token: ${m}` : `Meta no reconoce ese número para este token: ${m}`);
+  }
+  return { numero: j.display_phone_number ?? cred.phoneNumberId, nombre: j.verified_name ?? "", calidad: j.quality_rating };
+}
+
 async function graph(cred: CredWhatsApp, cuerpo: unknown) {
   const r = await fetch(`https://graph.facebook.com/${entorno.whatsapp.apiVersion}/${cred.phoneNumberId}/messages`, {
     method: "POST",

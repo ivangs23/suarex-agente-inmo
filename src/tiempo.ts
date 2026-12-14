@@ -63,3 +63,9 @@ export function legible(fecha: Date, zona: string): string {
     minute: "2-digit",
   }).format(fecha);
 }
+
+/** Para mensajes al cliente: "miércoles 16 de diciembre a las 10:00". */
+export function diaYHora(fecha: Date, zona: string): string {
+  const p = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("es-ES", { timeZone: zona, ...o }).format(fecha);
+  return `${p({ weekday: "long" })} ${p({ day: "numeric" })} de ${p({ month: "long" })} a las ${p({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}`;
+}
