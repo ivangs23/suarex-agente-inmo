@@ -119,3 +119,6 @@ create index if not exists avisos_agencia on avisos(agencia_id, en desc);
 -- Calendario de cada comercial (URL secreta para suscribirse desde Google Calendar u Outlook)
 alter table comerciales add column if not exists calendario_token text;
 create unique index if not exists comerciales_calendario on comerciales(calendario_token);
+
+-- Recordatorio al cliente antes de la visita (se envía una sola vez)
+alter table visitas add column if not exists recordatorio_en timestamptz;

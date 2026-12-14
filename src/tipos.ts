@@ -23,6 +23,8 @@ export interface AgenciaConfig {
     plantillas: Record<string, string>;
   };
   pasarAHumanoSi: string[];
+  /** Recordatorio al cliente antes de la visita. horasAntes 0 = desactivado. */
+  recordatorios?: { horasAntes: number; plantilla: string };
   /** Opcional: recibe un POST JSON por cada visita, aviso y mensaje (Zapier, Make, n8n o el CRM). */
   crmWebhookUrl?: string;
 }

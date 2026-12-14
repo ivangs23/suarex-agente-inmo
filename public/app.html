@@ -120,6 +120,8 @@
       <div class="tarjeta"><h3>Seguimientos y WhatsApp</h3><div class="rejilla">
         <div class="campo"><label>Seguimientos tras silencio (minutos, separados por comas)</label><input name="seguimientos.minutosTrasSilencio" /></div>
         <div class="campo"><label>Plantilla fuera de la ventana de 24 h</label><input name="seguimientos.plantillaFueraDeVentana" /></div>
+        <div class="campo"><label>Recordatorio de la visita (horas antes, 0 = no)</label><input name="recordatorios.horasAntes" type="number" min="0" max="72" /></div>
+        <div class="campo"><label>Plantilla del recordatorio ({{3}} = día y hora)</label><input name="recordatorios.plantilla" /></div>
         <div class="campo"><label>Plantilla de primer contacto</label><input name="whatsapp.plantillaPrimerContacto" /></div>
         <div class="campo"><label><input type="checkbox" name="whatsapp.primerContactoTrasLeadDePortal" style="width:auto" /> Escribir por WhatsApp a los leads de portal con teléfono</label></div>
       </div>

@@ -255,6 +255,25 @@ export class Repo {
     return v;
   }
 
+  /** Visitas que necesitan recordatorio: empiezan dentro de `horas`, no se ha enviado y se agendaron antes de esa ventana. */
+  async visitasParaRecordar(ahora: Date, horas: number): Promise<Visita[]> {
+    const limite = new Date(ahora.getTime() + horas * 3_600_000).toISOString();
+    const filas = await this.db.query(
+      `select v.* from visitas v join leads l on l.id = v.lead_id
+       where v.agencia_id = $1 and v.estado = 'agendada' and v.recordatorio_en is null
+         and v.inicio > $2 and v.inicio <= $3
+         and v.creada_en < v.inicio - make_interval(secs => $4)
+         and l.estado <> 'descartado'
+       order by v.inicio`,
+      [this.agenciaId, ahora.toISOString(), limite, horas * 3600],
+    );
+    return filas.map(filaAVisita);
+  }
+
+  async marcarRecordatorio(visitaId: string) {
+    await this.db.query("update visitas set recordatorio_en = $3 where agencia_id = $1 and id = $2", [this.agenciaId, visitaId, this.ahora()]);
+  }
+
   /** URL secreta del calendario de un comercial: se crea la primera vez o al regenerarla. */
   async tokenCalendario(comercialId: string, nuevo = false): Promise<string | null> {
     const [f] = await this.db.query("select calendario_token from comerciales where agencia_id = $1 and id = $2", [this.agenciaId, comercialId]);

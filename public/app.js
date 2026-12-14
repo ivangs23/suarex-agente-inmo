@@ -513,6 +513,8 @@ const cargarConfig = seguro(async () => {
   f.pasarAHumanoSi.value = c.pasarAHumanoSi.join("\n");
   f["seguimientos.minutosTrasSilencio"].value = c.seguimientos.minutosTrasSilencio.join(", ");
   f["seguimientos.plantillaFueraDeVentana"].value = c.seguimientos.plantillaFueraDeVentana;
+  f["recordatorios.horasAntes"].value = c.recordatorios?.horasAntes ?? 24;
+  f["recordatorios.plantilla"].value = c.recordatorios?.plantilla ?? "recordatorio_visita";
   f["whatsapp.plantillaPrimerContacto"].value = c.whatsapp.plantillaPrimerContacto;
   f["whatsapp.primerContactoTrasLeadDePortal"].checked = c.whatsapp.primerContactoTrasLeadDePortal;
   f.plantillas.value = Object.entries(c.whatsapp.plantillas).map(([k, v]) => `${k}: ${v}`).join("\n");
@@ -545,6 +547,7 @@ $("#form-config").addEventListener("submit", async (e) => {
       plantillas: Object.fromEntries(lineas(f.plantillas.value).map(parDe)),
     },
     crmWebhookUrl: v("crmWebhookUrl"),
+    recordatorios: { horasAntes: Number(v("recordatorios.horasAntes") || 0), plantilla: v("recordatorios.plantilla") },
   };
   const s = $("#estado-config");
   try {
@@ -574,9 +577,9 @@ const cargarIntegraciones = seguro(async () => {
 });
 $("#form-wa-conectar").addEventListener("submit", seguro(async (e) => {
   e.preventDefault();
-  await A("/whatsapp", "PUT", Object.fromEntries(new FormData(e.target)));
+  const r = await A("/whatsapp", "PUT", Object.fromEntries(new FormData(e.target)));
   e.target.elements.token.value = "";
-  aviso("Número de WhatsApp conectado");
+  aviso(`Conectado: ${r.numero}${r.nombre ? " · " + r.nombre : ""}`);
   cargarIntegraciones();
   cargar();
 }));

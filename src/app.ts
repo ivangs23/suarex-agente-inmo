@@ -367,8 +367,15 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       if (!phoneNumberId || !token) return res.status(400).json({ error: "Faltan el phone number id y el token" });
       const otra = await agencias.porNumeroWhatsApp(String(phoneNumberId));
       if (otra && otra.id !== idAg(req)) return res.status(409).json({ error: "Ese número ya está en otra agencia" });
-      await agencias.guardarWhatsApp(idAg(req), { phoneNumberId: String(phoneNumberId), token: String(token) });
-      res.json({ ok: true });
+      const cred = { phoneNumberId: String(phoneNumberId).trim(), token: String(token).trim() };
+      let meta;
+      try {
+        meta = await canales.comprobarWhatsApp(cred);
+      } catch (e) {
+        return res.status(400).json({ error: (e as Error).message });
+      }
+      await agencias.guardarWhatsApp(idAg(req), cred);
+      res.json({ ok: true, ...meta });
     }),
   );
   ag.delete(
