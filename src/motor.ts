@@ -1,6 +1,6 @@
 import { Agente, type LlamadaModelo } from "./agente.js";
 import type { Contexto } from "./herramientas.js";
-import type { Agencia, Canal, Lead } from "./tipos.js";
+import type { Agencia, Aviso, Canal, Lead } from "./tipos.js";
 import { Repo } from "./repo.js";
 import type { Db } from "./db/index.js";
 import { Agencias } from "./agencias.js";
@@ -25,15 +25,60 @@ export class Motor {
   constructor(
     private db: Db,
     private llamar: LlamadaModelo,
-    private opciones: { agruparMs: number; ahora: () => Date } = { agruparMs: entorno.agruparMs, ahora: () => new Date() },
+    private opciones: { agruparMs: number; ahora: () => Date; correo?: typeof canales.enviarEmail } = { agruparMs: entorno.agruparMs, ahora: () => new Date() },
   ) {
     this.agencias = new Agencias(db);
+  }
+
+  private get correo() {
+    return this.opciones.correo ?? canales.enviarEmail;
   }
 
   repo(agenciaId: string) {
     const r = new Repo(this.db, agenciaId);
     r.reloj = this.opciones.ahora;
+    r.alAviso = (a) => {
+      const envio = this.notificarAviso(agenciaId, a).catch((e) => console.error("[aviso por email]", (e as Error).message));
+      this.enCurso.add(envio);
+      envio.finally(() => this.enCurso.delete(envio));
+    };
     return r;
+  }
+
+  private enCurso = new Set<Promise<unknown>>();
+
+  /**
+   * Cada aviso llega también por email: al comercial del contacto, o a los administradores
+   * de la agencia si no hay comercial con email. Lleva el enlace directo a la conversación.
+   */
+  private async notificarAviso(agenciaId: string, a: Aviso) {
+    const agencia = await this.agencias.porId(agenciaId);
+    if (!agencia) return;
+    const repo = new Repo(this.db, agenciaId);
+    const [comerciales, lead] = await Promise.all([repo.comerciales(), repo.lead(a.leadId)]);
+    const comercial = comerciales.find((c) => c.id === a.comercialId);
+    let para = comercial?.email ? [comercial.email] : [];
+    if (!para.length) {
+      const admins = await this.db.query("select email from usuarios where agencia_id = $1 and rol = 'admin'", [agenciaId]);
+      para = admins.map((f) => f.email);
+    }
+    if (!para.length) return;
+    const tipo = { resumen: "Nuevo contacto", visita: "Visita agendada", humano: "Te necesita", captacion: "Captación: propietario" }[a.tipo];
+    const quien = lead?.nombre ?? lead?.telefono ?? lead?.email ?? "un contacto";
+    const lineas = [
+      a.texto,
+      "",
+      `Contacto: ${[lead?.nombre, lead?.telefono, lead?.email].filter(Boolean).join(" · ") || "–"}`,
+      lead?.inmuebleRef ? `Inmueble: ${lead.inmuebleRef}` : "",
+      "",
+      `Abrir la conversación: ${entorno.urlBase}/app?agencia=${agenciaId}&lead=${a.leadId}`,
+    ].filter((l, i, arr) => l !== "" || arr[i - 1] !== "");
+    await this.correo({
+      para: para.join(", "),
+      asunto: `${a.urgencia === "alta" ? "⚠ " : ""}${tipo}: ${quien}`,
+      texto: lineas.join("\n"),
+      nombreRemitente: `Asistente de ${agencia.nombre}`,
+    });
   }
 
   private async contexto(agenciaId: string): Promise<Contexto & { cred: canales.CredWhatsApp | null }> {
@@ -70,7 +115,7 @@ export class Motor {
     const ids = [...this.temporizadores.keys()];
     this.temporizadores.clear();
     await Promise.all(ids.map((id) => this.procesar(id)));
-    while (this.colas.size) await Promise.all([...this.colas.values()]);
+    while (this.colas.size || this.enCurso.size) await Promise.all([...this.colas.values(), ...this.enCurso]);
   }
 
   // ---------- Entradas ----------
@@ -201,7 +246,7 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
       // Por si el modelo añade una línea «Asunto: ...» al principio del cuerpo
       texto = texto.replace(/^\s*asunto:[^\n]*\n+/i, "");
       const asunto = lead.asuntoEmail?.startsWith("Re:") ? lead.asuntoEmail : `Re: ${lead.asuntoEmail ?? "Tu consulta"}`;
-      await canales.enviarEmail({
+      await this.correo({
         para: lead.email,
         asunto,
         texto,
