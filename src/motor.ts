@@ -164,6 +164,8 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
       this.store.anadirMensaje(leadId, { de, canal, texto });
     } else {
       if (!lead.email) throw new Error("El contacto no tiene email");
+      // Por si el modelo añade una línea «Asunto: ...» al principio del cuerpo
+      texto = texto.replace(/^\s*asunto:[^\n]*\n+/i, "");
       const asunto = lead.asuntoEmail?.startsWith("Re:") ? lead.asuntoEmail : `Re: ${lead.asuntoEmail ?? "Tu consulta"}`;
       await canales.enviarEmail(lead.email, asunto, texto);
       this.store.anadirMensaje(leadId, { de, canal, texto, asunto });

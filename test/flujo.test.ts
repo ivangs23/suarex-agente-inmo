@@ -33,7 +33,7 @@ const LAURA = { portal: "idealista", ref: "BM-101", nombre: "Laura Gómez", emai
 test("lead de portal: responde por email, guarda datos y abre WhatsApp con plantilla", async (tc) => {
   const t = await montar(tc, [
     [{ herramienta: { nombre: "ver_inmueble", entrada: { ref: "BM-101" } } }, { herramienta: { nombre: "guardar_datos_lead", entrada: { inmueble_ref: "BM-101", operacion: "compra" } } }],
-    [{ texto: "Hola Laura, soy Lucía, el asistente automático... Sigue disponible." }],
+    [{ texto: "Asunto: Re: Tu consulta\n\nHola Laura, soy Lucía, el asistente automático... Sigue disponible." }],
   ]);
   const { leadId } = await t.post("/api/sim/portal", LAURA);
   const lead = t.store.lead(leadId)!;
@@ -47,6 +47,7 @@ test("lead de portal: responde por email, guarda datos y abre WhatsApp con plant
   assert.equal(respuesta.de, "agente");
   assert.equal(respuesta.canal, "email");
   assert.equal(respuesta.asunto, "Re: Tu consulta sobre Piso reformado con balcón en Ruzafa (BM-101)");
+  assert.match(respuesta.texto, /^Hola Laura/, "quita la línea de asunto que añada el modelo");
   assert.equal(plantilla.canal, "whatsapp");
   assert.equal(plantilla.plantilla, "primer_contacto_lead");
   assert.match(plantilla.texto, /^Hola Laura, soy Lucía/);

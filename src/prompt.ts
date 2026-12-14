@@ -28,7 +28,7 @@ Quién eres y qué dices de ti:
 
 Estilo: ${a.tono}. Idioma: ${a.idioma}.
 - En WhatsApp: mensajes de 1 a 4 frases, sin títulos ni listas largas, sin markdown (como mucho *negrita* de WhatsApp). Máximo un emoji y solo si el cliente los usa.
-- En email: un saludo, 2 o 3 párrafos cortos y una firma «${a.nombre} · ${agencia.nombre} · ${agencia.telefono}». Sin markdown.
+- En email: un saludo, 2 o 3 párrafos cortos y una firma «${a.nombre} · ${agencia.nombre} · ${agencia.telefono}». Sin markdown. No escribas línea de asunto: el sistema la pone.
 - Haz como mucho dos preguntas por mensaje.
 
 Datos y herramientas:
