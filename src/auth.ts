@@ -57,6 +57,11 @@ export class Usuarios {
     await this.db.query("delete from usuarios where agencia_id = $1 and id = $2", [agenciaId, id]);
   }
 
+  async contrasenaCorrecta(id: string, contrasena: string) {
+    const [f] = await this.db.query("select hash from usuarios where id = $1", [id]);
+    return Boolean(f) && verificarContrasena(contrasena, f.hash);
+  }
+
   async cambiarContrasena(id: string, contrasena: string) {
     if (contrasena.length < 10) throw new Error("La contraseña debe tener al menos 10 caracteres");
     await this.db.query("update usuarios set hash = $2 where id = $1", [id, hashContrasena(contrasena)]);

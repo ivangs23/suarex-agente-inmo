@@ -11,18 +11,21 @@ import * as canales from "./canales.js";
 import { emailDePortalDeEjemplo, esEmailDePortal, leerEmailPortal } from "./portal.js";
 import { esquemaComercial, esquemaConfig, esquemaInmueble } from "./validacion.js";
 import { normalizarEmailEntrante } from "./emailEntrante.js";
+import { calendarioIcs } from "./ical.js";
+import { filaAComercial } from "./repo.js";
 import { filasAInmuebles, inmueblesACsv } from "./importar.js";
 import type { Lead, Rol } from "./tipos.js";
 
 type Async = (req: Request, res: Response) => Promise<unknown>;
 const a = (f: Async) => (req: Request, res: Response, next: NextFunction) => f(req, res).catch(next);
 
-export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () => Date; agruparMs?: number } = {}) {
+export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () => Date; agruparMs?: number; correo?: typeof canales.enviarEmail } = {}) {
   const agencias = new Agencias(db);
   const usuarios = new Usuarios(db);
   const motor = new Motor(db, opciones.llamar ?? llamadaReal(), {
     agruparMs: opciones.agruparMs ?? entorno.agruparMs,
     ahora: opciones.ahora ?? (() => new Date()),
+    correo: opciones.correo,
   });
 
   const app = express();
@@ -89,6 +92,32 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     return motor.recibirEmail(agenciaId, e);
   }
 
+  // Calendario de cada comercial: URL secreta, sin sesión, para Google Calendar u Outlook
+  app.get(
+    "/calendario/:token.ics",
+    a(async (req, res) => {
+      const [f] = await db.query("select * from comerciales where calendario_token = $1", [String(req.params.token)]);
+      if (!f) return res.sendStatus(404);
+      const agencia = await agencias.porId(f.agencia_id);
+      if (!agencia?.activa) return res.sendStatus(404);
+      const repo = motor.repo(agencia.id);
+      const desde = Date.now() - 30 * 86_400_000;
+      const [visitas, leads, inmuebles] = await Promise.all([repo.visitas(), repo.leads(), repo.inmuebles()]);
+      const c = filaAComercial(f);
+      res.set({ "Content-Type": "text/calendar; charset=utf-8", "Cache-Control": "no-store" });
+      res.send(
+        calendarioIcs({
+          nombre: `Visitas · ${c.nombre} · ${agencia.nombre}`,
+          visitas: visitas.filter((v) => v.comercialId === c.id && Date.parse(v.fin) > desde),
+          leads: new Map(leads.map((l) => [l.id, l])),
+          inmuebles: new Map(inmuebles.map((i) => [i.ref, i])),
+          urlPanel: (leadId) => `${entorno.urlBase}/app?agencia=${agencia.id}&lead=${leadId}`,
+          ahora: new Date(),
+        }),
+      );
+    }),
+  );
+
   // ---------- Sesión ----------
 
   const intentos = new Map<string, { n: number; desde: number }>();
@@ -135,7 +164,13 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     "/api/yo/contrasena",
     sesion,
     a(async (req, res) => {
-      await usuarios.cambiarContrasena(req.usuario!.id, String(req.body?.contrasena ?? ""));
+      // Se pide la actual: una sesión robada no basta para quedarse con la cuenta
+      if (!(await usuarios.contrasenaCorrecta(req.usuario!.id, String(req.body?.actual ?? "")))) return res.status(400).json({ error: "La contraseña actual no es correcta" });
+      try {
+        await usuarios.cambiarContrasena(req.usuario!.id, String(req.body?.contrasena ?? ""));
+      } catch (e) {
+        return res.status(400).json({ error: (e as Error).message });
+      }
       ponerCookieSesion(res, null);
       res.json({ ok: true });
     }),
@@ -413,6 +448,25 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       const repo = motor.repo(idAg(req));
       if (!(await repo.comerciales()).some((c) => c.id === req.params.id)) return res.sendStatus(404);
       await repo.guardarComercial({ ...r.data, id: String(req.params.id) });
+      res.json({ ok: true });
+    }),
+  );
+  ag.post(
+    "/comerciales/:id/calendario",
+    admin,
+    a(async (req, res) => {
+      const token = await motor.repo(idAg(req)).tokenCalendario(String(req.params.id), req.body?.nuevo === true);
+      if (!token) return res.sendStatus(404);
+      res.json({ url: `${entorno.urlBase}/calendario/${token}.ics` });
+    }),
+  );
+  ag.post(
+    "/visitas/:id/cancelar",
+    lectura,
+    a(async (req, res) => {
+      const v = await motor.repo(idAg(req)).cancelarVisita(String(req.params.id));
+      if (!v) return res.sendStatus(404);
+      await motor.repo(idAg(req)).anadirMensaje(v.leadId, { de: "sistema", canal: "whatsapp", texto: `Visita a ${v.ref} cancelada desde el panel por ${req.usuario!.nombre}. Avisa al contacto si hace falta.` });
       res.json({ ok: true });
     }),
   );

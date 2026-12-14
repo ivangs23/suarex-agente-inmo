@@ -115,3 +115,7 @@ create table if not exists avisos (
   en timestamptz not null
 );
 create index if not exists avisos_agencia on avisos(agencia_id, en desc);
+
+-- Calendario de cada comercial (URL secreta para suscribirse desde Google Calendar u Outlook)
+alter table comerciales add column if not exists calendario_token text;
+create unique index if not exists comerciales_calendario on comerciales(calendario_token);
