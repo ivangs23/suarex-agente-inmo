@@ -88,6 +88,8 @@ npm run typecheck
 
 ## Dar de alta un cliente
 
+La lista completa está en [docs/alta-de-agencia.md](docs/alta-de-agencia.md). El despliegue en el VPS con Coolify, en [docs/despliegue.md](docs/despliegue.md).
+
 1. En `/admin`, **Crear agencia** con el nombre y el email del administrador. Pásale la contraseña inicial por un canal seguro.
 2. Él (o tú, desde su panel) añade comerciales, inmuebles y ajusta la configuración: tono, horarios de visita, preguntas de cualificación, seguimientos y cuándo pasar a persona.
 3. **Email.** En *WhatsApp y email* está su URL secreta de entrada. Se configura en el proveedor de email entrante.

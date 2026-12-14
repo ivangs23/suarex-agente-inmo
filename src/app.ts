@@ -433,6 +433,10 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
   // ---------- Panel ----------
 
   const publico = path.join(process.cwd(), "public");
+  app.get("/salud", a(async (_req, res) => {
+    await db.query("select 1");
+    res.json({ ok: true });
+  }));
   app.get("/", (_req, res) => res.redirect("/app"));
   app.get("/app", (_req, res) => res.sendFile(path.join(publico, "app.html")));
   app.get("/entrar", (_req, res) => res.sendFile(path.join(publico, "entrar.html")));

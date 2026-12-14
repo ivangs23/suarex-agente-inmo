@@ -1,0 +1,8 @@
+node_modules
+.env
+datos
+data
+copias
+.git
+*.log
+test

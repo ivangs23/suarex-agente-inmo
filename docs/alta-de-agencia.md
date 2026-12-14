@@ -1,0 +1,47 @@
+# Alta de una agencia nueva
+
+Lista para cada cliente, de la firma al primer lead atendido. Lo que hace SuarEx va marcado con **(SuarEx)**; lo que tiene que aportar la agencia, con **(agencia)**.
+
+## 1. Datos y papeles
+
+- [ ] **(agencia)** Contrato de encargo del tratamiento (RGPD) firmado: SuarEx trata los datos de sus leads por cuenta de la agencia.
+- [ ] **(agencia)** URL de su política de privacidad, que mencione que atiende con un asistente automático.
+- [ ] **(agencia)** Cartera en Excel o CSV (ref, título, operación, precio, zona, m², habitaciones, baños, extras, estado, comercial).
+- [ ] **(agencia)** Comerciales: nombre, email, teléfono, zonas y franjas en las que enseñan pisos.
+- [ ] **(agencia)** Cómo quiere que hable el asistente, qué preguntas de cualificación hacer y cuándo pasar a una persona.
+
+## 2. Crear la agencia (SuarEx)
+
+1. En `/admin`, **Crear agencia** con el nombre y el email del administrador. Pásale la contraseña inicial por un canal seguro (no por el mismo email).
+2. En su panel: **Equipo** → comerciales; **Inmuebles** → *Importar CSV*; **Configuración** → tono, horarios, preguntas, seguimientos y política de privacidad.
+3. Si quieres enseñárselo antes de conectar nada, marca *modo demo* en `/admin` y prueba con *Llega un lead de portal*. Quítalo antes de conectar los canales reales.
+
+## 3. Email (portales y buzón de contacto)
+
+1. **(SuarEx)** En la pestaña *WhatsApp y email* está la URL secreta de entrada de la agencia (y su dirección, si hay `EMAIL_DOMINIO_ENTRANTE`).
+2. **(SuarEx)** En el proveedor de email entrante (CloudMailin, Postmark Inbound, Mailgun Routes…), una ruta que haga `POST` a esa URL con `{from, fromName, subject, text}`.
+3. **(agencia)** En su correo, una regla que reenvíe a esa dirección los avisos de lead de cada portal (Idealista, Fotocasa, Habitaclia, pisos.com) y, si quiere, el buzón de contacto de la web.
+4. **(SuarEx)** Con los primeros 2 o 3 emails reales de cada portal, comprobar que se leen bien el nombre, el email, el teléfono y la referencia. Si no, ajustar `src/portal.ts`.
+
+## 4. WhatsApp Business (Cloud API)
+
+Una sola vez, para todas las agencias **(SuarEx)**:
+
+- App en developers.facebook.com con el producto WhatsApp, a nombre de SuarEx Soluciones Digitales.
+- Webhook `https://TU-DOMINIO/webhooks/whatsapp`, campo `messages`, con el mismo `WHATSAPP_VERIFY_TOKEN` que en el servidor. `WHATSAPP_APP_SECRET` = el secreto de la app.
+
+Por cada agencia:
+
+1. **(agencia)** Un número que no esté en la app normal de WhatsApp (una SIM nueva vale) y una cuenta de Meta Business a su nombre, verificada con los datos de la empresa.
+2. **(agencia + SuarEx)** Dar de alta el número en WhatsApp Business dentro de su cuenta de Meta y dar acceso a la app de SuarEx. Mientras haya pocos clientes se hace a mano en una videollamada; con más, toca el registro integrado (*Embedded Signup*) como Tech Provider.
+3. **(SuarEx)** Crear un usuario del sistema con permiso sobre ese número y generar un token permanente. En el panel de la agencia: *phone number id* + token → **Conectar número**.
+4. **(SuarEx)** Dar de alta las plantillas de la configuración (por defecto `primer_contacto_lead` y `seguimiento_visita`) con el mismo texto, y esperar a que Meta las apruebe.
+5. **(agencia)** Método de pago en su cuenta de Meta para las plantillas fuera de la ventana de 24 h.
+
+## 5. Prueba antes de abrir
+
+- [ ] Un lead de prueba desde cada portal (o reenviando un email real antiguo) recibe respuesta por email en menos de un minuto.
+- [ ] Un WhatsApp al número recibe respuesta, el asistente se presenta como automático y agenda una visita en un hueco real.
+- [ ] La visita aparece en la agenda del comercial y le llega el aviso.
+- [ ] «Tomar la conversación» y «Devolver al asistente» funcionan.
+- [ ] Responder «BAJA» por WhatsApp da de baja al contacto.
