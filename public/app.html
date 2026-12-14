@@ -18,7 +18,7 @@
     <button id="btn-reset">Reiniciar demo</button>
   </div>
   <div class="metricas" id="metricas"></div>
-  <div class="usuario"><span id="quien"></span><a href="/admin" id="enlace-admin" hidden>Agencias</a><button id="salir">Salir</button></div>
+  <div class="usuario"><button id="quien" class="enlace" title="Cambiar mi contraseña"></button><a href="/admin" id="enlace-admin" hidden>Agencias</a><button id="salir">Salir</button></div>
 </header>
 <nav class="pestanas" id="pestanas">
   <button data-vista="conversaciones" class="activa">Conversaciones</button>
@@ -202,6 +202,27 @@
     <label>Comercial</label><select name="comercial" id="sel-comercial-inmueble"></select>
     <p class="error" id="error-inmueble"></p>
     <div class="botones"><button value="cancel" formnovalidate>Cancelar</button><button class="primario" value="ok">Guardar</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-calendario">
+  <form method="dialog">
+    <b>Calendario de <span id="cal-nombre"></span></b>
+    <p class="ayuda">Suscríbete a esta dirección y las visitas que agende el asistente aparecen solas en su calendario. Es secreta: quien la tenga ve las visitas.</p>
+    <div class="copiar" id="cal-url"></div>
+    <p class="ayuda"><b>Google Calendar:</b> Otros calendarios → + → Desde URL. <b>Outlook:</b> Agregar calendario → Suscribirse desde la web. <b>iPhone:</b> Ajustes → Calendario → Cuentas → Añadir calendario suscrito. Google tarda unas horas en refrescar.</p>
+    <div class="botones"><button value="nuevo" id="cal-nuevo">Cambiar la dirección</button><button class="primario" value="ok">Cerrar</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-contrasena">
+  <form method="dialog" id="form-contrasena">
+    <b>Cambiar mi contraseña</b>
+    <label>Contraseña actual</label><input name="actual" type="password" autocomplete="current-password" required />
+    <label>Nueva contraseña (mín. 10)</label><input name="contrasena" type="password" minlength="10" autocomplete="new-password" required />
+    <label>Repítela</label><input name="repetida" type="password" minlength="10" autocomplete="new-password" required />
+    <p class="error" id="error-contrasena"></p>
+    <div class="botones"><button value="cancel" formnovalidate>Cancelar</button><button class="primario" value="ok">Cambiar</button></div>
   </form>
 </dialog>
 

@@ -34,7 +34,12 @@ export async function montar(tc: TestContext, guion: Parameters<typeof modeloFal
   const { db, borrar } = await baseDeDatosDePrueba();
   await migrar(db);
   const demo = await crearAgenciaDemo(db);
-  const { app, motor, agencias, usuarios } = crearApp(db, { llamar: modelo.llamar, ahora: () => ahora, agruparMs: 30 });
+  const correos: { para: string; asunto: string; texto: string; nombreRemitente: string; responderA?: string }[] = [];
+  const correo = async (d: (typeof correos)[number]) => {
+    correos.push(d);
+    return { simulado: true } as const;
+  };
+  const { app, motor, agencias, usuarios } = crearApp(db, { llamar: modelo.llamar, ahora: () => ahora, agruparMs: 30, correo: correo as any });
   await usuarios.crear({ email: "yo@suarex.es", nombre: "SuarEx", contrasena: CLAVE, rol: "superadmin", agenciaId: null });
   await usuarios.crear({ email: "admin@brisa.es", nombre: "Admin Brisa", contrasena: CLAVE, rol: "admin", agenciaId: demo.id });
   const server = app.listen(0);
@@ -76,5 +81,5 @@ export async function montar(tc: TestContext, guion: Parameters<typeof modeloFal
 
   const repo = motor.repo(demo.id);
   const A = `/api/agencias/${demo.id}`;
-  return { db, modelo, motor, agencias, usuarios, demo, repo, A, base, entrar, pedir, post, mover: (ms: number) => (ahora = new Date(ahora.getTime() + ms)) };
+  return { correos, db, modelo, motor, agencias, usuarios, demo, repo, A, base, entrar, pedir, post, mover: (ms: number) => (ahora = new Date(ahora.getTime() + ms)) };
 }

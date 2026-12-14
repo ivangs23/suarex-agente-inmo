@@ -86,7 +86,7 @@ function elegirAgencia(id) {
   agenciaId = id;
   localStorage.setItem("agencia", id);
   $("#agencia").value = id;
-  actual = null;
+  actual = new URLSearchParams(location.search).get("lead");
   fuente?.close();
   let pendiente = null;
   fuente = new EventSource(`/api/agencias/${id}/eventos`);
@@ -103,6 +103,24 @@ const cargar = seguro(async () => {
   pintar();
   if (vista === "inmuebles") pintarInmuebles();
   if (vista === "equipo") pintarEquipo();
+});
+
+$("#quien").addEventListener("click", () => {
+  $("#form-contrasena").reset();
+  $("#error-contrasena").textContent = "";
+  $("#dlg-contrasena").showModal();
+});
+$("#form-contrasena").addEventListener("submit", async (e) => {
+  if (e.submitter?.value !== "ok") return;
+  e.preventDefault();
+  const f = e.target.elements;
+  if (f.contrasena.value !== f.repetida.value) return ($("#error-contrasena").textContent = "No coinciden");
+  try {
+    await api("/api/yo/contrasena", "POST", { actual: f.actual.value, contrasena: f.contrasena.value });
+    location.href = "/entrar"; // cierra todas las sesiones: se vuelve a entrar con la nueva
+  } catch (err) {
+    $("#error-contrasena").textContent = err.message;
+  }
 });
 
 $("#salir").addEventListener("click", async () => {
@@ -161,7 +179,7 @@ function pintar() {
   const proximas = visitas.filter((v) => v.estado !== "cancelada" && Date.parse(v.fin) > ahora).sort((a, b) => a.inicio.localeCompare(b.inicio));
   $("#agenda").innerHTML = proximas.length ? proximas.map((v) => {
     const l = leads.find((x) => x.id === v.leadId);
-    return `<div class="visita"><b>${fmtHora(v.inicio)}</b> · ${esc(v.ref)}<br>${esc(l?.nombre ?? "")} · ${esc(l?.telefono ?? "")}<br><span class="modo">con ${esc(nombreComercial(v.comercialId))}</span></div>`;
+    return `<div class="visita"><button class="cancelar" data-cancelar="${v.id}" title="Cancelar la visita y liberar el hueco">Cancelar</button><b>${fmtHora(v.inicio)}</b> · ${esc(v.ref)}<br>${esc(l?.nombre ?? "")} · ${esc(l?.telefono ?? "")}<br><span class="modo">con ${esc(nombreComercial(v.comercialId))}</span></div>`;
   }).join("") : `<div class="vacio">Sin visitas agendadas.</div>`;
 
   $("#avisos").innerHTML = avisos.length ? avisos.map((a) => {
@@ -225,6 +243,13 @@ function pintarFicha(lead) {
     ${lead.notas ? `<dt>Notas</dt><dd>${esc(lead.notas)}</dd>` : ""}
   </dl>`;
 }
+
+$("#agenda").addEventListener("click", seguro(async (e) => {
+  const id = e.target.dataset.cancelar;
+  if (id && confirm("¿Cancelar esta visita? El hueco queda libre. Al contacto no se le avisa solo: escríbele tú o pídeselo al asistente.")) {
+    await A(`/visitas/${id}/cancelar`, "POST");
+  }
+}));
 
 $("#leads").addEventListener("click", (e) => {
   const el = e.target.closest(".lead");
@@ -395,7 +420,7 @@ async function pintarEquipo() {
   if (!estado || !esAdmin()) return;
   $("#tabla-comerciales").innerHTML = estado.comerciales.length ? estado.comerciales.map((c) => `<tr>
     <td>${esc(c.nombre)}</td><td>${esc(c.email)}</td><td>${esc(c.telefono)}</td><td>${esc((c.zonas ?? []).join(", "))}</td>
-    <td>${c.activo ? "Sí" : "No"}</td><td><button data-comercial="${c.id}">Editar</button></td></tr>`).join("")
+    <td>${c.activo ? "Sí" : "No"}</td><td style="white-space:nowrap"><button data-comercial="${c.id}">Editar</button> <button data-calendario="${c.id}">Calendario</button></td></tr>`).join("")
     : `<tr><td colspan="6" class="vacio">Añade al menos un comercial: las visitas se agendan en su agenda.</td></tr>`;
   $("#sel-comercial-usuario").innerHTML = `<option value="">(ninguno)</option>` + estado.comerciales.map((c) => `<option value="${c.id}">${esc(c.nombre)}</option>`).join("");
   const lista = await A("/usuarios").catch(() => []);
@@ -415,10 +440,26 @@ function abrirComercial(c) {
   $("#dlg-comercial").showModal();
 }
 $("#nuevo-comercial").addEventListener("click", () => abrirComercial(null));
-$("#tabla-comerciales").addEventListener("click", (e) => {
+$("#tabla-comerciales").addEventListener("click", seguro(async (e) => {
   const id = e.target.dataset.comercial;
   if (id) abrirComercial(estado.comerciales.find((c) => c.id === id));
-});
+  const cal = e.target.dataset.calendario;
+  if (cal) {
+    const { url } = await A(`/comerciales/${cal}/calendario`, "POST", {});
+    $("#cal-nombre").textContent = estado.comerciales.find((c) => c.id === cal)?.nombre ?? "";
+    $("#cal-url").textContent = url;
+    $("#dlg-calendario").dataset.id = cal;
+    $("#dlg-calendario").showModal();
+  }
+}));
+$("#dlg-calendario").addEventListener("close", seguro(async () => {
+  const dlg = $("#dlg-calendario");
+  if (dlg.returnValue !== "nuevo") return;
+  if (!confirm("La dirección actual dejará de funcionar y habrá que volver a suscribirse. ¿Seguir?")) return;
+  const { url } = await A(`/comerciales/${dlg.dataset.id}/calendario`, "POST", { nuevo: true });
+  $("#cal-url").textContent = url;
+  dlg.showModal();
+}));
 $("#dlg-comercial").addEventListener("close", seguro(async () => {
   if ($("#dlg-comercial").returnValue !== "ok") return;
   const f = $("#form-comercial").elements;

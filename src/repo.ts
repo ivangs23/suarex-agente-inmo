@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type { Db } from "./db/index.js";
 import type { Aviso, Comercial, HistorialModelo, Inmueble, Lead, MensajeVisible, Visita } from "./tipos.js";
@@ -56,7 +56,7 @@ function filaALead(f: any, mensajes: MensajeVisible[] = []): Lead {
 }
 
 const filaAMensaje = (f: any): MensajeVisible => ({ id: f.id, de: f.de, canal: f.canal, texto: f.texto, en: f.en, asunto: f.asunto, plantilla: f.plantilla });
-const filaAVisita = (f: any): Visita => ({ id: f.id, leadId: f.lead_id, ref: f.ref, comercialId: f.comercial_id, inicio: f.inicio, fin: f.fin, estado: f.estado, creadaEn: f.creada_en });
+export const filaAVisita = (f: any): Visita => ({ id: f.id, leadId: f.lead_id, ref: f.ref, comercialId: f.comercial_id, inicio: f.inicio, fin: f.fin, estado: f.estado, creadaEn: f.creada_en });
 const filaAAviso = (f: any): Aviso => ({ id: f.id, leadId: f.lead_id, comercialId: f.comercial_id, tipo: f.tipo, urgencia: f.urgencia, texto: f.texto, en: f.en });
 export const filaAComercial = (f: any): Comercial => ({ id: f.id, nombre: f.nombre, email: f.email, telefono: f.telefono, zonas: f.zonas ?? [], activo: f.activo });
 
@@ -66,6 +66,8 @@ export const filaAComercial = (f: any): Comercial => ({ id: f.id, nombre: f.nomb
  */
 export class Repo {
   reloj: () => Date = () => new Date();
+  /** Se llama con cada aviso nuevo (el motor lo usa para mandar el email al comercial). */
+  alAviso?: (a: Aviso) => void;
 
   constructor(
     private db: Db,
@@ -239,6 +241,30 @@ export class Repo {
     return filaAVisita(f);
   }
 
+  /** Cancela una visita y libera el hueco. Devuelve la visita o null si no es de esta agencia. */
+  async cancelarVisita(id: string): Promise<Visita | null> {
+    const [f] = await this.db.query(
+      "update visitas set estado = 'cancelada' where agencia_id = $1 and id = $2 and estado = 'agendada' returning *",
+      [this.agenciaId, id],
+    );
+    if (!f) return null;
+    const v = filaAVisita(f);
+    const [otra] = await this.db.query("select 1 from visitas where agencia_id = $1 and lead_id = $2 and estado = 'agendada' limit 1", [this.agenciaId, v.leadId]);
+    if (!otra) await this.db.query("update leads set estado = 'cualificado' where agencia_id = $1 and id = $2 and estado = 'visita_agendada'", [this.agenciaId, v.leadId]);
+    this.avisar("visita");
+    return v;
+  }
+
+  /** URL secreta del calendario de un comercial: se crea la primera vez o al regenerarla. */
+  async tokenCalendario(comercialId: string, nuevo = false): Promise<string | null> {
+    const [f] = await this.db.query("select calendario_token from comerciales where agencia_id = $1 and id = $2", [this.agenciaId, comercialId]);
+    if (!f) return null;
+    if (f.calendario_token && !nuevo) return f.calendario_token;
+    const token = randomBytes(24).toString("base64url");
+    await this.db.query("update comerciales set calendario_token = $3 where agencia_id = $1 and id = $2", [this.agenciaId, comercialId, token]);
+    return token;
+  }
+
   async avisos(limite = 50): Promise<Aviso[]> {
     const filas = await this.db.query("select * from avisos where agencia_id = $1 order by en desc limit $2", [this.agenciaId, limite]);
     return filas.map(filaAAviso);
@@ -251,6 +277,7 @@ export class Repo {
       [aviso.id, this.agenciaId, aviso.leadId, aviso.comercialId ?? null, aviso.tipo, aviso.urgencia, aviso.texto, aviso.en],
     );
     this.avisar("aviso");
+    this.alAviso?.(aviso);
     return aviso;
   }
 

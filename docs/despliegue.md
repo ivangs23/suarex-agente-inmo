@@ -32,6 +32,26 @@ Consumo esperado: unos 300 a 500 MB de RAM entre la app y su Postgres (límite d
 
 4. **Deploy**. Cuando acabe, `https://inmo.tudominio.es/salud` debe responder `{"ok":true}` y `https://inmo.tudominio.es/entrar` mostrar la entrada.
 
+## 2b. Alternativa: sin pasar por la interfaz de Coolify (la que está en uso)
+
+El piloto está desplegado así, en `/opt/suarex-inmo` del VPS, como proyecto de Docker `suarex-inmo`:
+
+- El código es una copia de `main` (sin credenciales de GitHub en el servidor).
+- `.env` con permisos 600, generado en el servidor, con las mismas variables de la tabla de arriba y además `DOMINIO`.
+- `docker-compose.vps.yml` añade las etiquetas para que el Traefik de Coolify lo publique con HTTPS.
+
+Para actualizar desde el PC (PowerShell, con el alias `suarex-vps-root` de `~/.ssh/config`):
+
+```powershell
+cd C:\Users\Nitropc\Documents\suarex-agente-inmo
+git fetch origin
+git archive -o $env:TEMP\suarex-inmo.tar origin/main
+scp $env:TEMP\suarex-inmo.tar suarex-vps-root:/opt/suarex-inmo/
+ssh suarex-vps-root "cd /opt/suarex-inmo && tar -xf suarex-inmo.tar && rm suarex-inmo.tar && docker compose -p suarex-inmo -f docker-compose.yml -f docker-compose.vps.yml up -d --build"
+```
+
+Para cambiar de dominio: registro A al VPS, y en `.env` cambiar `DOMINIO` y `URL_BASE`; luego el mismo `up -d`.
+
 ## 3. Copias de seguridad
 
 El servicio `copias` hace un `pg_dump` comprimido cada noche en el volumen `copias` y guarda 14 días. Para sacar una copia del servidor:
