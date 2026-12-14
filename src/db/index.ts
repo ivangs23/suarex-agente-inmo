@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import pg from "pg";
 
 /** Acceso mínimo a Postgres. Producción usa `pg`; los tests, PGlite (Postgres en memoria). */
@@ -16,6 +17,8 @@ export async function conectar(url: string): Promise<Db> {
   if (url === "memoria" || url.startsWith("pglite:")) {
     const { PGlite } = await import("@electric-sql/pglite");
     const dir = url.startsWith("pglite:") ? url.slice(7) : undefined;
+    // PGlite no crea las carpetas intermedias (en Windows falla si ./datos no existe)
+    if (dir) fs.mkdirSync(path.dirname(path.resolve(dir)), { recursive: true });
     const lite = new PGlite(dir);
     return {
       async query(sql, params) {
@@ -49,6 +52,6 @@ function fechasAIso(fila: any) {
 }
 
 export async function migrar(db: Db) {
-  const sql = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), "esquema.sql"), "utf8");
+  const sql = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "esquema.sql"), "utf8");
   await db.exec(sql);
 }
