@@ -355,6 +355,40 @@ $("#form-inmueble").addEventListener("submit", async (e) => {
   }
 });
 
+// Importar y exportar en CSV
+async function leerArchivoTexto(archivo) {
+  const bytes = await archivo.arrayBuffer();
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder("windows-1252").decode(bytes); // CSV guardado por Excel en español
+  }
+}
+let csvPendiente = null;
+$("#archivo-inmuebles").addEventListener("change", seguro(async (e) => {
+  const archivo = e.target.files[0];
+  e.target.value = "";
+  if (!archivo) return;
+  csvPendiente = await leerArchivoTexto(archivo);
+  const r = await A("/inmuebles/importar", "POST", { csv: csvPendiente, aplicar: false });
+  $("#resumen-importar").innerHTML = `
+    <p>${r.validos ? `Se van a importar <b>${r.validos}</b> inmuebles: ${r.nuevos} nuevos y ${r.actualizados} que ya existían y se actualizan.` : "No hay ningún inmueble válido."}</p>
+    ${r.columnasIgnoradas.length ? `<p class="ayuda">Columnas que no se usan: ${r.columnasIgnoradas.map(esc).join(", ")}</p>` : ""}
+    ${r.errores.length ? `<p class="error">${r.errores.length} filas con problemas (no se importan):</p><ul>${r.errores.map((x) => `<li>Fila ${x.fila}${x.ref ? " (" + esc(x.ref) + ")" : ""}: ${esc(x.error)}</li>`).join("")}</ul>` : ""}`;
+  $("#confirmar-importar").hidden = !r.validos;
+  $("#dlg-importar").showModal();
+}));
+$("#dlg-importar").addEventListener("close", seguro(async () => {
+  if ($("#dlg-importar").returnValue !== "ok" || !csvPendiente) return;
+  const r = await A("/inmuebles/importar", "POST", { csv: csvPendiente, aplicar: true });
+  csvPendiente = null;
+  aviso(`Importados ${r.validos} inmuebles`);
+  await cargar();
+}));
+$("#exportar-inmuebles").addEventListener("click", (e) => {
+  e.currentTarget.href = `/api/agencias/${agenciaId}/inmuebles/exportar.csv`;
+});
+
 // ---------- Equipo ----------
 
 async function pintarEquipo() {

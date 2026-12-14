@@ -57,9 +57,13 @@
 
   <div class="vista" id="v-inmuebles" hidden>
     <div class="contenedor">
-      <div class="fila-botones" style="justify-content:space-between;margin:0 0 12px"><b>Cartera</b><button class="primario" id="nuevo-inmueble" data-admin>Añadir inmueble</button></div>
+      <div class="fila-botones" style="justify-content:space-between;margin:0 0 12px"><b>Cartera</b><span class="fila-botones" style="margin:0">
+        <a id="exportar-inmuebles" href="#" download="inmuebles.csv">Descargar en CSV</a>
+        <label class="boton" data-admin>Importar CSV<input type="file" id="archivo-inmuebles" accept=".csv,text/csv,.txt" hidden /></label>
+        <button class="primario" id="nuevo-inmueble" data-admin>Añadir inmueble</button></span></div>
       <table><thead><tr><th>Ref.</th><th>Título</th><th>Operación</th><th>Precio</th><th>Zona</th><th>Estado</th><th>Comercial</th><th></th></tr></thead><tbody id="tabla-inmuebles"></tbody></table>
       <p class="ayuda">El asistente solo da datos que estén en la ficha. Lo que no esté, lo deja para el comercial.</p>
+      <p class="ayuda">Para cargar la cartera de golpe: en Excel, <i>Guardar como → CSV</i>. Columnas: ref, titulo, operacion, precio, barrio, direccion, m2, habitaciones, banos, planta, extras, comunidad, ibi, condiciones, estado, comercial (nombre o email). Solo son obligatorias ref y precio. Si una referencia ya existe, se actualiza. Descarga la cartera en CSV para tener la plantilla.</p>
     </div>
   </div>
 
@@ -198,6 +202,14 @@
     <label>Comercial</label><select name="comercial" id="sel-comercial-inmueble"></select>
     <p class="error" id="error-inmueble"></p>
     <div class="botones"><button value="cancel" formnovalidate>Cancelar</button><button class="primario" value="ok">Guardar</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-importar">
+  <form method="dialog">
+    <b>Importar inmuebles</b>
+    <div id="resumen-importar"></div>
+    <div class="botones"><button value="cancel">Cancelar</button><button class="primario" value="ok" id="confirmar-importar">Importar</button></div>
   </form>
 </dialog>
 

@@ -81,3 +81,5 @@ th { color: var(--muted); font-weight: 500; font-size: 12px; }
 select#agencia { font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 5px; }
 .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 8px 14px; border-radius: 8px; font-size: 13px; z-index: 10; }
 [hidden] { display: none !important; }
+label.boton { display: inline-block; font: inherit; font-size: 13px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; cursor: pointer; }
+#resumen-importar ul { max-height: 220px; overflow-y: auto; padding-left: 18px; font-size: 13px; }

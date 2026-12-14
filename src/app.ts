@@ -10,6 +10,7 @@ import { bus } from "./repo.js";
 import * as canales from "./canales.js";
 import { emailDePortalDeEjemplo, esEmailDePortal, leerEmailPortal } from "./portal.js";
 import { esquemaComercial, esquemaConfig, esquemaInmueble } from "./validacion.js";
+import { filasAInmuebles, inmueblesACsv } from "./importar.js";
 import type { Lead, Rol } from "./tipos.js";
 
 type Async = (req: Request, res: Response) => Promise<unknown>;
@@ -55,7 +56,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     })().catch((e) => console.error("[whatsapp]", e));
   });
 
-  app.use(express.json({ limit: "1mb" }));
+  app.use(express.json({ limit: "3mb" }));
 
   // Email entrante: cada agencia tiene su URL secreta (o su dirección <token>@dominio en el proveedor)
   app.post(
@@ -335,6 +336,32 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
   ag.post("/email/regenerar", admin, a(async (req, res) => res.json(await agencias.regenerarEmailToken(idAg(req)))));
 
   // Inmuebles
+  ag.post(
+    "/inmuebles/importar",
+    admin,
+    a(async (req, res) => {
+      const csv = String(req.body?.csv ?? "");
+      if (!csv.trim()) return res.status(400).json({ error: "El archivo está vacío" });
+      if (csv.length > 2_000_000) return res.status(400).json({ error: "El archivo es demasiado grande (máximo 2 MB)" });
+      const repo = motor.repo(idAg(req));
+      const r = filasAInmuebles(csv, await repo.comerciales());
+      const existentes = new Set((await repo.inmuebles()).map((i) => i.ref));
+      const nuevos = r.inmuebles.filter((i: { ref: string }) => !existentes.has(i.ref)).length;
+      if (req.body?.aplicar === true && r.inmuebles.length) {
+        for (const i of r.inmuebles) await repo.guardarInmueble(i as any);
+      }
+      res.json({ validos: r.inmuebles.length, nuevos, actualizados: r.inmuebles.length - nuevos, errores: r.errores, columnasIgnoradas: r.columnasIgnoradas, aplicado: req.body?.aplicar === true });
+    }),
+  );
+  ag.get(
+    "/inmuebles/exportar.csv",
+    lectura,
+    a(async (req, res) => {
+      const repo = motor.repo(idAg(req));
+      res.set({ "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="inmuebles.csv"' });
+      res.send(inmueblesACsv((await repo.inmuebles()) as any, await repo.comerciales()));
+    }),
+  );
   ag.put(
     "/inmuebles/:ref",
     admin,
