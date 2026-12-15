@@ -269,7 +269,8 @@ function pintarChat(lead) {
     const quien = { lead: lead.nombre ?? "Cliente", agente: "Asistente", comercial: "Comercial", sistema: "Sistema" }[m.de];
     const cab = m.canal === "email" ? `<div class="meta">✉ ${esc(quien)}${m.asunto ? " · " + esc(m.asunto) : ""}</div>` : m.de === "comercial" ? `<div class="meta">Comercial</div>` : "";
     const pl = m.plantilla ? `<div class="plantilla">Plantilla de WhatsApp aprobada: ${esc(m.plantilla)}</div>` : "";
-    return `<div class="${clases}">${pl}${cab}${formato(m.texto)}<span class="hora">${new Date(m.en).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}</span></div>`;
+    const fotos = m.adjuntos?.length ? `<div class="adjuntos">${m.adjuntos.map((a) => `<a href="${urlFoto(a.id)}" target="_blank" rel="noopener"><img src="${urlFoto(a.id)}" alt="" loading="lazy" /></a>`).join("")}</div>` : "";
+    return `<div class="${clases}">${pl}${cab}${fotos}${formato(m.texto)}<span class="hora">${new Date(m.en).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}</span></div>`;
   });
   const ult = lead.mensajes.at(-1);
   if (ult?.de === "lead" && !["humano", "descartado"].includes(lead.estado)) msgs.push(`<div class="escribiendo">${esc(estado.agencia.asistente)} está escribiendo…</div>`);
@@ -308,6 +309,7 @@ function pintarFicha(lead) {
   </dl><div class="fila-botones">${esAdmin() ? `<button id="operacion-lead" title="Venta o alquiler cerrado con este contacto">Registrar operación</button><button id="borrar-lead" title="Si el contacto pide que borréis sus datos">Borrar contacto y sus datos</button>` : ""}</div>`;
   pintarVisitasLead(lead);
   cargarNotas(lead);
+  cargarEncajan(lead);
 }
 
 const etiquetaPregunta = (k) => etiquetas[k] ?? (k.charAt(0).toUpperCase() + k.slice(1).replace(/_/g, " "));
@@ -554,14 +556,20 @@ $("#btn-reset").addEventListener("click", seguro(async () => {
 
 // ---------- Inmuebles ----------
 
+const urlFoto = (id) => `/fotos/${id}.jpg`;
+const miniatura = (i, clase = "mini-foto") => i?.fotos?.length
+  ? `<img class="${clase}" src="${urlFoto(i.fotos[0])}" alt="" loading="lazy" />`
+  : `<span class="${clase} sin-foto" aria-hidden="true"></span>`;
+
 function pintarInmuebles() {
   if (!estado) return;
   $("#tabla-inmuebles").innerHTML = estado.inmuebles.length ? estado.inmuebles.map((i) => `<tr>
-    <td>${esc(i.ref)}</td><td>${esc(i.titulo)}</td><td>${esc(i.operacion)}</td>
-    <td>${fmtEuros(i.precio)}${i.operacion === "alquiler" ? "/mes" : ""}</td><td>${esc(i.barrio)}</td>
+    <td><span class="foto-celda">${miniatura(i)}${i.fotos?.length > 1 ? `<b title="${i.fotos.length} fotos">${i.fotos.length}</b>` : ""}</span></td>
+    <td class="precio">${esc(i.ref)}</td><td>${esc(i.titulo)}${i.url ? ` <a href="${esc(i.url)}" target="_blank" rel="noopener" title="Ver el anuncio">↗</a>` : ""}</td><td>${esc(i.operacion)}</td>
+    <td class="precio">${fmtEuros(i.precio)}${i.operacion === "alquiler" ? "/mes" : ""}</td><td>${esc(i.barrio)}</td>
     <td><span class="chip">${esc(i.estado)}</span></td><td>${esc(nombreComercial(i.comercial))}</td>
-    <td style="white-space:nowrap">${esAdmin() ? `<button data-editar="${esc(i.ref)}">Editar</button> <button data-borrar="${esc(i.ref)}">Borrar</button>` : ""}</td>
-  </tr>`).join("") : `<tr><td colspan="8" class="vacio">Todavía no hay inmuebles. Sin cartera, el asistente solo puede tomar datos y pasar el contacto a un comercial.</td></tr>`;
+    <td class="acciones-inm">${i.estado === "disponible" ? `<button data-cruzar="${esc(i.ref)}" title="Busca entre tus contactos a quién le puede interesar">¿A quién le encaja?</button> ` : ""}${esAdmin() ? `<button data-editar="${esc(i.ref)}">Editar</button> <button data-borrar="${esc(i.ref)}">Borrar</button>` : ""}</td>
+  </tr>`).join("") : `<tr><td colspan="9" class="vacio">Todavía no hay inmuebles. Sin cartera, el asistente solo puede tomar datos y pasar el contacto a un comercial.</td></tr>`;
 }
 
 function abrirInmueble(i) {
@@ -574,18 +582,98 @@ function abrirInmueble(i) {
   $("#titulo-inmueble").textContent = i ? `Editar ${i.ref}` : "Nuevo inmueble";
   f.elements.ref.readOnly = !!i;
   if (i) {
-    for (const k of ["ref", "titulo", "operacion", "precio", "barrio", "direccion", "m2", "habitaciones", "banos", "planta", "comunidad", "ibi", "condiciones", "estado", "comercial"]) {
+    for (const k of ["ref", "titulo", "url", "operacion", "precio", "barrio", "direccion", "m2", "habitaciones", "banos", "planta", "comunidad", "ibi", "condiciones", "estado", "comercial"]) {
       f.elements[k].value = i[k] ?? "";
     }
     f.elements.extras.value = (i.extras ?? []).join(", ");
   }
+  fotosDe = i?.ref ?? null;
+  pintarFotosInmueble();
   $("#dlg-inmueble").showModal();
 }
+
+// Fotos del inmueble abierto en el diálogo: se suben, ordenan y borran al momento (no al guardar)
+let fotosDe = null;
+function pintarFotosInmueble() {
+  const i = fotosDe && estado.inmuebles.find((x) => x.ref === fotosDe);
+  $("#fotos-nuevo").hidden = !!i;
+  $("#boton-fotos").hidden = !i || (i.fotos?.length ?? 0) >= 12;
+  const fotos = i?.fotos ?? [];
+  $("#fotos-inmueble").innerHTML = fotos.map((id, n) => `<figure class="foto-inm" data-foto="${id}">
+    <img src="${urlFoto(id)}" alt="Foto ${n + 1}" loading="lazy" />
+    ${n === 0 ? `<span class="portada">Portada</span>` : ""}
+    <div class="foto-acciones">
+      <button type="button" data-mover="-1" title="Mover antes" aria-label="Mover antes" ${n === 0 ? "disabled" : ""}>‹</button>
+      <button type="button" data-mover="1" title="Mover después" aria-label="Mover después" ${n === fotos.length - 1 ? "disabled" : ""}>›</button>
+      <button type="button" data-quitar title="Quitar foto" aria-label="Quitar foto">✕</button>
+    </div>
+  </figure>`).join("");
+}
+$("#fotos-inmueble").addEventListener("click", seguro(async (e) => {
+  const b = e.target.closest("button");
+  const fig = e.target.closest("[data-foto]");
+  if (!b || !fig || !fotosDe) return;
+  const ruta = `/inmuebles/${encodeURIComponent(fotosDe)}/fotos`;
+  if (b.dataset.quitar !== undefined) {
+    if (!confirm("¿Quitar esta foto?")) return;
+    await A(`${ruta}/${fig.dataset.foto}`, "DELETE");
+  } else if (b.dataset.mover) {
+    const ids = [...$$("#fotos-inmueble [data-foto]")].map((x) => x.dataset.foto);
+    const n = ids.indexOf(fig.dataset.foto);
+    const m = n + Number(b.dataset.mover);
+    [ids[n], ids[m]] = [ids[m], ids[n]];
+    await A(ruta, "PUT", { orden: ids });
+  }
+  await cargar();
+  pintarFotosInmueble();
+}));
+
+// Se reducen a 1600 px de lado en el navegador: suben rápido y pesan poco en WhatsApp
+async function prepararFotoInmueble(archivo) {
+  if (!/^image\/(jpeg|png|webp)$/.test(archivo.type)) throw new Error(`«${archivo.name}» no es una foto JPG, PNG o WebP`);
+  if (archivo.size > 25 * 1024 * 1024) throw new Error(`«${archivo.name}» pesa demasiado (máximo 25 MB)`);
+  const bmp = await createImageBitmap(archivo);
+  const escala = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas");
+  c.width = Math.round(bmp.width * escala);
+  c.height = Math.round(bmp.height * escala);
+  const ctx = c.getContext("2d");
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close?.();
+  let url = c.toDataURL("image/jpeg", 0.82);
+  if (url.length > 1.9e6) url = c.toDataURL("image/jpeg", 0.65);
+  return url;
+}
+$("#archivo-fotos").addEventListener("change", async (e) => {
+  const archivos = [...(e.target.files ?? [])];
+  e.target.value = "";
+  if (!archivos.length || !fotosDe) return;
+  const ref = fotosDe;
+  const boton = $("#boton-fotos");
+  boton.classList.add("cargando");
+  $("#error-inmueble").textContent = "";
+  let subidas = 0;
+  try {
+    for (const archivo of archivos) {
+      await A(`/inmuebles/${encodeURIComponent(ref)}/fotos`, "POST", { foto: await prepararFotoInmueble(archivo) });
+      subidas++;
+    }
+  } catch (err) {
+    $("#error-inmueble").textContent = err.message;
+  } finally {
+    boton.classList.remove("cargando");
+    await cargar();
+    if (fotosDe === ref) pintarFotosInmueble();
+    if (subidas) aviso(subidas === 1 ? "Foto añadida" : `${subidas} fotos añadidas`);
+  }
+});
 $("#nuevo-inmueble").addEventListener("click", () => abrirInmueble(null));
 $("#tabla-inmuebles").addEventListener("click", seguro(async (e) => {
   const ed = e.target.dataset.editar;
   const bo = e.target.dataset.borrar;
   if (ed) abrirInmueble(estado.inmuebles.find((i) => i.ref === ed));
+  if (e.target.dataset.cruzar) await abrirCruce(e.target.dataset.cruzar);
   if (bo && confirm(`¿Borrar el inmueble ${bo}? El asistente dejará de ofrecerlo.`)) {
     await A(`/inmuebles/${encodeURIComponent(bo)}`, "DELETE");
     await cargar();
@@ -602,12 +690,12 @@ $("#form-inmueble").addEventListener("submit", async (e) => {
     m2: num("m2") ?? 0, habitaciones: num("habitaciones") ?? 0, banos: num("banos") ?? 0, planta: f.planta.value.trim(),
     extras: f.extras.value.split(",").map((x) => x.trim()).filter(Boolean),
     comunidad: num("comunidad"), ibi: num("ibi"), condiciones: f.condiciones.value.trim() || undefined,
-    estado: f.estado.value, comercial: f.comercial.value,
+    estado: f.estado.value, comercial: f.comercial.value, url: f.url.value.trim(),
   };
   try {
-    await A(`/inmuebles/${encodeURIComponent(f.ref.value.trim())}`, "PUT", datos);
+    const r = await A(`/inmuebles/${encodeURIComponent(f.ref.value.trim())}`, "PUT", datos);
     $("#dlg-inmueble").close();
-    aviso("Inmueble guardado");
+    aviso(r.propuestas ? `Inmueble guardado. Les puede interesar a ${r.propuestas === 1 ? "1 contacto" : `${r.propuestas} contactos`}: lo tienes en Oportunidades.` : "Inmueble guardado");
     await cargar();
   } catch (err) {
     $("#error-inmueble").textContent = err.message;
@@ -641,7 +729,7 @@ $("#dlg-importar").addEventListener("close", seguro(async () => {
   if ($("#dlg-importar").returnValue !== "ok" || !csvPendiente) return;
   const r = await A("/inmuebles/importar", "POST", { csv: csvPendiente, aplicar: true });
   csvPendiente = null;
-  aviso(`Importados ${r.validos} inmuebles`);
+  aviso(`Importados ${r.validos} inmuebles${r.propuestas ? `. Hay ${r.propuestas} oportunidades nuevas en el CRM` : ""}`);
   await cargar();
 }));
 $("#exportar-inmuebles").addEventListener("click", (e) => {
@@ -1208,6 +1296,8 @@ function pintarCrm() {
     [respondidos, "mensajes del asistente", "que no has escrito tú"],
   ].map(([v, l, s, c]) => `<div class="crm-kpi ${c ?? ""}"><b>${v}</b><span>${l}</span><small>${s}</small></div>`).join("");
 
+  pintarOportunidades();
+
   // Prioridad: quién merece atención antes (primero los que esperan, luego por intención).
   const orden = [...activos].sort((a, b) => (esperaLarga(b) - esperaLarga(a)) || b.crm.puntos - a.crm.puntos);
   $("#crm-prioridad").innerHTML = orden.length ? orden.slice(0, 7).map((l, i) => `
@@ -1264,6 +1354,132 @@ function pintarCrm() {
     </div>`;
   }).join("") + (bajas ? `<p class="crm-bajas">${bajas} ${bajas === 1 ? "contacto dado" : "contactos dados"} de baja no se muestran.</p>` : "");
 }
+
+// ---------- Cruce de la cartera con los contactos ----------
+
+const MOTIVO = { nuevo: "Piso nuevo", bajada: "Ha bajado de precio", disponible: "Vuelve a estar libre", manual: "Elegido por el equipo" };
+const CANAL = { whatsapp: "WhatsApp", telegram: "Telegram", email: "email" };
+// Textos que el usuario ha cambiado y aún no ha enviado (el panel se repinta con cada novedad)
+const borradores = new Map();
+
+function tarjetaPropuesta(p) {
+  const l = estado.leads.find((x) => x.id === p.leadId);
+  const i = estado.inmuebles.find((x) => x.ref === p.ref);
+  if (!l || !i) return "";
+  const cuerpo = p.sinPlantilla
+    ? `<p class="error">Hace más de 24 h que no escribe por WhatsApp y para escribirle hace falta la plantilla «novedad_inmueble» aprobada en Meta. Pídesela a SuarEx desde Ayuda.</p>`
+    : p.soloPlantilla
+      ? `<p class="ayuda">Hace más de 24 h que no escribe por WhatsApp: Meta solo deja enviar la plantilla aprobada, que saldrá así:</p><div class="prop-plantilla">${esc(p.texto)}</div>`
+      : `<textarea class="prop-texto" rows="3" maxlength="2000" aria-label="Mensaje para ${esc(nombreLead(l))}">${esc(borradores.get(p.id) ?? p.texto)}</textarea>`;
+  return `<article class="propuesta" data-propuesta="${p.id}">
+    <div class="prop-cab">
+      ${miniatura(i, "prop-foto")}
+      <div class="prop-datos">
+        <div class="ct-fila"><button type="button" class="enlace" data-lead="${l.id}"><b>${esc(nombreLead(l))}</b></button><span class="chip ${p.motivo}">${MOTIVO[p.motivo]}</span></div>
+        <small>${esc(i.ref)} · ${esc(i.titulo)} · ${fmtEuros(i.precio)}${i.operacion === "alquiler" ? "/mes" : ""}</small>
+      </div>
+    </div>
+    ${p.razones.length ? `<ul class="razones">${p.razones.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}
+    ${cuerpo}
+    <div class="fila-botones">
+      <button type="button" data-descartar>Descartar</button>
+      <button type="button" class="primario" data-enviar ${p.sinPlantilla ? "disabled" : ""}>Enviar por ${CANAL[l.canal] ?? l.canal}</button>
+    </div>
+  </article>`;
+}
+
+function pintarOportunidades() {
+  const ps = estado.propuestas ?? [];
+  $("#crm-oportunidades").hidden = !ps.length;
+  // No se repinta mientras alguien escribe en una: perdería el foco
+  if ($("#lista-oportunidades").contains(document.activeElement) && document.activeElement.tagName === "TEXTAREA") return;
+  $("#lista-oportunidades").innerHTML = ps.map(tarjetaPropuesta).join("");
+}
+
+async function accionPropuesta(e) {
+  const tarjeta = e.target.closest("[data-propuesta]");
+  if (!tarjeta) return;
+  const id = tarjeta.dataset.propuesta;
+  if (e.target.closest("[data-lead]")) {
+    $("#dlg-cruce").open && $("#dlg-cruce").close();
+    mostrarVista("conversaciones");
+    return abrirLead(e.target.closest("[data-lead]").dataset.lead);
+  }
+  const boton = e.target.closest("button");
+  if (!boton || boton.disabled) return;
+  if (boton.dataset.enviar !== undefined) {
+    boton.disabled = true;
+    try {
+      await A(`/propuestas/${id}/enviar`, "POST", { texto: tarjeta.querySelector(".prop-texto")?.value ?? "" });
+      aviso("Enviado. Si contesta, el asistente sigue la conversación.");
+    } catch (err) {
+      boton.disabled = false;
+      throw err;
+    }
+  } else if (boton.dataset.descartar !== undefined) {
+    await A(`/propuestas/${id}/descartar`, "POST");
+  } else return;
+  borradores.delete(id);
+  tarjeta.remove();
+  await cargar();
+}
+for (const lista of ["#lista-oportunidades", "#lista-cruce", "#encajan-lead"]) {
+  $(lista).addEventListener("click", seguro(accionPropuesta));
+  $(lista).addEventListener("input", (e) => {
+    const t = e.target.closest("[data-propuesta]");
+    if (t && e.target.classList.contains("prop-texto")) borradores.set(t.dataset.propuesta, e.target.value);
+  });
+}
+
+// «¿A quién le encaja?» desde la cartera
+async function abrirCruce(ref) {
+  const i = estado.inmuebles.find((x) => x.ref === ref);
+  const r = await A(`/inmuebles/${encodeURIComponent(ref)}/cruzar`, "POST");
+  $("#cruce-titulo").textContent = `¿A quién le encaja ${ref}?`;
+  const ya = r.yaEnviadas ? ` Ya se le envió a ${r.yaEnviadas === 1 ? "1 contacto" : `${r.yaEnviadas} contactos`}.` : "";
+  $("#cruce-ayuda").textContent = r.propuestas.length
+    ? `${r.propuestas.length === 1 ? "Un contacto busca" : `${r.propuestas.length} contactos buscan`} algo como ${i?.titulo ?? ref}. Revisa el mensaje y envíalo a quien quieras.${ya}`
+    : `Ningún contacto encaja ahora mismo con este inmueble (por operación, presupuesto, zona y habitaciones).${ya}`;
+  estado.propuestas = [...(estado.propuestas ?? []).filter((p) => !r.propuestas.some((x) => x.id === p.id)), ...r.propuestas];
+  $("#lista-cruce").innerHTML = r.propuestas.map(tarjetaPropuesta).join("");
+  $("#dlg-cruce").showModal();
+}
+$("#cerrar-cruce").addEventListener("click", () => $("#dlg-cruce").close());
+$("#dlg-cruce").addEventListener("close", () => cargar());
+
+// En la ficha: otros pisos de la cartera que le pueden encajar
+const encajanCargado = { clave: null };
+async function cargarEncajan(lead, forzar = false) {
+  const clave = JSON.stringify([lead.id, lead.inmuebleRef, lead.cualificacion, estado.inmuebles.map((i) => [i.ref, i.precio, i.estado, i.fotos?.[0]]), (estado.propuestas ?? []).length]);
+  if (!forzar && encajanCargado.clave === clave) return;
+  encajanCargado.clave = clave;
+  if ($("#encajan-lead").contains(document.activeElement) && document.activeElement.tagName === "TEXTAREA") return;
+  let lista;
+  try {
+    lista = await A(`/leads/${lead.id}/encajan`);
+  } catch {
+    return;
+  }
+  if (actual !== lead.id) return;
+  $("#encajan-lead").innerHTML = lista.length ? lista.map((x) => {
+    const pendiente = x.propuesta?.estado === "pendiente" && (estado.propuestas ?? []).find((p) => p.id === x.propuesta.id);
+    if (pendiente) return tarjetaPropuesta(pendiente);
+    const i = estado.inmuebles.find((y) => y.ref === x.ref);
+    return `<div class="encaja">
+      ${miniatura(i, "prop-foto")}
+      <div class="prop-datos"><b>${esc(x.ref)} · ${esc(x.titulo)}</b><small>${fmtEuros(x.precio)}${x.operacion === "alquiler" ? "/mes" : ""}${x.barrio ? " · " + esc(x.barrio) : ""}</small>
+        <small class="modo">${esc(x.razones.join(" · "))}</small></div>
+      ${x.propuesta?.estado === "enviada" ? `<span class="chip visita_agendada" title="${esc(fmtHora(x.propuesta.resueltaEn))}">Enviado</span>` : `<button type="button" data-proponer="${esc(x.ref)}">Proponérselo</button>`}
+    </div>`;
+  }).join("") : `<div class="vacio">Nada más de la cartera encaja con lo que busca (o aún falta saber su presupuesto).</div>`;
+}
+$("#encajan-lead").addEventListener("click", seguro(async (e) => {
+  const ref = e.target.closest("[data-proponer]")?.dataset.proponer;
+  if (!ref || !actual) return;
+  const p = await A("/propuestas", "POST", { leadId: actual, ref });
+  estado.propuestas = [...(estado.propuestas ?? []).filter((x) => x.id !== p.id), p];
+  e.target.closest(".encaja").outerHTML = tarjetaPropuesta(p);
+}));
 
 // Dónde se pierde más gente entre un paso y el siguiente, y qué hacer.
 const CONSEJOS = {

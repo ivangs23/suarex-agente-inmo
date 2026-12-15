@@ -18,6 +18,8 @@ export interface Contexto {
   alNotificar?: (evento: "visita" | "aviso" | "humano", datos: unknown) => void;
   /** Vuelve a leer el calendario externo del comercial si hace rato que no se lee (antes de agendar). */
   refrescarCalendario?: (comercialId: string) => Promise<void>;
+  /** Envía fotos del inmueble por el canal del contacto. Devuelve qué ha pasado, para el modelo. */
+  enviarFotos?: (lead: Lead, i: Inmueble, ids: string[]) => Promise<Record<string, unknown>>;
 }
 
 type Tool = Anthropic.Beta.Messages.BetaTool;
@@ -44,6 +46,20 @@ export const definiciones: Tool[] = [
     input_schema: {
       type: "object",
       properties: { ref: { type: "string" } },
+      required: ["ref"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "enviar_fotos",
+    description:
+      "Envía al contacto las fotos de un inmueble por su canal (en WhatsApp y Telegram llegan como imágenes; en email te devuelve los enlaces para que los pongas en tu respuesta). Úsala cuando pida fotos o cuando ayuden a decidir la visita. Tras enviarlas, tu respuesta solo comenta las fotos en una frase: no repitas los enlaces salvo en email.",
+    input_schema: {
+      type: "object",
+      properties: {
+        ref: { type: "string" },
+        cuantas: { type: "integer", description: "Cuántas enviar (por defecto 4, como mucho 10)" },
+      },
       required: ["ref"],
       additionalProperties: false,
     },
@@ -165,6 +181,7 @@ const esquemas = {
     zona: z.string().optional(),
   }),
   ver_inmueble: z.object({ ref: z.string() }),
+  enviar_fotos: z.object({ ref: z.string(), cuantas: z.number().int().min(1).max(10).optional() }),
   guardar_datos_lead: z.object({
     nombre: z.string().optional(),
     telefono: z.string().optional(),
@@ -233,8 +250,23 @@ export async function ejecutar(ctx: Contexto, lead: Lead, nombre: string, entrad
       const i = buscarRef(ctx, e.ref);
       if (!i) throw new Error(`No existe el inmueble ${e.ref}`);
       const c = await comercialDe(ctx, lead, i).catch(() => null);
-      const { comercial: _captador, ...ficha } = i;
-      return JSON.stringify({ ...ficha, precio_texto: formatoPrecio(i), comercial: c?.nombre ?? "un comercial de la agencia" });
+      const { comercial: _captador, fotos, url, ...ficha } = i;
+      return JSON.stringify({
+        ...ficha,
+        precio_texto: formatoPrecio(i),
+        comercial: c?.nombre ?? "un comercial de la agencia",
+        fotos: fotos?.length ? `${fotos.length} fotos: envíalas con enviar_fotos si las pide` : "sin fotos cargadas",
+        ...(url ? { anuncio: url } : {}),
+      });
+    }
+    case "enviar_fotos": {
+      const i = buscarRef(ctx, e.ref);
+      if (!i) throw new Error(`No existe el inmueble ${e.ref}`);
+      if (!i.fotos?.length) {
+        return JSON.stringify({ resultado: i.url ? `Este inmueble no tiene fotos cargadas, pero puedes pasarle el anuncio: ${i.url}` : "Este inmueble no tiene fotos cargadas. Dile que se las enseña el comercial o que las verá en la visita." });
+      }
+      if (!ctx.enviarFotos) throw new Error("No se pueden enviar fotos desde aquí");
+      return JSON.stringify(await ctx.enviarFotos(lead, i, i.fotos.slice(0, e.cuantas ?? 4)));
     }
     case "guardar_datos_lead": {
       const { nombre, telefono, email, inmueble_ref, temperatura, notas, ...cual } = e;

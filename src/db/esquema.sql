@@ -250,3 +250,37 @@ create table if not exists enlaces_contrasena (
   motivo text not null check (motivo in ('recuperar', 'invitacion')),
   expira timestamptz not null
 );
+
+-- Fotos de cada inmueble. Se sirven en /fotos/<id>.jpg sin sesión para que WhatsApp y Telegram las descarguen.
+create table if not exists fotos_inmueble (
+  id uuid primary key,
+  agencia_id uuid not null references agencias(id) on delete cascade,
+  ref text not null,
+  orden integer not null default 0,
+  tipo text not null,
+  datos bytea not null,
+  creada_en timestamptz not null
+);
+create index if not exists fotos_inmueble_ref on fotos_inmueble(agencia_id, ref, orden);
+
+-- Fotos u otros adjuntos que salen en un mensaje (lista de { tipo, id })
+alter table mensajes add column if not exists adjuntos jsonb;
+
+-- Cruce de la cartera con lo que buscan los contactos: un piso nuevo, que baja de precio o
+-- que vuelve a estar libre se propone a quien le encaja. El equipo decide si se envía.
+create table if not exists propuestas_cruce (
+  id uuid primary key,
+  agencia_id uuid not null references agencias(id) on delete cascade,
+  lead_id uuid not null references leads(id) on delete cascade,
+  ref text not null,
+  motivo text not null check (motivo in ('nuevo', 'bajada', 'disponible', 'manual')),
+  puntos integer not null,
+  razones jsonb not null default '[]',
+  precio numeric,
+  estado text not null default 'pendiente' check (estado in ('pendiente', 'enviada', 'descartada')),
+  creada_en timestamptz not null,
+  resuelta_en timestamptz,
+  resuelta_por text,
+  unique (agencia_id, lead_id, ref, motivo, precio)
+);
+create index if not exists propuestas_cruce_agencia on propuestas_cruce(agencia_id, estado, creada_en desc);

@@ -43,6 +43,10 @@ En el primer arranque se crean tu usuario de SuarEx y la agencia demo. Sin `DATA
 
 **Ficha del contacto.** El equipo puede corregir los datos, la temperatura, la etapa, el comercial y el piso, dejar notas internas (no las ve el cliente ni el asistente), cambiar la hora de una visita y marcar si se hizo o el cliente no vino. En el tablero del CRM las tarjetas se arrastran de una etapa a otra.
 
+**Fotos y anuncio.** Cada inmueble lleva hasta 12 fotos y el enlace a su anuncio. Cuando el cliente pide fotos, el asistente se las envía por WhatsApp o Telegram (en email, los enlaces). Las fotos se sirven en `/fotos/<id>.jpg` sin sesión para que Meta y Telegram puedan descargarlas, así que `URL_BASE` tiene que ser https y pública.
+
+**Oportunidades.** Cuando entra un piso nuevo, baja de precio o vuelve a estar libre, el panel cruza la cartera con lo que buscan los contactos (operación, presupuesto, zona y habitaciones) y deja en el CRM un mensaje preparado para cada uno al que le encaja, con las razones. Nada se envía hasta que alguien del equipo lo revisa y lo pulsa. En la cartera, «¿A quién le encaja?» hace lo mismo a mano, y la ficha de cada contacto enseña otros pisos que le pueden interesar. Por WhatsApp, pasadas 24 h desde su último mensaje, se usa la plantilla aprobada `novedad_inmueble`.
+
 Cada agencia nueva arranca con una configuración por defecto, sin inmuebles ni comerciales. El administrador los completa desde el panel, sin tocar código.
 
 ## Guion para el vídeo demo (3 minutos)

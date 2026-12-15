@@ -91,6 +91,10 @@ export interface Inmueble {
   estado: "disponible" | "reservado" | "vendido" | "alquilado";
   /** id del comercial responsable */
   comercial: string;
+  /** Enlace al anuncio (web de la agencia o portal) */
+  url?: string;
+  /** Ids de sus fotos, en orden (se guardan aparte y se sirven en /fotos/<id>.jpg) */
+  fotos?: string[];
 }
 
 export type Canal = "whatsapp" | "email" | "telegram";
@@ -104,6 +108,8 @@ export interface MensajeVisible {
   en: string;
   asunto?: string | null;
   plantilla?: string | null;
+  /** Fotos que se enviaron con el mensaje */
+  adjuntos?: { tipo: "foto"; id: string }[] | null;
 }
 
 export interface Lead {
@@ -214,4 +220,20 @@ export interface Usuario {
   cargo?: string | null;
   /** Cambia cada vez que sube o quita su foto; 0 = sin foto. Sirve para que el navegador no use una copia vieja. */
   fotoVersion?: number;
+}
+
+/** Un inmueble que encaja con lo que busca un contacto, a la espera de que el equipo lo envíe. */
+export interface PropuestaCruce {
+  id: string;
+  leadId: string;
+  ref: string;
+  /** nuevo: piso recién dado de alta · bajada: ha bajado de precio · disponible: vuelve a estar libre · manual: lo ha buscado alguien del equipo */
+  motivo: "nuevo" | "bajada" | "disponible" | "manual";
+  puntos: number;
+  razones: string[];
+  precio: number | null;
+  estado: "pendiente" | "enviada" | "descartada";
+  creadaEn: string;
+  resueltaEn: string | null;
+  resueltaPor: string | null;
 }

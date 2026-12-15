@@ -38,6 +38,17 @@ export async function whatsappPlantilla(cred: CredWhatsApp | null, telefono: str
   });
 }
 
+/** Envía una imagen por enlace: Meta la descarga de esa URL (tiene que ser pública y https). */
+export async function whatsappImagen(cred: CredWhatsApp | null, telefono: string, url: string, pie?: string) {
+  if (!cred) return { simulado: true };
+  return graph(cred, {
+    messaging_product: "whatsapp",
+    to: normalizarTelefono(telefono),
+    type: "image",
+    image: { link: url, ...(pie ? { caption: pie } : {}) },
+  });
+}
+
 /** Comprueba que el token tiene acceso a ese número y devuelve cómo lo ve Meta. */
 export async function comprobarWhatsApp(cred: CredWhatsApp): Promise<{ numero: string; nombre: string; calidad?: string }> {
   const url = `https://graph.facebook.com/${entorno.whatsapp.apiVersion}/${encodeURIComponent(cred.phoneNumberId)}?fields=display_phone_number,verified_name,quality_rating`;
@@ -187,6 +198,14 @@ export async function telegramTexto(token: string | null, chatId: string, texto:
     if ((e as { codigo?: number }).codigo !== 400) throw e;
     return telegramApi(token, "sendMessage", { chat_id: chatId, text: texto, link_preview_options: { is_disabled: true } });
   }
+}
+
+/** Envía fotos por enlace (Telegram las descarga). De 2 a 10 van juntas en un álbum. */
+export async function telegramFotos(token: string | null, chatId: string, urls: string[], pie?: string) {
+  if (!token || !urls.length) return { simulado: true };
+  if (urls.length === 1) return telegramApi(token, "sendPhoto", { chat_id: chatId, photo: urls[0], ...(pie ? { caption: pie } : {}) });
+  const media = urls.slice(0, 10).map((u, n) => ({ type: "photo", media: u, ...(n === 0 && pie ? { caption: pie } : {}) }));
+  return telegramApi(token, "sendMediaGroup", { chat_id: chatId, media });
 }
 
 export interface MensajeEntranteTG {

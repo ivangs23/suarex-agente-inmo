@@ -2,7 +2,7 @@ import { cifrar, descifrar } from "./cifrado.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type { Db } from "./db/index.js";
-import type { Aviso, Comercial, HistorialModelo, Inmueble, Lead, MensajeVisible, NotaLead, Operacion, Visita, Solicitud } from "./tipos.js";
+import type { Aviso, Comercial, HistorialModelo, Inmueble, Lead, MensajeVisible, NotaLead, Operacion, PropuestaCruce, Visita, Solicitud } from "./tipos.js";
 
 /** Avisa de cambios para refrescar los paneles en vivo (SSE). */
 export const bus = new EventEmitter();
@@ -72,7 +72,33 @@ const filaAOperacion = (f: any): Operacion => ({
   creadaEn: f.creada_en instanceof Date ? f.creada_en.toISOString() : f.creada_en,
 });
 
-const filaAMensaje = (f: any): MensajeVisible => ({ id: f.id, de: f.de, canal: f.canal, texto: f.texto, en: f.en, asunto: f.asunto, plantilla: f.plantilla });
+const filaAMensaje = (f: any): MensajeVisible => ({
+  id: f.id,
+  de: f.de,
+  canal: f.canal,
+  texto: f.texto,
+  en: f.en,
+  asunto: f.asunto,
+  plantilla: f.plantilla,
+  ...(f.adjuntos ? { adjuntos: f.adjuntos } : {}),
+});
+const isoONull = (v: unknown) => (v == null ? null : v instanceof Date ? v.toISOString() : String(v));
+const filaAPropuesta = (f: any): PropuestaCruce => ({
+  id: f.id,
+  leadId: f.lead_id,
+  ref: f.ref,
+  motivo: f.motivo,
+  puntos: Number(f.puntos),
+  razones: f.razones ?? [],
+  precio: f.precio == null ? null : Number(f.precio),
+  estado: f.estado,
+  creadaEn: isoONull(f.creada_en)!,
+  resueltaEn: isoONull(f.resuelta_en),
+  resueltaPor: f.resuelta_por ?? null,
+});
+
+/** Fotos por inmueble como máximo. */
+export const MAX_FOTOS_INMUEBLE = 12;
 export const filaAVisita = (f: any): Visita => ({ id: f.id, leadId: f.lead_id, ref: f.ref, comercialId: f.comercial_id, inicio: f.inicio, fin: f.fin, estado: f.estado, resultado: f.resultado ?? null, creadaEn: f.creada_en });
 const filaANota = (f: any): NotaLead => ({
   id: f.id,
@@ -118,11 +144,20 @@ export class Repo {
   // ----- Cartera y equipo -----
 
   async inmuebles(): Promise<Inmueble[]> {
-    const filas = await this.db.query("select ref, datos from inmuebles where agencia_id = $1 order by ref", [this.agenciaId]);
-    return filas.map((f) => ({ ...f.datos, ref: f.ref }));
+    const [filas, fotos] = await Promise.all([
+      this.db.query("select ref, datos from inmuebles where agencia_id = $1 order by ref", [this.agenciaId]),
+      this.db.query("select id, ref from fotos_inmueble where agencia_id = $1 order by ref, orden, creada_en", [this.agenciaId]),
+    ]);
+    const porRef = new Map<string, string[]>();
+    for (const f of fotos) porRef.set(f.ref, [...(porRef.get(f.ref) ?? []), f.id]);
+    return filas.map((f) => {
+      const { fotos: _viejas, ...datos } = f.datos;
+      return { ...datos, ref: f.ref, fotos: porRef.get(f.ref) ?? [] };
+    });
   }
 
-  async guardarInmueble(i: Inmueble) {
+  async guardarInmueble(entrada: Inmueble) {
+    const { fotos: _fotos, ...i } = entrada; // las fotos van en su tabla
     await this.db.query(
       `insert into inmuebles (id, agencia_id, ref, datos) values ($1, $2, $3, $4::jsonb)
        on conflict (agencia_id, ref) do update set datos = excluded.datos, actualizado_en = now()`,
@@ -133,7 +168,85 @@ export class Repo {
 
   async borrarInmueble(ref: string) {
     await this.db.query("delete from inmuebles where agencia_id = $1 and ref = $2", [this.agenciaId, ref]);
+    await this.db.query("delete from fotos_inmueble where agencia_id = $1 and ref = $2", [this.agenciaId, ref]);
+    await this.db.query("delete from propuestas_cruce where agencia_id = $1 and ref = $2 and estado = 'pendiente'", [this.agenciaId, ref]);
     this.avisar("inmueble");
+  }
+
+  // ----- Fotos de los inmuebles -----
+
+  async anadirFoto(ref: string, foto: { tipo: string; datos: Buffer }): Promise<string | { error: string }> {
+    const [n] = await this.db.query("select count(*)::int as n, coalesce(max(orden), -1)::int as ultimo from fotos_inmueble where agencia_id = $1 and ref = $2", [this.agenciaId, ref]);
+    if (n.n >= MAX_FOTOS_INMUEBLE) return { error: `Como mucho ${MAX_FOTOS_INMUEBLE} fotos por inmueble` };
+    const id = randomUUID();
+    await this.db.query("insert into fotos_inmueble (id, agencia_id, ref, orden, tipo, datos, creada_en) values ($1, $2, $3, $4, $5, $6, $7)", [
+      id, this.agenciaId, ref, n.ultimo + 1, foto.tipo, foto.datos, this.ahora(),
+    ]);
+    this.avisar("inmueble");
+    return id;
+  }
+
+  async borrarFoto(ref: string, id: string): Promise<boolean> {
+    const r = await this.db.query("delete from fotos_inmueble where agencia_id = $1 and ref = $2 and id = $3 returning id", [this.agenciaId, ref, id]);
+    if (r.length) this.avisar("inmueble");
+    return r.length > 0;
+  }
+
+  /** Pone las fotos en el orden dado (las que no aparezcan van al final). */
+  async ordenarFotos(ref: string, ids: string[]) {
+    const actuales: string[] = (await this.db.query("select id from fotos_inmueble where agencia_id = $1 and ref = $2 order by orden, creada_en", [this.agenciaId, ref])).map((f) => f.id);
+    const orden = [...ids.filter((id) => actuales.includes(id)), ...actuales.filter((id) => !ids.includes(id))];
+    for (const [n, id] of orden.entries()) {
+      await this.db.query("update fotos_inmueble set orden = $3 where agencia_id = $1 and id = $2", [this.agenciaId, id, n]);
+    }
+    this.avisar("inmueble");
+    return orden;
+  }
+
+  // ----- Cruce de la cartera con los contactos -----
+
+  /** Crea la propuesta si no existía ya la misma (mismo contacto, piso, motivo y precio). Devuelve null si ya estaba. */
+  async crearPropuesta(p: Pick<PropuestaCruce, "leadId" | "ref" | "motivo" | "puntos" | "razones" | "precio">): Promise<PropuestaCruce | null> {
+    const id = randomUUID();
+    const [f] = await this.db.query(
+      `insert into propuestas_cruce (id, agencia_id, lead_id, ref, motivo, puntos, razones, precio, creada_en)
+       select $1, $2, l.id, $4, $5, $6, $7::jsonb, $8, $9 from leads l where l.agencia_id = $2 and l.id = $3
+       on conflict (agencia_id, lead_id, ref, motivo, precio) do update
+         set estado = 'pendiente', resuelta_en = null, resuelta_por = null, creada_en = excluded.creada_en
+         where propuestas_cruce.estado = 'descartada' and excluded.motivo = 'manual'
+       returning *`,
+      [id, this.agenciaId, p.leadId, p.ref, p.motivo, p.puntos, JSON.stringify(p.razones), p.precio, this.ahora()],
+    );
+    if (f) this.avisar("propuesta");
+    return f ? filaAPropuesta(f) : null;
+  }
+
+  async propuestas(estado?: PropuestaCruce["estado"]): Promise<PropuestaCruce[]> {
+    const filas = await this.db.query(
+      `select * from propuestas_cruce where agencia_id = $1 ${estado ? "and estado = $2" : ""} order by creada_en desc limit 300`,
+      estado ? [this.agenciaId, estado] : [this.agenciaId],
+    );
+    return filas.map(filaAPropuesta);
+  }
+
+  async propuesta(id: string): Promise<PropuestaCruce | undefined> {
+    const [f] = await this.db.query("select * from propuestas_cruce where agencia_id = $1 and id = $2", [this.agenciaId, id]);
+    return f ? filaAPropuesta(f) : undefined;
+  }
+
+  /** Lo que ya se le ha propuesto (o descartado) a cada contacto: para no repetir. */
+  async yaPropuestos(): Promise<Set<string>> {
+    const filas = await this.db.query("select lead_id, ref from propuestas_cruce where agencia_id = $1 and estado <> 'descartada'", [this.agenciaId]);
+    return new Set(filas.map((f) => `${f.lead_id}|${f.ref}`));
+  }
+
+  async resolverPropuesta(id: string, estado: "enviada" | "descartada", quien: string): Promise<boolean> {
+    const r = await this.db.query(
+      "update propuestas_cruce set estado = $3, resuelta_en = $4, resuelta_por = $5 where agencia_id = $1 and id = $2 and estado = 'pendiente' returning id",
+      [this.agenciaId, id, estado, this.ahora(), quien],
+    );
+    if (r.length) this.avisar("propuesta");
+    return r.length > 0;
   }
 
   async comerciales(soloActivos = false): Promise<Comercial[]> {
@@ -320,8 +433,8 @@ export class Repo {
   async anadirMensaje(leadId: string, m: Omit<MensajeVisible, "id" | "en">) {
     const msg: MensajeVisible = { id: randomUUID(), en: this.ahora(), ...m };
     await this.db.query(
-      "insert into mensajes (id, agencia_id, lead_id, de, canal, texto, asunto, plantilla, en) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-      [msg.id, this.agenciaId, leadId, msg.de, msg.canal, msg.texto, msg.asunto ?? null, msg.plantilla ?? null, msg.en],
+      "insert into mensajes (id, agencia_id, lead_id, de, canal, texto, asunto, plantilla, en, adjuntos) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)",
+      [msg.id, this.agenciaId, leadId, msg.de, msg.canal, msg.texto, msg.asunto ?? null, msg.plantilla ?? null, msg.en, msg.adjuntos?.length ? JSON.stringify(msg.adjuntos) : null],
     );
     if (m.de === "lead") {
       await this.db.query("update leads set ultimo_mensaje_lead_en = $3 where agencia_id = $1 and id = $2", [this.agenciaId, leadId, msg.en]);
