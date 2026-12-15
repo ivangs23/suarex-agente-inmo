@@ -883,7 +883,7 @@ const DERECHO = { acceso: "ver sus datos", rectificacion: "corregir sus datos", 
 const hoyYmd = () => new Date().toISOString().slice(0, 10);
 function marcarPestanaQuejas(lista) {
   const n = lista.filter((s) => s.estado === "abierta").length;
-  $("#tab-quejas").textContent = n ? `Quejas y privacidad (${n})` : "Quejas y privacidad";
+  $("#tab-quejas").textContent = n ? `Reportes (${n})` : "Reportes";
 }
 async function contarQuejas() {
   const lista = await A("/solicitudes").catch(() => null);
