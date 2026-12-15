@@ -3,7 +3,7 @@ import path from "node:path";
 import { entorno } from "./config.js";
 import type { Db } from "./db/index.js";
 import { Agencias } from "./agencias.js";
-import { Usuarios, requiereSesion, puedeEnAgencia, ponerCookieSesion, leerCookie, COOKIE } from "./auth.js";
+import { Usuarios, requiereSesion, puedeEnAgencia, ponerCookieSesion, leerCookie, COOKIE, leerFoto } from "./auth.js";
 import { Motor } from "./motor.js";
 import { llamadaReal, type LlamadaModelo } from "./agente.js";
 import { bus } from "./repo.js";
@@ -23,6 +23,8 @@ import { imapReal, servidorPorDefecto, type ClienteBuzon } from "./buzon.js";
 import { descargarReal, franjasOcupadas, normalizarUrlCalendario, type DescargarIcs } from "./calendarioExterno.js";
 import type { Lead, Rol } from "./tipos.js";
 import { fichaCrm } from "./crm.js";
+import { queLeEncaja } from "./cruce.js";
+import type { Inmueble, PropuestaCruce } from "./tipos.js";
 
 type Async = (req: Request, res: Response) => Promise<unknown>;
 const a = (f: Async) => (req: Request, res: Response, next: NextFunction) => f(req, res).catch(next);
@@ -114,6 +116,20 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     }
     return motor.recibirEmail(agenciaId, e);
   }
+
+  // Fotos de los inmuebles: sin sesión, para que WhatsApp y Telegram las descarguen al enviarlas.
+  // El id es un UUID aleatorio: solo la conoce quien la ha recibido.
+  app.get(
+    "/fotos/:id.jpg",
+    a(async (req, res) => {
+      const id = String(req.params.id);
+      if (!/^[0-9a-f-]{36}$/i.test(id)) return res.sendStatus(404);
+      const [f] = await db.query("select tipo, datos from fotos_inmueble where id = $1", [id]);
+      if (!f) return res.sendStatus(404);
+      res.set({ "Content-Type": f.tipo, "Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'" });
+      res.send(Buffer.from(f.datos));
+    }),
+  );
 
   // Calendario de cada comercial: URL secreta, sin sesión, para Google Calendar u Outlook
   app.get(
@@ -412,6 +428,18 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     puedeEnAgencia(req.usuario!, String(req.params.agenciaId), roles) ? next() : res.sendStatus(403);
   const lectura = acceso(["admin", "comercial"]);
   const admin = acceso(["admin"]);
+
+  /** Propuestas listas para pintar: con el texto que se enviaría y si WhatsApp obliga a usar la plantilla. */
+  async function conBorrador(agenciaId: string, ps: PropuestaCruce[], leads: Lead[], inmuebles: Inmueble[]) {
+    const res = [];
+    for (const p of ps) {
+      const lead = leads.find((l) => l.id === p.leadId);
+      if (!lead) continue;
+      const b = await motor.borradorPropuesta(agenciaId, p, lead, inmuebles);
+      if (b) res.push({ ...p, ...b });
+    }
+    return res;
+  }
   const idAg = (req: Request) => String(req.params.agenciaId);
   const demo = (req: Request, res: Response, next: NextFunction) =>
     agencias
@@ -428,7 +456,9 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       const agencia = await agencias.porId(idAg(req));
       if (!agencia) return res.sendStatus(404);
       const repo = motor.repo(agencia.id);
-      const [leads, visitas, avisos, inmuebles, comerciales, notas] = await Promise.all([repo.leads(), repo.visitas(), repo.avisos(), repo.inmuebles(), repo.comerciales(), repo.cuentaNotas()]);
+      const [leads, visitas, avisos, inmuebles, comerciales, notas, pendientes] = await Promise.all([
+        repo.leads(), repo.visitas(), repo.avisos(), repo.inmuebles(), repo.comerciales(), repo.cuentaNotas(), repo.propuestas("pendiente"),
+      ]);
       res.json({
         agencia: { id: agencia.id, slug: agencia.slug, nombre: agencia.nombre, asistente: agencia.config.asistente.nombre, zonaHoraria: agencia.config.horarioVisitas.zonaHoraria, modoDemo: agencia.modoDemo, preguntas: agencia.config.cualificacion ?? [] },
         leads: leads.map((l) => ({
@@ -440,6 +470,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
         avisos,
         inmuebles,
         comerciales,
+        propuestas: await conBorrador(agencia.id, pendientes, leads, inmuebles),
         metricas: metricas(leads, visitas.length),
         modo: { whatsappReal: agencia.tieneWhatsapp, telegramBot: agencia.telegramBot, emailReal: entorno.email.activo, modelo: entorno.modelo },
       });
@@ -906,10 +937,13 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       const r = filasAInmuebles(csv, await repo.comerciales());
       const existentes = new Set((await repo.inmuebles()).map((i) => i.ref));
       const nuevos = r.inmuebles.filter((i: { ref: string }) => !existentes.has(i.ref)).length;
+      let propuestas = 0;
       if (req.body?.aplicar === true && r.inmuebles.length) {
-        for (const i of r.inmuebles) await repo.guardarInmueble(i as any);
+        const antes = new Map((await repo.inmuebles()).map((i) => [i.ref, i]));
+        for (const i of r.inmuebles) await repo.guardarInmueble(i as Inmueble);
+        for (const i of r.inmuebles) propuestas += (await motor.cruzarInmueble(idAg(req), antes.get(i.ref), i as Inmueble)).length;
       }
-      res.json({ validos: r.inmuebles.length, nuevos, actualizados: r.inmuebles.length - nuevos, errores: r.errores, columnasIgnoradas: r.columnasIgnoradas, aplicado: req.body?.aplicar === true });
+      res.json({ validos: r.inmuebles.length, nuevos, actualizados: r.inmuebles.length - nuevos, errores: r.errores, columnasIgnoradas: r.columnasIgnoradas, aplicado: req.body?.aplicar === true, propuestas });
     }),
   );
   ag.get(
@@ -929,8 +963,125 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       if (!r.success) return res.status(400).json({ error: r.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
       const repo = motor.repo(idAg(req));
       if (!(await repo.comerciales()).some((c) => c.id === r.data.comercial)) return res.status(400).json({ error: "El comercial no es de esta agencia" });
-      await repo.guardarInmueble(r.data as any);
-      res.json({ ok: true });
+      const antes = (await repo.inmuebles()).find((i) => i.ref === r.data.ref);
+      await repo.guardarInmueble(r.data as Inmueble);
+      const propuestas = await motor.cruzarInmueble(idAg(req), antes, r.data as Inmueble);
+      res.json({ ok: true, propuestas: propuestas.length });
+    }),
+  );
+  ag.post(
+    "/inmuebles/:ref/fotos",
+    admin,
+    a(async (req, res) => {
+      const repo = motor.repo(idAg(req));
+      const ref = String(req.params.ref);
+      if (!(await repo.inmuebles()).some((i) => i.ref === ref)) return res.status(404).json({ error: "No existe ese inmueble" });
+      let foto;
+      try {
+        foto = leerFoto(String(req.body?.foto ?? ""), 1536 * 1024);
+      } catch (e) {
+        return res.status(400).json({ error: (e as Error).message });
+      }
+      const id = await repo.anadirFoto(ref, foto);
+      if (typeof id !== "string") return res.status(400).json(id);
+      res.json({ id });
+    }),
+  );
+  ag.put(
+    "/inmuebles/:ref/fotos",
+    admin,
+    a(async (req, res) => {
+      const orden = Array.isArray(req.body?.orden) ? req.body.orden.map(String) : null;
+      if (!orden) return res.status(400).json({ error: "Falta el orden de las fotos" });
+      res.json({ fotos: await motor.repo(idAg(req)).ordenarFotos(String(req.params.ref), orden) });
+    }),
+  );
+  ag.delete(
+    "/inmuebles/:ref/fotos/:id",
+    admin,
+    a(async (req, res) => {
+      const ok = await motor.repo(idAg(req)).borrarFoto(String(req.params.ref), String(req.params.id));
+      res.status(ok ? 200 : 404).json({ ok });
+    }),
+  );
+
+  // Cruce de la cartera con lo que buscan los contactos
+  ag.post(
+    "/inmuebles/:ref/cruzar",
+    lectura,
+    a(async (req, res) => {
+      const repo = motor.repo(idAg(req));
+      const [inmuebles, leads] = await Promise.all([repo.inmuebles(), repo.leads(500)]);
+      const i = inmuebles.find((x) => x.ref === String(req.params.ref));
+      if (!i) return res.status(404).json({ error: "No existe ese inmueble" });
+      if (i.estado !== "disponible") return res.status(400).json({ error: `Está ${i.estado}: solo se cruzan los inmuebles disponibles` });
+      await motor.cruzarInmueble(idAg(req), undefined, i, "manual");
+      const pendientes = (await repo.propuestas("pendiente")).filter((p) => p.ref === i.ref);
+      const enviadas = (await repo.propuestas("enviada")).filter((p) => p.ref === i.ref);
+      res.json({ propuestas: await conBorrador(idAg(req), pendientes, leads, inmuebles), yaEnviadas: new Set(enviadas.map((p) => p.leadId)).size });
+    }),
+  );
+  ag.get(
+    "/leads/:leadId/encajan",
+    lectura,
+    a(async (req, res) => {
+      const repo = motor.repo(idAg(req));
+      const lead = await repo.lead(String(req.params.leadId));
+      if (!lead) return res.sendStatus(404);
+      const [inmuebles, propuestas] = await Promise.all([repo.inmuebles(), repo.propuestas()]);
+      const suyas = propuestas.filter((p) => p.leadId === lead.id);
+      res.json(
+        queLeEncaja(lead, inmuebles, 4).map(({ inmueble: i, r }) => ({
+          ref: i.ref,
+          titulo: i.titulo,
+          precio: i.precio,
+          operacion: i.operacion,
+          barrio: i.barrio,
+          foto: i.fotos?.[0] ?? null,
+          puntos: r.puntos,
+          razones: r.razones,
+          propuesta: suyas.find((p) => p.ref === i.ref && p.estado !== "descartada") ?? null,
+        })),
+      );
+    }),
+  );
+  ag.post(
+    "/propuestas",
+    lectura,
+    a(async (req, res) => {
+      const repo = motor.repo(idAg(req));
+      const leadId = String(req.body?.leadId ?? "");
+      const ref = String(req.body?.ref ?? "");
+      const [lead, inmuebles, leads] = await Promise.all([repo.lead(leadId), repo.inmuebles(), repo.leads(500)]);
+      const i = inmuebles.find((x) => x.ref === ref);
+      if (!lead || !i) return res.status(404).json({ error: "No existe ese contacto o ese inmueble" });
+      if (i.estado !== "disponible") return res.status(400).json({ error: `El inmueble está ${i.estado}` });
+      const encaje = queLeEncaja(lead, [i, ...inmuebles.filter((x) => x.ref !== ref)], 50).find((x) => x.inmueble.ref === ref)?.r;
+      await repo.crearPropuesta({ leadId, ref, motivo: "manual", puntos: encaje?.puntos ?? 0, razones: encaje?.razones ?? ["Elegido por el equipo"], precio: i.precio });
+      const p = (await repo.propuestas("pendiente")).find((x) => x.leadId === leadId && x.ref === ref);
+      if (!p) return res.status(409).json({ error: "Ya se le envió este inmueble a ese precio" });
+      const [conTexto] = await conBorrador(idAg(req), [p], leads, inmuebles);
+      res.json(conTexto);
+    }),
+  );
+  ag.post(
+    "/propuestas/:id/enviar",
+    lectura,
+    a(async (req, res) => {
+      try {
+        await motor.enviarPropuesta(idAg(req), String(req.params.id), String(req.body?.texto ?? ""), req.usuario!.nombre);
+        res.json({ ok: true });
+      } catch (e) {
+        res.status(400).json({ error: (e as Error).message });
+      }
+    }),
+  );
+  ag.post(
+    "/propuestas/:id/descartar",
+    lectura,
+    a(async (req, res) => {
+      const ok = await motor.repo(idAg(req)).resolverPropuesta(String(req.params.id), "descartada", req.usuario!.nombre);
+      res.status(ok ? 200 : 404).json({ ok });
     }),
   );
   ag.delete(

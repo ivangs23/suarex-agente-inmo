@@ -97,7 +97,7 @@ Por cada agencia:
 1. **(agencia)** Un número que no esté en la app normal de WhatsApp (una SIM nueva vale) y una cuenta de Meta Business a su nombre, verificada con los datos de la empresa.
 2. **(agencia + SuarEx)** Dar de alta el número en WhatsApp Business dentro de su cuenta de Meta y dar acceso a la app de SuarEx. Mientras haya pocos clientes se hace a mano en una videollamada; con más, toca el registro integrado (*Embedded Signup*) como Tech Provider.
 3. **(SuarEx)** Crear un usuario del sistema con permiso sobre ese número y generar un token permanente. En el panel de la agencia: *phone number id* + token → **Conectar número**.
-4. **(SuarEx)** Dar de alta las plantillas de la configuración (por defecto `primer_contacto_lead` y `seguimiento_visita`) con el mismo texto, y esperar a que Meta las apruebe.
+4. **(SuarEx)** Dar de alta las plantillas de la configuración (por defecto `primer_contacto_lead`, `seguimiento_visita`, `recordatorio_visita` y `novedad_inmueble`, la que se usa para proponer un piso nuevo o rebajado a quien escribió hace más de 24 h) con el mismo texto, y esperar a que Meta las apruebe.
 5. **(agencia)** Método de pago en su cuenta de Meta para las plantillas fuera de la ventana de 24 h.
 
 ## 5. Prueba antes de abrir

@@ -61,9 +61,10 @@ const ALIAS: Record<string, string> = {
   condiciones: "condiciones", requisitos: "condiciones",
   estado: "estado", disponibilidad: "estado",
   comercial: "comercial", agente: "comercial", responsable: "comercial",
+  url: "url", enlace: "url", link: "url", enlaceanuncio: "url", urlanuncio: "url", web: "url",
 };
 
-export const CABECERAS_PLANTILLA = ["ref", "titulo", "operacion", "precio", "barrio", "direccion", "m2", "habitaciones", "banos", "planta", "extras", "comunidad", "ibi", "condiciones", "estado", "comercial"];
+export const CABECERAS_PLANTILLA = ["ref", "titulo", "operacion", "precio", "barrio", "direccion", "m2", "habitaciones", "banos", "planta", "extras", "comunidad", "ibi", "condiciones", "estado", "comercial", "url"];
 
 /** «289.000 €» → 289000 · «1.150,50» → 1150.5 · «92 m²» → 92 */
 export function numeroEs(s: string): number | undefined {
@@ -142,6 +143,7 @@ export function filasAInmuebles(csv: string, comerciales: Comercial[]): Resultad
       condiciones: v.condiciones || undefined,
       estado: estadoDe(v.estado ?? ""),
       comercial,
+      url: v.url || undefined,
     };
     const r = esquemaInmueble.safeParse(candidato);
     if (r.success) inmuebles.push(Object.fromEntries(Object.entries(r.data).filter(([, x]) => x !== undefined)) as typeof r.data);

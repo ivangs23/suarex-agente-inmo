@@ -645,3 +645,56 @@ button.volver { font-size: 22px; line-height: 1; padding: 2px 12px 6px; flex: no
   .crm-filtros { flex-direction: column; }
   .banda-avisos { flex-direction: column; align-items: stretch; }
 }
+
+/* ---------- Fotos de los inmuebles ---------- */
+.mini-foto { width: 56px; height: 42px; border-radius: 8px; object-fit: cover; display: inline-block; vertical-align: middle; background: var(--brand-soft); }
+.sin-foto { background: repeating-linear-gradient(135deg, rgba(15, 44, 38, .05) 0 6px, transparent 6px 12px), var(--brand-soft); }
+.acciones-inm { white-space: nowrap; }
+.fotos-zona { margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
+.fotos-inm { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; margin: 6px 0 10px; }
+.fotos-inm:empty { display: none; }
+.foto-inm { position: relative; margin: 0; aspect-ratio: 4 / 3; border-radius: var(--r-sm); overflow: hidden; background: var(--brand-soft); }
+.foto-inm img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.foto-inm .portada { position: absolute; top: 6px; left: 6px; font-size: 10.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: rgba(15, 44, 38, .78); color: #fff; }
+.foto-acciones { position: absolute; inset: auto 0 0 0; display: flex; justify-content: center; gap: 4px; padding: 6px; background: linear-gradient(transparent, rgba(15, 44, 38, .55)); }
+.foto-acciones button { padding: 2px 9px; font-size: 13px; line-height: 1.3; min-width: 30px; }
+label.boton.cargando { pointer-events: none; opacity: .6; }
+label.boton.cargando::after { content: " · subiendo…"; }
+.adjuntos { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 4px; margin: 2px 0 6px; max-width: 280px; }
+.adjuntos img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; display: block; }
+
+/* ---------- Oportunidades: pisos que encajan con los contactos ---------- */
+.crm-oportunidades { border: 1px solid rgba(243, 164, 108, .45); background: linear-gradient(180deg, rgba(253, 238, 226, .65), var(--glass)); }
+.crm-oportunidades .ayuda { margin: -4px 0 10px; }
+.lista-propuestas { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+#lista-cruce { grid-template-columns: 1fr; }
+.propuesta { background: #fff; border: 1px solid var(--line); border-radius: var(--r-md); padding: 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.propuesta .fila-botones { margin: 0; justify-content: flex-end; }
+.prop-cab, .encaja { display: flex; gap: 10px; align-items: center; min-width: 0; }
+.prop-foto { width: 64px; height: 48px; flex: none; border-radius: 10px; object-fit: cover; display: block; background: var(--brand-soft); }
+.prop-datos { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.prop-datos small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.prop-datos .ct-fila .enlace { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.razones { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 4px; }
+.razones li { font-size: 11.5px; padding: 2px 9px; border-radius: 999px; background: var(--brand-soft); color: var(--brand); }
+.prop-texto { width: 100%; font: inherit; font-size: 13px; border: 1px solid var(--line); border-radius: var(--r-sm); padding: 8px 10px; resize: vertical; min-height: 76px; background: #fff; }
+.prop-plantilla { font-size: 13px; padding: 8px 10px; border-radius: var(--r-sm); background: rgba(15, 44, 38, .04); white-space: pre-wrap; }
+.propuesta .ayuda, .propuesta .error { margin: 0; }
+.chip.nuevo { background: var(--brand-soft); color: var(--brand); }
+.chip.bajada { background: var(--accent-soft); color: #a3541c; }
+.chip.disponible { background: #e1eafb; color: var(--cold); }
+.chip.manual { background: rgba(15, 44, 38, .06); color: var(--muted); }
+.encaja { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.encaja:last-child { border-bottom: 0; }
+.encaja button { flex: none; }
+#encajan-lead .propuesta { margin: 6px 0; }
+@media (max-width: 760px) {
+  .lista-propuestas { grid-template-columns: 1fr; }
+  .mini-foto { width: 72px; height: 54px; }
+  .acciones-inm { white-space: normal; }
+}
+.foto-celda { position: relative; display: inline-block; }
+.foto-celda b { position: absolute; right: -6px; bottom: -6px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px; background: var(--deep); color: #fff; font-size: 11px; line-height: 20px; text-align: center; box-shadow: 0 0 0 2px #fff; }
+td.precio { white-space: nowrap; }
+#encajan-lead .prop-datos .enlace { display: none; }
+#encajan-lead .prop-datos .ct-fila { justify-content: flex-start; }

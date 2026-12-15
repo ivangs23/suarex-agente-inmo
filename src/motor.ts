@@ -1,6 +1,6 @@
 import { Agente, type LlamadaModelo } from "./agente.js";
 import type { Contexto } from "./herramientas.js";
-import type { Agencia, Aviso, Canal, Lead, Usuario } from "./tipos.js";
+import type { Agencia, Aviso, Canal, Inmueble, Lead, PropuestaCruce, Usuario } from "./tipos.js";
 import { Repo } from "./repo.js";
 import type { Db } from "./db/index.js";
 import { Agencias } from "./agencias.js";
@@ -16,6 +16,13 @@ import { construirResumen } from "./resumen.js";
 import { Usuarios } from "./auth.js";
 import { AsistenteInterno } from "./interno.js";
 import { Incidencias, type Incidencia, type TipoIncidencia } from "./incidencias.js";
+import { aQuienLeEncaja, cruzables, motivoDeCambio, textoPropuesta } from "./cruce.js";
+import { formatoPrecio } from "./prompt.js";
+
+/** Plantilla de WhatsApp para proponer un piso pasadas las 24 h: {{1}} nombre, {{2}} el piso, {{3}} precio y zona. */
+export const PLANTILLA_NOVEDAD = "novedad_inmueble";
+
+export const urlFoto = (id: string) => `${entorno.urlBase}/fotos/${id}.jpg`;
 
 const VENTANA_WHATSAPP_MS = 24 * 3_600_000;
 
@@ -216,7 +223,108 @@ export class Motor {
       ahora: this.opciones.ahora,
       alNotificar: (evento, datos) => canales.notificarCrm(agencia.config.crmWebhookUrl, evento, datos),
       refrescarCalendario: (comercialId) => this.refrescarCalendarios(agencia, { soloComercial: comercialId, edadMaxMs: 2 * 60_000 }).then(() => {}),
+      enviarFotos: (lead, i, ids) => this.enviarFotos({ agencia, repo, cred, tg: tg?.token ?? null }, lead, i, ids),
     };
+  }
+
+  /** Fotos del inmueble por el canal del contacto. En email no se adjuntan: el modelo pone los enlaces en su respuesta. */
+  private async enviarFotos(ctx: Pick<Ctx, "agencia" | "repo" | "cred" | "tg">, lead: Lead, i: Inmueble, ids: string[]): Promise<Record<string, unknown>> {
+    const urls = ids.map(urlFoto);
+    const pie = `${i.titulo} (${i.ref})`;
+    if (lead.canal === "email") {
+      return { enviadas: 0, enlaces: urls, instruccion: "Pon estos enlaces en tu respuesta, uno por línea." };
+    }
+    if (lead.canal === "whatsapp") {
+      if (!lead.telefono) throw new Error("El contacto no tiene teléfono");
+      if (this.fueraDeVentana(lead)) throw new Error("Han pasado más de 24 h desde su último WhatsApp: ahora no se pueden enviar fotos");
+      for (const [n, u] of urls.entries()) await canales.whatsappImagen(ctx.cred, lead.telefono, u, n === 0 ? pie : undefined);
+    } else {
+      if (!lead.telegramChatId) throw new Error("El contacto no tiene chat de Telegram");
+      await canales.telegramFotos(ctx.tg, lead.telegramChatId, urls, pie);
+    }
+    await ctx.repo.anadirMensaje(lead.id, {
+      de: "agente",
+      canal: lead.canal,
+      texto: `${ids.length === 1 ? "1 foto" : `${ids.length} fotos`} de ${i.titulo} (${i.ref})`,
+      adjuntos: ids.map((id) => ({ tipo: "foto" as const, id })),
+    });
+    return { enviadas: ids.length, resultado: "Fotos enviadas. Coméntalas en una frase, sin repetir enlaces." };
+  }
+
+  // ---------- Cruce de la cartera con los contactos ----------
+
+  /**
+   * Tras guardar un inmueble: si es nuevo, baja de precio o vuelve a estar libre, deja preparada
+   * una propuesta para cada contacto al que le encaja. No envía nada: lo decide el equipo.
+   */
+  async cruzarInmueble(agenciaId: string, antes: Inmueble | undefined, despues: Inmueble, motivoForzado?: PropuestaCruce["motivo"]) {
+    const motivo = motivoForzado ?? motivoDeCambio(antes, despues);
+    if (!motivo) return [];
+    const repo = this.repo(agenciaId);
+    const [leads, inmuebles, operaciones, ya] = await Promise.all([repo.leads(500), repo.inmuebles(), repo.operaciones(), repo.yaPropuestos()]);
+    const actual = inmuebles.find((i) => i.ref === despues.ref) ?? despues;
+    const cerrados = new Set(operaciones.map((o) => o.leadId).filter((x): x is string => !!x));
+    const creadas: PropuestaCruce[] = [];
+    for (const { lead, r } of aQuienLeEncaja(actual, cruzables(leads, cerrados), inmuebles, motivo)) {
+      // Lo que ya se le propuso no se repite, salvo que ahora sea más barato
+      if (motivo !== "bajada" && motivo !== "manual" && ya.has(`${lead.id}|${actual.ref}`)) continue;
+      const p = await repo.crearPropuesta({ leadId: lead.id, ref: actual.ref, motivo, puntos: r.puntos, razones: r.razones, precio: actual.precio });
+      if (p) creadas.push(p);
+    }
+    return creadas;
+  }
+
+  /** Texto que se propone enviar y si, por WhatsApp, solo se puede mandar la plantilla aprobada. */
+  async borradorPropuesta(agenciaId: string, p: PropuestaCruce, lead: Lead, inmuebles: Inmueble[]) {
+    const ag = (await this.agencias.porId(agenciaId))!;
+    const i = inmuebles.find((x) => x.ref === p.ref);
+    if (!i) return null;
+    const soloPlantilla = lead.canal === "whatsapp" && this.fueraDeVentana(lead);
+    const hayPlantilla = Boolean(ag.config.whatsapp.plantillas[PLANTILLA_NOVEDAD]);
+    const texto = soloPlantilla
+      ? hayPlantilla ? canales.rellenarPlantilla(ag.config.whatsapp.plantillas[PLANTILLA_NOVEDAD], this.parametrosNovedad(lead, i)) : ""
+      : textoPropuesta({ nombre: lead.nombre, asistente: ag.config.asistente.nombre, agencia: ag.nombre, motivo: p.motivo, inmueble: i, esSuPiso: lead.inmuebleRef === i.ref });
+    return { texto, soloPlantilla, sinPlantilla: soloPlantilla && !hayPlantilla };
+  }
+
+  private parametrosNovedad(lead: Lead, i: Inmueble) {
+    return [lead.nombre?.split(" ")[0] ?? "", i.titulo, [formatoPrecio(i), i.barrio].filter(Boolean).join(", ")];
+  }
+
+  /** Envía la propuesta al contacto (con el texto que haya dejado el equipo) y la anota para el asistente. */
+  async enviarPropuesta(agenciaId: string, id: string, texto: string, quien: string) {
+    const ctx = await this.contexto(agenciaId);
+    const p = await ctx.repo.propuesta(id);
+    if (!p || p.estado !== "pendiente") throw new Error("Esta propuesta ya no está pendiente");
+    const lead = await ctx.repo.lead(p.leadId);
+    if (!lead) throw new Error("El contacto ya no existe");
+    if (lead.estado === "descartado") throw new Error("Este contacto está descartado o pidió no recibir más mensajes");
+    const i = ctx.inmuebles.find((x) => x.ref === p.ref);
+    if (!i) throw new Error(`El inmueble ${p.ref} ya no está en la cartera`);
+    if (i.estado !== "disponible") throw new Error(`El inmueble ${p.ref} ya no está disponible`);
+    texto = texto.trim();
+    await this.encolar(lead.id, async () => {
+      let enviado = texto;
+      if (lead.canal === "whatsapp" && this.fueraDeVentana(lead)) {
+        if (!ctx.agencia.config.whatsapp.plantillas[PLANTILLA_NOVEDAD]) {
+          throw new Error(`Han pasado más de 24 h desde su último WhatsApp. Para escribirle hace falta la plantilla «${PLANTILLA_NOVEDAD}» aprobada en Meta.`);
+        }
+        const parametros = this.parametrosNovedad(lead, i);
+        await canales.whatsappPlantilla(ctx.cred, lead.telefono!, PLANTILLA_NOVEDAD, parametros);
+        enviado = canales.rellenarPlantilla(ctx.agencia.config.whatsapp.plantillas[PLANTILLA_NOVEDAD], parametros);
+        await ctx.repo.anadirMensaje(lead.id, { de: "comercial", canal: "whatsapp", texto: enviado, plantilla: PLANTILLA_NOVEDAD });
+      } else {
+        if (!texto) throw new Error("Escribe el mensaje");
+        if (texto.length > 2000) throw new Error("El mensaje es demasiado largo");
+        await this.enviar(ctx, lead.id, texto, lead.canal, "comercial");
+      }
+      await ctx.repo.anadirHistorial(
+        lead.id,
+        { role: "user", content: [{ type: "text", text: `[Evento interno: ${quien}, de la agencia, le ha enviado al contacto un piso que le encaja, ${i.ref} (${i.titulo}, ${formatoPrecio(i)}): «${enviado}»]` }] },
+        { role: "assistant", content: [{ type: "text", text: `(Anotado. Si responde, sigo con ${i.ref}.)` }] },
+      );
+    });
+    await ctx.repo.resolverPropuesta(id, "enviada", quien);
   }
 
   // ---------- Calendarios externos de los comerciales ----------

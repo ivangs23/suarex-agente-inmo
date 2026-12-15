@@ -49,11 +49,11 @@ const FIRMAS_FOTO: Record<string, (b: Buffer) => boolean> = {
 export const MAX_FOTO_BYTES = 512 * 1024;
 
 /** Comprueba una foto en data URL (data:image/jpeg;base64,…) y la devuelve como bytes. */
-export function leerFoto(dataUrl: string): { tipo: string; datos: Buffer } {
+export function leerFoto(dataUrl: string, maxBytes = MAX_FOTO_BYTES): { tipo: string; datos: Buffer } {
   const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/.exec(dataUrl);
   if (!m) throw new Error("La foto tiene que ser JPG, PNG o WebP");
   const datos = Buffer.from(m[2], "base64");
-  if (datos.length > MAX_FOTO_BYTES) throw new Error("La foto es demasiado grande (máximo 512 KB)");
+  if (datos.length > maxBytes) throw new Error(`La foto es demasiado grande (máximo ${Math.round(maxBytes / 1024)} KB)`);
   if (!FIRMAS_FOTO[m[1]](datos)) throw new Error("El archivo no es una imagen válida");
   return { tipo: m[1], datos };
 }
