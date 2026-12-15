@@ -220,3 +220,10 @@ create table if not exists solicitudes (
   resuelta_en timestamptz
 );
 create index if not exists solicitudes_agencia on solicitudes(agencia_id, estado, creada_en desc);
+
+-- Perfil de cada usuario del panel: foto y datos de contacto
+alter table usuarios add column if not exists telefono text;
+alter table usuarios add column if not exists cargo text;
+alter table usuarios add column if not exists foto bytea;
+alter table usuarios add column if not exists foto_tipo text;
+alter table usuarios add column if not exists foto_version integer not null default 0;
