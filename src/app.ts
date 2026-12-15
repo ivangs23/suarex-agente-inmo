@@ -305,6 +305,16 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       res.json({ ok: true });
     }),
   );
+  // Envía ya el resumen diario a sus destinatarios (para probarlo desde Configuración)
+  ag.post(
+    "/resumen",
+    admin,
+    a(async (req, res) => {
+      const para = await motor.enviarResumen(idAg(req));
+      if (!para.length) return res.status(400).json({ error: "No hay a quién enviarlo: pon un email o crea un usuario administrador." });
+      res.json({ ok: true, para });
+    }),
+  );
   ag.post("/leads/:leadId/devolver", lectura, a(async (req, res) => res.json(await motor.devolverAlAgente(idAg(req), String(req.params.leadId)))));
   ag.post("/leads/:leadId/pasar-a-persona", lectura, a(async (req, res) => res.json(await motor.pasarAPersona(idAg(req), String(req.params.leadId)))));
 

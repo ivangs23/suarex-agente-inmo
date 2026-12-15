@@ -517,6 +517,9 @@ const cargarConfig = seguro(async () => {
   for (const k of ["ciudad", "telefono", "web", "politicaPrivacidadUrl", "crmWebhookUrl"]) f[k].value = c[k] ?? "";
   for (const k of ["titular", "nif", "direccion", "email"]) f[`legal.${k}`].value = c.legal?.[k] ?? "";
   f.conservacionMeses.value = c.conservacionMeses ?? 12;
+  f["resumen.activo"].checked = c.resumen?.activo ?? true;
+  f["resumen.hora"].value = c.resumen?.hora ?? 8;
+  f["resumen.para"].value = c.resumen?.para ?? "";
   const urlPriv = c.politicaPrivacidadUrl || `${location.origin}/privacidad/${estado?.agencia?.slug ?? ""}`;
   $("#enlace-privacidad").href = urlPriv;
   $("#enlace-privacidad").textContent = urlPriv;
@@ -535,6 +538,20 @@ const cargarConfig = seguro(async () => {
   f["whatsapp.primerContactoTrasLeadDePortal"].checked = c.whatsapp.primerContactoTrasLeadDePortal;
   f.plantillas.value = Object.entries(c.whatsapp.plantillas).map(([k, v]) => `${k}: ${v}`).join("\n");
   $("#estado-config").textContent = "";
+});
+
+$("#probar-resumen").addEventListener("click", async () => {
+  const s = $("#estado-resumen");
+  s.className = "";
+  s.textContent = "Enviando…";
+  try {
+    const r = await A("/resumen", "POST", {});
+    s.className = "ok";
+    s.textContent = `Enviado a ${r.para.join(", ")}.`;
+  } catch (err) {
+    s.className = "error";
+    s.textContent = err.message;
+  }
 });
 
 $("#form-config").addEventListener("submit", async (e) => {
@@ -565,6 +582,7 @@ $("#form-config").addEventListener("submit", async (e) => {
     crmWebhookUrl: v("crmWebhookUrl"),
     legal: { titular: v("legal.titular"), nif: v("legal.nif"), direccion: v("legal.direccion"), email: v("legal.email") },
     conservacionMeses: Number(v("conservacionMeses") || 12),
+    resumen: { activo: f["resumen.activo"].checked, hora: Number(v("resumen.hora") || 0), para: v("resumen.para") },
     recordatorios: { horasAntes: Number(v("recordatorios.horasAntes") || 0), plantilla: v("recordatorios.plantilla") },
   };
   const s = $("#estado-config");

@@ -27,6 +27,11 @@ export interface AgenciaConfig {
   recordatorios?: { horasAntes: number; plantilla: string };
   /** Datos de la agencia como responsable del tratamiento, para su política de privacidad. */
   legal?: { titular: string; nif: string; direccion: string; email: string };
+  /**
+   * Resumen diario por email para la agencia: contactos nuevos, visitas del día y pendientes.
+   * `para`: emails separados por comas; vacío = los administradores de la agencia.
+   */
+  resumen?: { activo: boolean; hora: number; para: string };
   /** Meses que se guardan los contactos desde su último mensaje (12 por defecto). */
   conservacionMeses?: number;
   /** Opcional: recibe un POST JSON por cada visita, aviso y mensaje (Zapier, Make, n8n o el CRM). */

@@ -31,6 +31,16 @@ export const esquemaConfig = z.object({
     .object({ titular: z.string().max(200), nif: z.string().max(20), direccion: z.string().max(300), email: z.string().email().or(z.literal("")) })
     .optional(),
   conservacionMeses: z.number().int().min(1).max(60).optional(),
+  resumen: z
+    .object({
+      activo: z.boolean(),
+      hora: z.number().int().min(0).max(23),
+      para: z
+        .string()
+        .max(500)
+        .refine((s) => s.split(",").map((x) => x.trim()).filter(Boolean).every((x) => z.string().email().safeParse(x).success), "Algún email del resumen no es válido"),
+    })
+    .optional(),
   crmWebhookUrl: z.string().url().startsWith("https://").optional().or(z.literal("")),
 });
 

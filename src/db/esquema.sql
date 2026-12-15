@@ -130,3 +130,6 @@ alter table agencias add column if not exists telegram_bot text;
 create unique index if not exists agencias_telegram_secreto on agencias(telegram_secreto);
 alter table leads add column if not exists telegram_chat_id text;
 create index if not exists leads_telegram on leads(agencia_id, telegram_chat_id);
+
+-- Resumen diario: último día (local de la agencia) en que se envió
+alter table agencias add column if not exists resumen_enviado text;
