@@ -271,7 +271,7 @@ export class Motor {
         email: d.email,
         telefono: d.telefono,
         inmuebleRef: inmueble?.ref,
-        comercialId: inmueble && ctx.comerciales.some((c) => c.id === inmueble.comercial) ? inmueble.comercial : null,
+        comercialId: inmueble && ctx.comerciales.some((c) => c.id === inmueble.comercial && c.activo) ? inmueble.comercial : null,
         asuntoEmail: `Tu consulta sobre ${inmueble?.titulo ?? "nuestro inmueble"}${inmueble ? " (" + inmueble.ref + ")" : ""}`,
       });
     }

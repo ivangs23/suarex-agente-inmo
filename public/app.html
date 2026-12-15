@@ -72,7 +72,18 @@
       <div class="tarjeta">
         <div class="fila-botones" style="justify-content:space-between;margin:0 0 8px"><h3>Comerciales</h3><button id="nuevo-comercial">Añadir comercial</button></div>
         <table><thead><tr><th>Nombre</th><th>Email</th><th>Teléfono</th><th>Zonas</th><th>Activo</th><th></th></tr></thead><tbody id="tabla-comerciales"></tbody></table>
-        <p class="ayuda">Las visitas se agendan en la agenda del comercial de cada inmueble.</p>
+        <p class="ayuda">Cómo se reparten los clientes entre comerciales: en Configuración, «Reparto entre comerciales».</p>
+      </div>
+      <div class="tarjeta">
+        <div class="fila-botones" style="justify-content:space-between;margin:0 0 8px"><h3>Informe del mes</h3>
+          <span><input type="month" id="mes-informe" style="width:auto" /> <a id="csv-informe" href="#">Descargar CSV</a></span></div>
+        <table><thead><tr><th>Comercial</th><th>Contactos nuevos</th><th>Visitas</th><th>Hechas</th><th>Captadas</th><th>Importe captado</th><th>Cerradas</th><th>Importe cerrado</th></tr></thead><tbody id="tabla-informe"></tbody></table>
+        <p class="ayuda">Contactos: clientes asignados ese mes. Visitas: agendadas para ese mes (hechas = ya pasadas y no canceladas). Captadas y cerradas salen de las operaciones de abajo.</p>
+      </div>
+      <div class="tarjeta">
+        <div class="fila-botones" style="justify-content:space-between;margin:0 0 8px"><h3>Operaciones del mes</h3><button id="nueva-operacion">Registrar operación</button></div>
+        <table><thead><tr><th>Fecha</th><th>Piso</th><th>Tipo</th><th>Cliente</th><th>Captador</th><th>Vendedor</th><th>Precio</th><th></th></tr></thead><tbody id="tabla-operaciones"></tbody></table>
+        <p class="ayuda">El captador es quien consiguió el piso y el vendedor quien lo cerró con el cliente. Pueden ser personas distintas.</p>
       </div>
       <div class="tarjeta">
         <h3>Usuarios del panel</h3>
@@ -136,6 +147,17 @@
       </div>
         <div class="campo" style="margin-top:10px"><label>Plantillas aprobadas en Meta (una por línea: nombre: texto con {{1}}, {{2}})</label><textarea name="plantillas"></textarea></div>
         <p class="ayuda">{{1}} es el nombre del contacto y {{2}} el inmueble. El texto debe ser idéntico al aprobado en Meta.</p>
+      </div>
+      <div class="tarjeta"><h3>Reparto entre comerciales</h3>
+        <div class="rejilla">
+          <div class="campo"><label>Un cliente que ya tiene comercial…</label><select name="asignacion.cliente">
+            <option value="primero">Se queda con el primer comercial que le atendió</option>
+            <option value="piso">Pasa al comercial de cada piso que pregunta</option></select></div>
+          <div class="campo"><label>Clientes nuevos sin piso concreto</label><select name="asignacion.reparto">
+            <option value="turnos">Por turnos (al que menos clientes tiene)</option>
+            <option value="zona">Por zona (y por turnos entre los de esa zona)</option></select></div>
+        </div>
+        <p class="ayuda">Si el cliente pregunta por un piso, lo atiende quien lo captó. Si no hay piso, se reparte como elijas aquí. Las zonas de cada comercial se ponen en Equipo.</p>
       </div>
       <div class="tarjeta"><h3>Resumen diario por email</h3>
         <p class="ayuda">Cada mañana: contactos nuevos, visitas del día, quién te necesita y pisos sin interés.</p>
@@ -287,6 +309,22 @@
     <label>Teléfono</label><input name="telefono" />
     <label>Zonas (separadas por comas)</label><input name="zonas" />
     <label><input type="checkbox" name="activo" style="width:auto" checked /> Activo</label>
+    <div class="botones"><button value="cancel" formnovalidate>Cancelar</button><button class="primario" value="ok">Guardar</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-operacion">
+  <form method="dialog" id="form-operacion">
+    <b>Registrar operación</b>
+    <label>Piso</label><select name="ref" id="op-ref" required></select>
+    <label>Tipo</label><select name="tipo"><option value="">(la del piso)</option><option value="venta">Venta</option><option value="alquiler">Alquiler</option></select>
+    <label>Cliente (opcional)</label><select name="leadId" id="op-lead"></select>
+    <label>Captador</label><select name="captadorId" id="op-captador"></select>
+    <label>Vendedor</label><select name="vendedorId" id="op-vendedor"></select>
+    <label>Precio final (€)</label><input name="precio" type="number" min="0" step="1" />
+    <label>Fecha</label><input name="fecha" type="date" required />
+    <label>Notas</label><input name="notas" />
+    <label><input type="checkbox" name="marcar" style="width:auto" checked /> Marcar el piso como vendido o alquilado</label>
     <div class="botones"><button value="cancel" formnovalidate>Cancelar</button><button class="primario" value="ok">Guardar</button></div>
   </form>
 </dialog>

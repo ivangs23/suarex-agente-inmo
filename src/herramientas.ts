@@ -5,6 +5,7 @@ import type { Repo } from "./repo.js";
 import { huecosLibres, huecoValido } from "./calendario.js";
 import { legible } from "./tiempo.js";
 import { formatoPrecio } from "./prompt.js";
+import { asignacionDe, comercialPara } from "./reparto.js";
 
 /** Todo lo que el agente necesita de UNA agencia para atender un turno. */
 export interface Contexto {
@@ -161,10 +162,15 @@ function buscarRef(ctx: Contexto, ref: string) {
   return ctx.inmuebles.find((i) => i.ref.toLowerCase() === ref.trim().toLowerCase());
 }
 
-function comercialDe(ctx: Contexto, i: Inmueble): Comercial {
-  const c = ctx.comerciales.find((c) => c.id === i.comercial && c.activo) ?? ctx.comerciales.find((c) => c.activo);
-  if (!c) throw new Error("La agencia no tiene comerciales activos: pasa la conversación a una persona.");
-  return c;
+/** Comercial que atiende a este contacto (para este piso), según el reparto de la agencia. */
+function comercialDe(ctx: Contexto, lead: Lead, i?: Inmueble): Promise<Comercial> {
+  return comercialPara(ctx, lead, i);
+}
+
+/** Si el contacto aún no tiene comercial (o la agencia asigna por piso), lo deja asignado. */
+function asignar(ctx: Contexto, lead: Lead, c: Comercial): Partial<Lead> {
+  if (!lead.comercialId || asignacionDe(ctx.agencia).cliente === "piso") return { comercialId: c.id };
+  return {};
 }
 
 /** Ejecuta una herramienta y devuelve el texto (JSON) para el tool_result. Lanza Error si falla. */
@@ -192,7 +198,9 @@ export async function ejecutar(ctx: Contexto, lead: Lead, nombre: string, entrad
     case "ver_inmueble": {
       const i = buscarRef(ctx, e.ref);
       if (!i) throw new Error(`No existe el inmueble ${e.ref}`);
-      return JSON.stringify({ ...i, precio_texto: formatoPrecio(i), comercial: comercialDe(ctx, i).nombre });
+      const c = await comercialDe(ctx, lead, i).catch(() => null);
+      const { comercial: _captador, ...ficha } = i;
+      return JSON.stringify({ ...ficha, precio_texto: formatoPrecio(i), comercial: c?.nombre ?? "un comercial de la agencia" });
     }
     case "guardar_datos_lead": {
       const { nombre, telefono, email, inmueble_ref, temperatura, notas, ...cual } = e;
@@ -206,7 +214,8 @@ export async function ejecutar(ctx: Contexto, lead: Lead, nombre: string, entrad
         const i = buscarRef(ctx, inmueble_ref);
         if (i) {
           cambios.inmuebleRef = i.ref;
-          cambios.comercialId = lead.comercialId ?? comercialDe(ctx, i).id;
+          // El primer piso por el que pregunta fija su comercial (si aún no tiene)
+          if (!lead.comercialId) cambios.comercialId = (await comercialDe(ctx, lead, i).catch(() => null))?.id ?? undefined;
         }
       }
       if (temperatura) cambios.temperatura = temperatura;
@@ -220,7 +229,7 @@ export async function ejecutar(ctx: Contexto, lead: Lead, nombre: string, entrad
       const i = buscarRef(ctx, e.ref);
       if (!i) throw new Error(`No existe el inmueble ${e.ref}`);
       if (i.estado !== "disponible") return JSON.stringify({ resultado: `El inmueble está ${i.estado}; no se puede visitar.` });
-      const c = comercialDe(ctx, i);
+      const c = await comercialDe(ctx, lead, i);
       const huecos = huecosLibres(ctx.agencia.config, c.id, await ctx.repo.visitas(), ctx.ahora(), { desdeFecha: e.desde_fecha });
       return JSON.stringify({ comercial: c.nombre, huecos: huecos.map((h) => ({ inicio: h.inicio, texto: h.texto })) });
     }
@@ -230,11 +239,11 @@ export async function ejecutar(ctx: Contexto, lead: Lead, nombre: string, entrad
       if (!lead.nombre || !lead.telefono) {
         throw new Error("Faltan el nombre y el teléfono del contacto. Pídelos y guárdalos antes de agendar.");
       }
-      const c = comercialDe(ctx, i);
+      const c = await comercialDe(ctx, lead, i);
       const hueco = huecoValido(ctx.agencia.config, c.id, await ctx.repo.visitas(), ctx.ahora(), e.inicio);
       if (!hueco) throw new Error("Ese hueco ya no está libre o no es válido. Vuelve a consultar ver_huecos_visita.");
       const visita = await ctx.repo.crearVisita({ leadId: lead.id, ref: i.ref, comercialId: c.id, inicio: hueco.inicio, fin: hueco.fin });
-      const actualizado = await ctx.repo.actualizarLead(lead.id, { estado: "visita_agendada", inmuebleRef: i.ref, comercialId: c.id });
+      const actualizado = await ctx.repo.actualizarLead(lead.id, { estado: "visita_agendada", inmuebleRef: i.ref, ...asignar(ctx, lead, c) });
       await ctx.repo.crearAviso({
         comercialId: c.id,
         leadId: lead.id,
@@ -251,7 +260,9 @@ export async function ejecutar(ctx: Contexto, lead: Lead, nombre: string, entrad
     }
     case "avisar_comercial": {
       const inm = lead.inmuebleRef ? buscarRef(ctx, lead.inmuebleRef) : undefined;
-      const comercialId = lead.comercialId ?? (inm ? comercialDe(ctx, inm).id : null);
+      const c = await comercialDe(ctx, lead, inm).catch(() => null);
+      const comercialId = c?.id ?? null;
+      if (c && !lead.comercialId) await ctx.repo.actualizarLead(lead.id, { comercialId: c.id });
       const aviso = await ctx.repo.crearAviso({ comercialId, leadId: lead.id, tipo: "resumen", urgencia: e.urgencia, texto: e.resumen });
       ctx.alNotificar?.("aviso", { aviso, lead });
       return JSON.stringify({ ok: true });

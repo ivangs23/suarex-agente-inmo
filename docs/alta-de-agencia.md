@@ -51,6 +51,17 @@ Comandos: `/olvidar` empieza la conversación de cero y `/desvincular` quita el 
 
 En **Configuración → Resumen diario por email**, la agencia recibe cada mañana (a las 8 por defecto) los contactos nuevos de las últimas 24 h, las visitas del día, quién está esperando a una persona y los pisos disponibles sin ningún contacto en 30 días. Sin emails puestos, va a los administradores. «Enviarme uno ahora» sirve para probarlo. Las agencias en modo demo no lo reciben.
 
+## 3d. Reparto entre comerciales, operaciones e informe
+
+Los comerciales van a comisión, así que el reparto tiene que ser predecible:
+
+- **Cliente que pregunta por un piso**: lo atiende quien captó ese piso.
+- **Cliente que ya tiene comercial**: por defecto se queda con el primero que le atendió, aunque luego pregunte por pisos de otro (incluidas las visitas). En **Configuración → Reparto entre comerciales** se puede cambiar a «pasa al comercial de cada piso».
+- **Cliente sin piso concreto**: por turnos (al que menos clientes ha recibido en 30 días; si empatan, al que hace más que no recibe uno) o, si la agencia lo elige, por zona (las zonas de cada comercial se ponen en Equipo) y por turnos dentro de la zona.
+- Un comercial marcado como inactivo no recibe clientes nuevos.
+
+En **Equipo → Operaciones del mes → Registrar operación** se apunta cada venta o alquiler con su **captador** y su **vendedor**, que pueden ser distintos. Por defecto el captador es el comercial del piso y el vendedor el del cliente, y el piso pasa a vendido o alquilado. **Informe del mes** muestra por comercial los contactos recibidos, las visitas (y cuántas ya hechas), lo captado y lo cerrado con sus importes, y se descarga en CSV.
+
 ## 4. WhatsApp Business (Cloud API)
 
 Una sola vez, para todas las agencias **(SuarEx)**:

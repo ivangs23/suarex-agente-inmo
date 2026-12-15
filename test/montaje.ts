@@ -63,7 +63,7 @@ export async function montar(tc: TestContext, guion: Parameters<typeof modeloFal
     try {
       json = JSON.parse(texto);
     } catch {}
-    return { status: r.status, json };
+    return { status: r.status, json, texto };
   }
   async function post(ruta: string, cuerpo: unknown, cookie = cookieAdmin) {
     const r = await pedir("POST", ruta, cuerpo, cookie);

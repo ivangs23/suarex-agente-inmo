@@ -32,6 +32,12 @@ export interface AgenciaConfig {
    * `para`: emails separados por comas; vacío = los administradores de la agencia.
    */
   resumen?: { activo: boolean; hora: number; para: string };
+  /**
+   * Reparto entre comerciales. cliente: "primero" = el cliente se queda con el primer comercial que
+   * lo atiende; "piso" = cada visita la hace el comercial del piso. reparto: cómo se asignan los
+   * clientes sin piso (o cuyo comercial no está activo): "turnos" equilibra, "zona" mira las zonas.
+   */
+  asignacion?: { cliente: "primero" | "piso"; reparto: "turnos" | "zona" };
   /** Meses que se guardan los contactos desde su último mensaje (12 por defecto). */
   conservacionMeses?: number;
   /** Opcional: recibe un POST JSON por cada visita, aviso y mensaje (Zapier, Make, n8n o el CRM). */
@@ -129,6 +135,22 @@ export interface Visita {
   inicio: string;
   fin: string;
   estado: "agendada" | "cancelada";
+  creadaEn: string;
+}
+
+export interface Operacion {
+  id: string;
+  ref: string;
+  tipo: "venta" | "alquiler";
+  leadId: string | null;
+  /** Quien captó el piso */
+  captadorId: string | null;
+  /** Quien cerró la operación con el cliente */
+  vendedorId: string | null;
+  precio: number | null;
+  /** AAAA-MM-DD */
+  fecha: string;
+  notas: string | null;
   creadaEn: string;
 }
 

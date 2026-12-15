@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type { Db } from "./db/index.js";
-import type { Aviso, Comercial, HistorialModelo, Inmueble, Lead, MensajeVisible, Visita } from "./tipos.js";
+import type { Aviso, Comercial, HistorialModelo, Inmueble, Lead, MensajeVisible, Operacion, Visita } from "./tipos.js";
 
 /** Avisa de cambios para refrescar los paneles en vivo (SSE). */
 export const bus = new EventEmitter();
@@ -56,6 +56,20 @@ function filaALead(f: any, mensajes: MensajeVisible[] = []): Lead {
     mensajes,
   };
 }
+
+const soloFecha = (v: unknown) => (v instanceof Date ? v.toISOString().slice(0, 10) : String(v).slice(0, 10));
+const filaAOperacion = (f: any): Operacion => ({
+  id: f.id,
+  ref: f.ref,
+  tipo: f.tipo,
+  leadId: f.lead_id,
+  captadorId: f.captador_id,
+  vendedorId: f.vendedor_id,
+  precio: f.precio === null || f.precio === undefined ? null : Number(f.precio),
+  fecha: f.fecha_txt ?? soloFecha(f.fecha),
+  notas: f.notas,
+  creadaEn: f.creada_en instanceof Date ? f.creada_en.toISOString() : f.creada_en,
+});
 
 const filaAMensaje = (f: any): MensajeVisible => ({ id: f.id, de: f.de, canal: f.canal, texto: f.texto, en: f.en, asunto: f.asunto, plantilla: f.plantilla });
 export const filaAVisita = (f: any): Visita => ({ id: f.id, leadId: f.lead_id, ref: f.ref, comercialId: f.comercial_id, inicio: f.inicio, fin: f.fin, estado: f.estado, creadaEn: f.creada_en });
@@ -177,9 +191,9 @@ export class Repo {
   async crearLead(d: Partial<Lead> & Pick<Lead, "canal" | "origen">): Promise<Lead> {
     const id = randomUUID();
     await this.db.query(
-      `insert into leads (id, agencia_id, nombre, telefono, telefono_norm, email, canal, origen, inmueble_ref, comercial_id, asunto_email, creado_en, telegram_chat_id)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-      [id, this.agenciaId, d.nombre ?? null, d.telefono ?? null, d.telefono ? normalizarTelefono(d.telefono) : null, d.email ?? null, d.canal, d.origen, d.inmuebleRef ?? null, d.comercialId ?? null, d.asuntoEmail ?? null, this.ahora(), d.telegramChatId ?? null],
+      `insert into leads (id, agencia_id, nombre, telefono, telefono_norm, email, canal, origen, inmueble_ref, comercial_id, asunto_email, creado_en, telegram_chat_id, asignado_en)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+      [id, this.agenciaId, d.nombre ?? null, d.telefono ?? null, d.telefono ? normalizarTelefono(d.telefono) : null, d.email ?? null, d.canal, d.origen, d.inmuebleRef ?? null, d.comercialId ?? null, d.asuntoEmail ?? null, this.ahora(), d.telegramChatId ?? null, d.comercialId ? this.ahora() : null],
     );
     this.avisar("lead");
     return (await this.lead(id))!;
@@ -197,12 +211,60 @@ export class Repo {
         vals.push(v ? normalizarTelefono(String(v)) : null);
         sets.push(`telefono_norm = $${vals.length}`);
       }
+      if (col === "comercial_id") {
+        // Fecha de asignación: solo cambia si cambia el comercial
+        vals.push(this.ahora());
+        sets.push(`asignado_en = case when comercial_id is distinct from $${vals.length - 1}::uuid then $${vals.length}::timestamptz else asignado_en end`);
+      }
     }
     if (sets.length) {
       await this.db.query(`update leads set ${sets.join(", ")} where agencia_id = $1 and id = $2`, vals);
       this.avisar("lead");
     }
     return (await this.lead(id))!;
+  }
+
+  /** Contactos asignados a cada comercial desde una fecha, y la última asignación (para repartir por turnos). */
+  async asignaciones(desde: Date): Promise<Map<string, { n: number; ultima: string }>> {
+    const filas = await this.db.query(
+      "select comercial_id, count(*)::int as n, max(asignado_en) as ultima from leads where agencia_id = $1 and comercial_id is not null and asignado_en >= $2 group by comercial_id",
+      [this.agenciaId, desde.toISOString()],
+    );
+    return new Map(filas.map((f) => [f.comercial_id, { n: Number(f.n), ultima: new Date(f.ultima).toISOString() }]));
+  }
+
+  /** Contactos asignados entre dos instantes, por comercial (informe mensual). */
+  async asignadosEntre(desde: Date, hasta: Date): Promise<Map<string, number>> {
+    const filas = await this.db.query(
+      "select comercial_id, count(*)::int as n from leads where agencia_id = $1 and comercial_id is not null and asignado_en >= $2 and asignado_en < $3 group by comercial_id",
+      [this.agenciaId, desde.toISOString(), hasta.toISOString()],
+    );
+    return new Map(filas.map((f) => [f.comercial_id, Number(f.n)]));
+  }
+
+  // ----- Operaciones (cierres) -----
+
+  async operaciones(desde?: string, hasta?: string): Promise<Operacion[]> {
+    const filas = await this.db.query(
+      "select *, fecha::text as fecha_txt from operaciones where agencia_id = $1 and ($2::date is null or fecha >= $2::date) and ($3::date is null or fecha <= $3::date) order by fecha desc, creada_en desc",
+      [this.agenciaId, desde ?? null, hasta ?? null],
+    );
+    return filas.map(filaAOperacion);
+  }
+
+  async crearOperacion(o: Omit<Operacion, "id" | "creadaEn">): Promise<Operacion> {
+    const id = randomUUID();
+    await this.db.query(
+      "insert into operaciones (id, agencia_id, ref, tipo, lead_id, captador_id, vendedor_id, precio, fecha, notas, creada_en) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+      [id, this.agenciaId, o.ref, o.tipo, o.leadId, o.captadorId, o.vendedorId, o.precio, o.fecha, o.notas, this.ahora()],
+    );
+    const [f] = await this.db.query("select *, fecha::text as fecha_txt from operaciones where id = $1", [id]);
+    return filaAOperacion(f);
+  }
+
+  async quitarOperacion(id: string) {
+    const filas = await this.db.query("DELETE FROM operaciones WHERE agencia_id = $1 AND id = $2 RETURNING id", [this.agenciaId, id]);
+    return filas.length > 0;
   }
 
   async anadirMensaje(leadId: string, m: Omit<MensajeVisible, "id" | "en">) {
