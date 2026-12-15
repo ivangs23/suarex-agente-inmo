@@ -231,6 +231,21 @@ tbody tr { transition: background .2s; }
 tbody tr:hover { background: rgba(255, 255, 255, .7); }
 tbody tr:last-child td { border-bottom: none; }
 th { color: var(--muted); font-weight: 500; font-size: 11.5px; letter-spacing: .02em; }
+/* Una tabla que no cabe se desplaza dentro de su tarjeta; nunca se sale de ella */
+.tabla-scroll { overflow-x: auto; max-width: 100%; scrollbar-width: thin; scrollbar-color: rgba(15, 44, 38, .18) transparent; }
+.tarjeta, .tarjeta > *, .contenedor { min-width: 0; }
+/* Botones de una fila de tabla: se reparten en varias líneas si no caben */
+.botones-celda { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.botones-celda button { white-space: nowrap; }
+/* En una rejilla de campos, las casillas de una misma fila quedan a la misma altura
+   aunque alguna etiqueta ocupe dos líneas: la etiqueta absorbe la diferencia. */
+.rejilla > .campo { display: flex; flex-direction: column; min-width: 0; }
+.rejilla > .campo > label:first-child { flex: 1 0 auto; }
+.rejilla > .campo > :is(input, select, textarea) { width: 100%; }
+.rejilla > .campo > button { align-self: flex-start; }
+.ayuda + .rejilla { margin-top: 10px; }
+/* Casillas y desplegables con la misma altura, para que una fila no quede escalonada */
+.campo :is(input:not([type="checkbox"], [type="radio"], [type="file"]), select) { min-height: 41px; }
 .fila-botones { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; align-items: center; flex-wrap: wrap; }
 .fila-botones > b { font-size: 18px; font-weight: 650; letter-spacing: -.02em; }
 .copiar { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 12px; background: rgba(15, 44, 38, .05); padding: 7px 10px; border-radius: 8px; word-break: break-all; }
@@ -503,6 +518,16 @@ body:has(#v-crm:not([hidden])) #metricas { display: none; }
 .col.persona { background: rgba(253, 238, 226, .55); }
 .cuenta { font-size: 11px; font-weight: 600; background: rgba(15, 44, 38, .07); border-radius: 999px; padding: 1px 8px; color: var(--muted); }
 .col-ayuda { margin: -4px 4px 2px; font-size: 11.5px; color: var(--muted); }
+/* Las columnas largas no crecen sin fin: las tarjetas se desplazan dentro de la columna */
+.col-lista {
+  display: flex; flex-direction: column; gap: 8px; max-height: min(620px, 70vh); overflow-y: auto; overscroll-behavior: contain;
+  margin: 0 -6px; padding: 2px 6px; scrollbar-width: thin; scrollbar-color: rgba(15, 44, 38, .18) transparent;
+  --sombra-arriba: 0px; --sombra-abajo: 0px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--sombra-arriba), #000 calc(100% - var(--sombra-abajo)), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 var(--sombra-arriba), #000 calc(100% - var(--sombra-abajo)), transparent 100%);
+}
+.col-lista.hay-arriba { --sombra-arriba: 18px; }
+.col-lista.hay-abajo { --sombra-abajo: 28px; }
 .col-vacia { font-size: 12px; color: var(--muted); text-align: center; padding: 18px 0; border: 1px dashed rgba(15, 44, 38, .12); border-radius: var(--r-md); }
 .ctarjeta {
   display: block; width: 100%; text-align: left; background: #fff; border: 1px solid var(--line); border-radius: var(--r-md); padding: 10px 11px; font-weight: 400;
