@@ -42,11 +42,12 @@ test("asistente interno: el equipo vincula su Telegram, consulta, prepara y envÃ
   assert.equal((await t.pedir("PUT", t.A + "/telegram", { token: TOKEN })).status, 200);
   const hook = llamadas.find((l) => l.metodo === "setWebhook")!;
   const secreto = hook.cuerpo.secret_token as string;
+  let idUpdate = 0; // Telegram numera cada update; uno repetido es un reintento y se ignora
   const webhook = (chat: number, texto: string) =>
     fetch(`${t.base}/webhooks/telegram/${secreto}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Telegram-Bot-Api-Secret-Token": secreto },
-      body: JSON.stringify({ update_id: 1, message: { message_id: 1, date: 0, chat: { id: chat, type: "private" }, from: { id: chat, first_name: "Equipo" }, text: texto } }),
+      body: JSON.stringify({ update_id: ++idUpdate, message: { message_id: 1, date: 0, chat: { id: chat, type: "private" }, from: { id: chat, first_name: "Equipo" }, text: texto } }),
     });
   const leadsAntes = (await t.repo.leads()).length;
 

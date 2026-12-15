@@ -81,6 +81,7 @@ const filaAMensaje = (f: any): MensajeVisible => ({
   asunto: f.asunto,
   plantilla: f.plantilla,
   ...(f.adjuntos ? { adjuntos: f.adjuntos } : {}),
+  ...(f.error ? { error: f.error } : {}),
 });
 const isoONull = (v: unknown) => (v == null ? null : v instanceof Date ? v.toISOString() : String(v));
 const filaAPropuesta = (f: any): PropuestaCruce => ({
@@ -331,21 +332,28 @@ export class Repo {
     return f?.historial ?? [];
   }
 
-  async buscarLead(por: { telefono?: string | null; email?: string | null; telegramChatId?: string | null }): Promise<Lead | undefined> {
+  /**
+   * Busca el contacto por teléfono, email o chat de Telegram. Con `incluirDescartados` también
+   * encuentra a quien se dio de baja o se descartó (si no hay otro activo), para retomar su ficha
+   * cuando vuelve a escribir en lugar de duplicarlo.
+   */
+  async buscarLead(
+    por: { telefono?: string | null; email?: string | null; telegramChatId?: string | null },
+    opciones: { incluirDescartados?: boolean } = {},
+  ): Promise<Lead | undefined> {
+    const filtro = opciones.incluirDescartados ? "" : "and estado <> 'descartado'";
+    const orden = "order by (estado = 'descartado'), creado_en desc limit 1";
     if (por.telegramChatId) {
-      const [t] = await this.db.query(
-        "select id from leads where agencia_id = $1 and telegram_chat_id = $2 and estado <> 'descartado' order by creado_en desc limit 1",
-        [this.agenciaId, por.telegramChatId],
-      );
+      const [t] = await this.db.query(`select id from leads where agencia_id = $1 and telegram_chat_id = $2 ${filtro} ${orden}`, [this.agenciaId, por.telegramChatId]);
       if (t) return this.lead(t.id);
     }
     const tel = por.telefono ? normalizarTelefono(por.telefono) : null;
     const email = por.email?.toLowerCase() ?? null;
     if (!tel && !email) return undefined;
     const [f] = await this.db.query(
-      `select id from leads where agencia_id = $1 and estado <> 'descartado'
+      `select id from leads where agencia_id = $1 ${filtro}
        and (($2::text is not null and telefono_norm = $2) or ($3::text is not null and lower(email) = $3))
-       order by creado_en desc limit 1`,
+       ${orden}`,
       [this.agenciaId, tel, email],
     );
     return f ? this.lead(f.id) : undefined;
@@ -433,8 +441,8 @@ export class Repo {
   async anadirMensaje(leadId: string, m: Omit<MensajeVisible, "id" | "en">) {
     const msg: MensajeVisible = { id: randomUUID(), en: this.ahora(), ...m };
     await this.db.query(
-      "insert into mensajes (id, agencia_id, lead_id, de, canal, texto, asunto, plantilla, en, adjuntos) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)",
-      [msg.id, this.agenciaId, leadId, msg.de, msg.canal, msg.texto, msg.asunto ?? null, msg.plantilla ?? null, msg.en, msg.adjuntos?.length ? JSON.stringify(msg.adjuntos) : null],
+      "insert into mensajes (id, agencia_id, lead_id, de, canal, texto, asunto, plantilla, en, adjuntos, id_externo) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11)",
+      [msg.id, this.agenciaId, leadId, msg.de, msg.canal, msg.texto, msg.asunto ?? null, msg.plantilla ?? null, msg.en, msg.adjuntos?.length ? JSON.stringify(msg.adjuntos) : null, msg.idExterno ?? null],
     );
     if (m.de === "lead") {
       await this.db.query("update leads set ultimo_mensaje_lead_en = $3 where agencia_id = $1 and id = $2", [this.agenciaId, leadId, msg.en]);
@@ -446,6 +454,17 @@ export class Repo {
     }
     this.avisar("mensaje");
     return msg;
+  }
+
+  /** WhatsApp avisa de que un mensaje enviado no se entregó. Devuelve el mensaje marcado, si es de esta agencia. */
+  async marcarNoEntregado(idExterno: string, error: string): Promise<{ leadId: string; texto: string } | undefined> {
+    const [f] = await this.db.query(
+      "update mensajes set error = $3 where agencia_id = $1 and id_externo = $2 and error is null returning lead_id, texto",
+      [this.agenciaId, idExterno, error],
+    );
+    if (!f) return undefined;
+    this.avisar("mensaje");
+    return { leadId: f.lead_id, texto: f.texto };
   }
 
   /** El historial del modelo solo crece por el final: nunca se reescribe. */

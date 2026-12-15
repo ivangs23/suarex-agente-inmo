@@ -284,3 +284,14 @@ create table if not exists propuestas_cruce (
   unique (agencia_id, lead_id, ref, motivo, precio)
 );
 create index if not exists propuestas_cruce_agencia on propuestas_cruce(agencia_id, estado, creada_en desc);
+
+-- Mensajes de WhatsApp salientes: el id que da Meta, para saber si luego no se entregó
+alter table mensajes add column if not exists id_externo text;
+alter table mensajes add column if not exists error text;
+create index if not exists mensajes_id_externo on mensajes(id_externo) where id_externo is not null;
+
+-- Mensajes entrantes ya procesados: Meta y Telegram reintentan y a veces repiten el mismo
+create table if not exists entrantes_vistos (
+  clave text primary key,
+  en timestamptz not null
+);

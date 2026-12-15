@@ -38,7 +38,7 @@ test("lead de portal: responde por email, guarda datos y abre WhatsApp con plant
   assert.equal(p.model, "claude-opus-5-5");
   assert.equal(p.fallbacks, "default");
   assert.deepEqual(p.betas, ["server-side-fallback-2026-07-01"]);
-  assert.equal(p.tools?.length, 10);
+  assert.equal(p.tools?.length, 12);
   const sistema = (p.system as { text: string; cache_control: unknown }[])[0];
   assert.ok(sistema.cache_control, "el prompt de sistema se cachea");
   assert.doesNotMatch(sistema.text, /2026/, "el prompt de sistema no lleva la fecha (rompería la caché)");
