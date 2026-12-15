@@ -698,3 +698,37 @@ label.boton.cargando::after { content: " · subiendo…"; }
 td.precio { white-space: nowrap; }
 #encajan-lead .prop-datos .enlace { display: none; }
 #encajan-lead .prop-datos .ct-fila { justify-content: flex-start; }
+
+/* ---------- Ventanas: X para cerrar y formularios anchos (dialogos.js) ---------- */
+dialog > .cerrar-x {
+  position: absolute; top: 14px; right: 14px; z-index: 3; width: 34px; height: 34px; padding: 0; border-radius: 50%;
+  display: grid; place-items: center; background: rgba(15, 44, 38, .06); border: none; box-shadow: none; color: var(--muted);
+}
+dialog > .cerrar-x::before {
+  content: ""; width: 16px; height: 16px; background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M6 6l12 12M18 6 6 18'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M6 6l12 12M18 6 6 18'/%3E%3C/svg%3E") center / contain no-repeat;
+  transition: transform .3s var(--suave);
+}
+dialog > .cerrar-x:hover:not(:disabled) { background: rgba(15, 44, 38, .1); color: var(--ink); transform: none; box-shadow: none; }
+dialog > .cerrar-x:hover::before { transform: rotate(90deg); }
+dialog.dlg-perfil > .cerrar-x { background: rgba(255, 255, 255, .16); color: #fff; }
+dialog.dlg-perfil > .cerrar-x:hover:not(:disabled) { background: rgba(255, 255, 255, .28); color: #fff; }
+dialog > form > b:first-child, dialog > form > h3:first-child { display: block; font-size: 17px; letter-spacing: -.015em; padding-right: 44px; margin-bottom: 4px; }
+dialog .par > label { margin-top: 10px; }
+
+@media (min-width: 761px) {
+  dialog.ancho { width: min(780px, 94vw); max-height: 90vh; padding: 28px 30px 0; }
+  dialog.ancho.muy-ancho { width: min(1040px, 94vw); }
+  dialog.ancho > form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 18px; align-items: end; }
+  dialog.ancho.muy-ancho > form { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  dialog.ancho > form > :not(.par), dialog.ancho > form > .par.entero { grid-column: 1 / -1; }
+  dialog.ancho .botones {
+    position: sticky; bottom: 0; z-index: 2; margin: 18px -30px 0; padding: 14px 30px 18px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, .96) 30%); border-top: 1px solid var(--line);
+  }
+  dialog.ancho .fotos-zona { margin-top: 16px; }
+}
+/* Las ventanas con su propio «Cerrar» arriba usan la X */
+#cerrar-cruce, #dlg-ayuda .fila-botones:first-of-type .cerrar-ayuda { display: none; }
+dialog > .fila-botones:first-of-type, dialog > form > .fila-botones:first-of-type, dialog > div > .fila-botones:first-of-type { padding-right: 44px; }
