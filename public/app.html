@@ -425,8 +425,9 @@
     <label>IBI (€/año)</label><input name="ibi" type="number" />
     <label>Condiciones (alquiler)</label><input name="condiciones" />
     <label>Descripción del anuncio</label><textarea name="descripcion" rows="4" maxlength="4000"></textarea>
-    <label>Estado</label><select name="estado"><option>disponible</option><option>reservado</option><option>vendido</option><option>alquilado</option></select>
+    <label>Estado</label><select name="estado"><option>disponible</option><option>reservado</option><option>vendido</option><option>alquilado</option><option value="retirado">retirado (el propietario lo ha sacado)</option></select>
     <label>Comercial</label><select name="comercial" id="sel-comercial-inmueble"></select>
+    <p class="ayuda" id="historial-precio" hidden></p>
     <div class="fotos-zona">
       <label>Fotos</label>
       <p class="ayuda" style="margin-top:0">El asistente las envía por WhatsApp o Telegram cuando el cliente las pide.</p>

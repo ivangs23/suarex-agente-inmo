@@ -101,7 +101,7 @@ const filaAPropuesta = (f: any): PropuestaCruce => ({
 });
 
 /** Fotos por inmueble como máximo. */
-export const MAX_FOTOS_INMUEBLE = 12;
+export const MAX_FOTOS_INMUEBLE = 24;
 export const filaAVisita = (f: any): Visita => ({ id: f.id, leadId: f.lead_id, ref: f.ref, comercialId: f.comercial_id, inicio: f.inicio, fin: f.fin, estado: f.estado, resultado: f.resultado ?? null, opinion: f.opinion ?? null, interes: f.interes ?? null, creadaEn: f.creada_en });
 const filaANota = (f: any): NotaLead => ({
   id: f.id,
@@ -176,7 +176,12 @@ export class Repo {
   }
 
   async guardarInmueble(entrada: Inmueble) {
-    const { fotos: _fotos, ...i } = entrada; // las fotos van en su tabla
+    const { fotos: _fotos, historialPrecios: _h, ...i } = entrada; // las fotos van en su tabla y el historial lo lleva el servidor
+    const [previo] = await this.db.query("select datos, actualizado_en from inmuebles where agencia_id = $1 and ref = $2", [this.agenciaId, i.ref]);
+    const antes = previo?.datos as Inmueble | undefined;
+    const historial = [...(antes?.historialPrecios ?? (antes ? [{ precio: antes.precio, fecha: new Date(previo.actualizado_en).toISOString() }] : []))];
+    if (!antes || antes.precio !== i.precio) historial.push({ precio: i.precio, fecha: this.ahora() });
+    Object.assign(i, { historialPrecios: historial.slice(-20) });
     await this.db.query(
       `insert into inmuebles (id, agencia_id, ref, datos) values ($1, $2, $3, $4::jsonb)
        on conflict (agencia_id, ref) do update set datos = excluded.datos, actualizado_en = now()`,

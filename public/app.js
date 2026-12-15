@@ -851,6 +851,9 @@ function abrirInmueble(i) {
     }
     f.elements.extras.value = (i.extras ?? []).join(", ");
   }
+  const h = i?.historialPrecios ?? [];
+  $("#historial-precio").hidden = h.length < 2;
+  $("#historial-precio").innerHTML = h.length < 2 ? "" : "<b>Historial de precio:</b> " + h.map((x) => `${esc(Number(x.precio).toLocaleString("es-ES"))} € (${esc(new Date(x.fecha).toLocaleDateString("es-ES"))})`).join(" → ");
   fotosDe = i?.ref ?? null;
   pintarFotosInmueble();
   $("#dlg-inmueble").showModal();
