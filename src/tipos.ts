@@ -151,4 +151,6 @@ export interface Usuario {
   nombre: string;
   rol: Rol;
   comercialId: string | null;
+  /** Tiene su Telegram vinculado al bot de la agencia (avisos y asistente interno). */
+  telegramVinculado?: boolean;
 }

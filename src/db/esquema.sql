@@ -133,3 +133,15 @@ create index if not exists leads_telegram on leads(agencia_id, telegram_chat_id)
 
 -- Resumen diario: último día (local de la agencia) en que se envió
 alter table agencias add column if not exists resumen_enviado text;
+
+-- Asistente interno por Telegram: cada usuario del panel puede vincular su chat con el bot de la agencia
+alter table usuarios add column if not exists telegram_chat_id text;
+alter table usuarios add column if not exists telegram_codigo text;
+alter table usuarios add column if not exists telegram_codigo_hasta timestamptz;
+create table if not exists chat_interno (
+  usuario_id uuid primary key references usuarios(id) on delete cascade,
+  turno integer not null default 0,
+  historial jsonb not null default '[]',
+  borradores jsonb not null default '[]',
+  actualizado_en timestamptz not null default now()
+);
