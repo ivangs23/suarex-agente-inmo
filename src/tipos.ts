@@ -162,10 +162,28 @@ export interface Aviso {
   id: string;
   comercialId?: string | null;
   leadId: string;
-  tipo: "resumen" | "visita" | "humano" | "captacion";
+  tipo: "resumen" | "visita" | "humano" | "captacion" | "queja" | "privacidad";
   urgencia: "normal" | "alta";
   texto: string;
   en: string;
+}
+
+/** Queja o petición de privacidad (RGPD) de un cliente final hacia la agencia. */
+export interface Solicitud {
+  id: string;
+  leadId: string | null;
+  cliente: string | null;
+  tipo: "queja" | "privacidad";
+  /** Queja: trato, visita, inmueble, otro. Privacidad: acceso, rectificacion, supresion, oposicion, limitacion, portabilidad. */
+  categoria: string;
+  texto: string;
+  sobreComercialId: string | null;
+  estado: "abierta" | "resuelta";
+  /** Fecha límite legal (privacidad: un mes). */
+  plazo: string | null;
+  nota: string | null;
+  creadaEn: string;
+  resueltaEn: string | null;
 }
 
 export type Rol = "superadmin" | "admin" | "comercial";

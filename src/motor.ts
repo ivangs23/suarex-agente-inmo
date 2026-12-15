@@ -163,7 +163,7 @@ export class Motor {
       const admins = await this.db.query("select email from usuarios where agencia_id = $1 and rol = 'admin'", [agenciaId]);
       para = admins.map((f) => f.email);
     }
-    const tipo = { resumen: "Nuevo contacto", visita: "Visita agendada", humano: "Te necesita", captacion: "Captación: propietario" }[a.tipo];
+    const tipo = { resumen: "Nuevo contacto", visita: "Visita agendada", humano: "Te necesita", captacion: "Captación: propietario", queja: "Queja de un cliente", privacidad: "Petición de privacidad" }[a.tipo];
     const quien = lead?.nombre ?? lead?.telefono ?? lead?.email ?? "un contacto";
     const lineas = [
       a.texto,
@@ -683,14 +683,14 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
     const agencia = await this.agencias.porId(agenciaId);
     if (!agencia) return [];
     const repo = this.repo(agenciaId);
-    const [leads, visitas, inmuebles, comerciales] = await Promise.all([repo.leads(500), repo.visitas(), repo.inmuebles(), repo.comerciales()]);
+    const [leads, visitas, inmuebles, comerciales, solicitudes] = await Promise.all([repo.leads(500), repo.visitas(), repo.inmuebles(), repo.comerciales(), repo.solicitudes(true)]);
     let para = (agencia.config.resumen?.para ?? "").split(",").map((x) => x.trim()).filter(Boolean);
     if (!para.length) {
       const admins = await this.db.query("select email from usuarios where agencia_id = $1 and rol = 'admin'", [agenciaId]);
       para = admins.map((f) => f.email);
     }
     if (!para.length) return [];
-    const r = construirResumen({ agencia, leads, visitas, inmuebles, comerciales, ahora: this.opciones.ahora(), urlPanel: `${entorno.urlBase}/app?agencia=${agenciaId}` });
+    const r = construirResumen({ agencia, leads, visitas, inmuebles, comerciales, solicitudes, ahora: this.opciones.ahora(), urlPanel: `${entorno.urlBase}/app?agencia=${agenciaId}` });
     await this.correo({ para: para.join(", "), asunto: r.asunto, texto: r.texto, nombreRemitente: `Asistente de ${agencia.nombre}` });
     return para;
   }

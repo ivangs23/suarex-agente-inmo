@@ -202,3 +202,21 @@ create table if not exists incidencia_mensajes (
   n bigserial
 );
 create index if not exists incidencia_mensajes_inc on incidencia_mensajes(incidencia_id, en);
+
+-- Quejas y peticiones de privacidad de los clientes finales hacia la agencia
+create table if not exists solicitudes (
+  id uuid primary key,
+  agencia_id uuid not null references agencias(id) on delete cascade,
+  lead_id uuid references leads(id) on delete set null,
+  cliente text,
+  tipo text not null check (tipo in ('queja', 'privacidad')),
+  categoria text not null,
+  texto text not null,
+  sobre_comercial_id uuid references comerciales(id) on delete set null,
+  estado text not null default 'abierta' check (estado in ('abierta', 'resuelta')),
+  plazo date,
+  nota text,
+  creada_en timestamptz not null,
+  resuelta_en timestamptz
+);
+create index if not exists solicitudes_agencia on solicitudes(agencia_id, estado, creada_en desc);

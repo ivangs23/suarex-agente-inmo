@@ -480,6 +480,26 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       });
     }),
   );
+  // ---------- Quejas y peticiones de privacidad de los clientes (administración) ----------
+
+  ag.get(
+    "/solicitudes",
+    admin,
+    a(async (req, res) => res.json(await motor.repo(idAg(req)).solicitudes())),
+  );
+  ag.put(
+    "/solicitudes/:solId",
+    admin,
+    a(async (req, res) => {
+      const estado = String(req.body?.estado ?? "");
+      if (!["abierta", "resuelta"].includes(estado)) return res.status(400).json({ error: "Estado no válido" });
+      const nota = typeof req.body?.nota === "string" ? req.body.nota.trim().slice(0, 2000) || null : null;
+      const ok = await motor.repo(idAg(req)).cambiarSolicitud(String(req.params.solId), estado as any, nota);
+      if (!ok) return res.sendStatus(404);
+      res.json({ ok: true });
+    }),
+  );
+
   // ---------- Incidencias hacia SuarEx (cualquier persona de la agencia) ----------
 
   ag.get(
