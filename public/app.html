@@ -71,7 +71,7 @@
     <div class="contenedor">
       <div class="tarjeta">
         <div class="fila-botones" style="justify-content:space-between;margin:0 0 8px"><h3>Comerciales</h3><button id="nuevo-comercial">Añadir comercial</button></div>
-        <table><thead><tr><th>Nombre</th><th>Email</th><th>Teléfono</th><th>Zonas</th><th>Activo</th><th></th></tr></thead><tbody id="tabla-comerciales"></tbody></table>
+        <table><thead><tr><th>Nombre</th><th>Email</th><th>Teléfono</th><th>Zonas</th><th>Activo</th><th>Su calendario</th><th></th></tr></thead><tbody id="tabla-comerciales"></tbody></table>
         <p class="ayuda">Cómo se reparten los clientes entre comerciales: en Configuración, «Reparto entre comerciales».</p>
       </div>
       <div class="tarjeta">
@@ -323,6 +323,17 @@
     <label>Zonas (separadas por comas)</label><input name="zonas" />
     <label><input type="checkbox" name="activo" style="width:auto" checked /> Activo</label>
     <div class="botones"><button value="cancel" formnovalidate>Cancelar</button><button class="primario" value="ok">Guardar</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-cal-externo">
+  <form method="dialog" id="form-cal-externo">
+    <b>Calendario de <span id="calx-nombre"></span></b>
+    <p id="calx-estado" class="ayuda"></p>
+    <p class="ayuda">El asistente no ofrecerá visitas cuando el comercial tenga algo en su calendario. Solo se leen las horas ocupadas, no los títulos.</p>
+    <p class="ayuda">En Google Calendar (en el ordenador): ⚙ Configuración → en «Configuración de mis calendarios», su calendario → «Integrar el calendario» → copia la <b>Dirección secreta en formato iCal</b>. También vale la de Outlook o iCloud.</p>
+    <label>Dirección secreta en formato iCal</label><input name="url" autocomplete="off" placeholder="https://calendar.google.com/calendar/ical/…/private-…/basic.ics" />
+    <div class="botones"><button value="cancel" formnovalidate>Cerrar</button><button value="quitar" id="calx-quitar" formnovalidate>Desconectar</button><button class="primario" value="ok">Conectar</button></div>
   </form>
 </dialog>
 

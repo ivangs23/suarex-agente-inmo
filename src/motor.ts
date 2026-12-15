@@ -9,6 +9,7 @@ import * as canales from "./canales.js";
 import { esEmailDePortal, leerEmailPortal, type LeadPortal } from "./portal.js";
 import { imapReal, leerDireccionDe, MAXIMO_POR_VUELTA, type ClienteBuzon } from "./buzon.js";
 import type { EmailEntrante } from "./emailEntrante.js";
+import { descargarReal, franjasOcupadas, type DescargarIcs } from "./calendarioExterno.js";
 import { diaYHora, fechaLocal } from "./tiempo.js";
 import { CONSERVACION_MESES_POR_DEFECTO } from "./legal.js";
 import { construirResumen } from "./resumen.js";
@@ -36,7 +37,7 @@ export class Motor {
   constructor(
     private db: Db,
     private llamar: LlamadaModelo,
-    private opciones: { agruparMs: number; ahora: () => Date; correo?: typeof canales.enviarEmail; imap?: ClienteBuzon } = { agruparMs: entorno.agruparMs, ahora: () => new Date() },
+    private opciones: { agruparMs: number; ahora: () => Date; correo?: typeof canales.enviarEmail; imap?: ClienteBuzon; descargarIcs?: DescargarIcs } = { agruparMs: entorno.agruparMs, ahora: () => new Date() },
   ) {
     this.agencias = new Agencias(db);
     this.usuarios = new Usuarios(db);
@@ -127,7 +128,39 @@ export class Motor {
       tg: tg?.token ?? null,
       ahora: this.opciones.ahora,
       alNotificar: (evento, datos) => canales.notificarCrm(agencia.config.crmWebhookUrl, evento, datos),
+      refrescarCalendario: (comercialId) => this.refrescarCalendarios(agencia, { soloComercial: comercialId, edadMaxMs: 2 * 60_000 }).then(() => {}),
     };
+  }
+
+  // ---------- Calendarios externos de los comerciales ----------
+
+  /**
+   * Lee el calendario externo (Google, Outlook…) de los comerciales que lo tengan conectado y guarda
+   * sus franjas ocupadas. Por defecto, solo los que no se han leído en los últimos 10 minutos.
+   */
+  async refrescarCalendarios(a: Agencia, o: { soloComercial?: string; edadMaxMs?: number; forzar?: boolean } = {}) {
+    const repo = this.repo(a.id);
+    const ahora = this.opciones.ahora();
+    const edad = o.edadMaxMs ?? 10 * 60_000;
+    const zona = a.config.horarioVisitas.zonaHoraria;
+    const desde = new Date(ahora.getTime() - 86_400_000);
+    const hasta = new Date(ahora.getTime() + (Math.min(a.config.horarioVisitas.diasVista, 60) + 2) * 86_400_000);
+    const descargar = this.opciones.descargarIcs ?? descargarReal;
+    const res: { comercialId: string; franjas?: number; error?: string }[] = [];
+    for (const c of await repo.calendariosExternos()) {
+      if (o.soloComercial && c.comercialId !== o.soloComercial) continue;
+      if (!o.forzar && c.revisado && ahora.getTime() - c.revisado.getTime() < edad) continue;
+      try {
+        const franjas = franjasOcupadas(await descargar(c.url), desde, hasta, zona);
+        await repo.anotarCalendarioExterno(c.comercialId, { franjas, error: null });
+        res.push({ comercialId: c.comercialId, franjas: franjas.length });
+      } catch (e) {
+        // Se conservan las últimas franjas conocidas: mejor eso que ofrecer huecos que quizá no lo son
+        await repo.anotarCalendarioExterno(c.comercialId, { error: (e as Error).message });
+        res.push({ comercialId: c.comercialId, error: (e as Error).message });
+      }
+    }
+    return res;
   }
 
   /** Ejecuta el trabajo de un mismo contacto en orden, sin solapar turnos. */
@@ -513,6 +546,7 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
     for (const a of await this.agencias.listar()) {
       if (!a.activa) continue;
       await this.revisarBuzon(a.id).catch((e) => console.error(`[buzón ${a.slug}]`, (e as Error).message));
+      await this.refrescarCalendarios(a).catch((e) => console.error(`[calendarios ${a.slug}]`, (e as Error).message));
       await this.seguimientos(a.id);
       await this.recordatorios(a.id);
       await this.resumenSiToca(a).catch((e) => console.error(`[resumen ${a.slug}]`, (e as Error).message));

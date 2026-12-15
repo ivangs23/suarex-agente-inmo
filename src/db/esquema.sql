@@ -170,3 +170,9 @@ alter table agencias add column if not exists buzon_usuario text;
 alter table agencias add column if not exists buzon_posicion jsonb;
 alter table agencias add column if not exists buzon_revisado timestamptz;
 alter table agencias add column if not exists buzon_error text;
+
+-- Calendario externo de cada comercial (dirección secreta iCal, cifrada) y sus franjas ocupadas
+alter table comerciales add column if not exists calendario_url text;
+alter table comerciales add column if not exists calendario_ocupado jsonb;
+alter table comerciales add column if not exists calendario_revisado timestamptz;
+alter table comerciales add column if not exists calendario_error text;

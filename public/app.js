@@ -467,8 +467,10 @@ async function pintarEquipo() {
   if (!estado || !esAdmin()) return;
   $("#tabla-comerciales").innerHTML = estado.comerciales.length ? estado.comerciales.map((c) => `<tr>
     <td>${esc(c.nombre)}</td><td>${esc(c.email)}</td><td>${esc(c.telefono)}</td><td>${esc((c.zonas ?? []).join(", "))}</td>
-    <td>${c.activo ? "Sí" : "No"}</td><td style="white-space:nowrap"><button data-comercial="${c.id}">Editar</button> <button data-calendario="${c.id}">Calendario</button></td></tr>`).join("")
-    : `<tr><td colspan="6" class="vacio">Añade al menos un comercial: las visitas se agendan en su agenda.</td></tr>`;
+    <td>${c.activo ? "Sí" : "No"}</td>
+    <td>${!c.calendario ? "—" : c.calendario.error ? `<span class="error" title="${esc(c.calendario.error)}">Error</span>` : `<span class="ok">Conectado</span>`}</td>
+    <td style="white-space:nowrap"><button data-comercial="${c.id}">Editar</button> <button data-cal-externo="${c.id}">Su calendario</button> <button data-calendario="${c.id}">Visitas en su calendario</button></td></tr>`).join("")
+    : `<tr><td colspan="7" class="vacio">Añade al menos un comercial: las visitas se agendan en su agenda.</td></tr>`;
   $("#sel-comercial-usuario").innerHTML = `<option value="">(ninguno)</option>` + estado.comerciales.map((c) => `<option value="${c.id}">${esc(c.nombre)}</option>`).join("");
   const lista = await A("/usuarios").catch(() => []);
   $("#tabla-usuarios").innerHTML = lista.map((u) => `<tr><td>${esc(u.nombre)}</td><td>${esc(u.email)}</td><td>${u.rol === "admin" ? "Administrador" : "Comercial"}</td>
@@ -548,6 +550,20 @@ $("#nuevo-comercial").addEventListener("click", () => abrirComercial(null));
 $("#tabla-comerciales").addEventListener("click", seguro(async (e) => {
   const id = e.target.dataset.comercial;
   if (id) abrirComercial(estado.comerciales.find((c) => c.id === id));
+  const cx = e.target.dataset.calExterno;
+  if (cx) {
+    const c = estado.comerciales.find((x) => x.id === cx);
+    const dlg = $("#dlg-cal-externo");
+    dlg.dataset.id = cx;
+    $("#form-cal-externo").reset();
+    $("#calx-nombre").textContent = c.nombre;
+    const k = c.calendario;
+    $("#calx-estado").innerHTML = !k ? "Sin conectar."
+      : k.error ? `<span class="error">Error: ${esc(k.error)}</span>`
+      : `<span class="ok">Conectado</span>${k.revisado ? " · leído " + new Date(k.revisado).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" }) : ""}. Para cambiarlo, pega otra dirección.`;
+    $("#calx-quitar").hidden = !k;
+    dlg.showModal();
+  }
   const cal = e.target.dataset.calendario;
   if (cal) {
     const { url } = await A(`/comerciales/${cal}/calendario`, "POST", {});
@@ -556,6 +572,22 @@ $("#tabla-comerciales").addEventListener("click", seguro(async (e) => {
     $("#dlg-calendario").dataset.id = cal;
     $("#dlg-calendario").showModal();
   }
+}));
+$("#dlg-cal-externo").addEventListener("close", seguro(async () => {
+  const dlg = $("#dlg-cal-externo");
+  const id = dlg.dataset.id;
+  if (dlg.returnValue === "quitar") {
+    if (!confirm("¿Desconectar su calendario? El asistente dejará de tener en cuenta sus citas.")) return;
+    await A(`/comerciales/${id}/calendario-externo`, "DELETE", {});
+    aviso("Calendario desconectado");
+  } else if (dlg.returnValue === "ok") {
+    const url = $("#form-cal-externo").elements.url.value.trim();
+    if (!url) return;
+    aviso("Comprobando el calendario…");
+    const r = await A(`/comerciales/${id}/calendario-externo`, "PUT", { url });
+    aviso(`Calendario conectado: ${r.franjas} citas en los próximos días`);
+  } else return;
+  await cargar();
 }));
 $("#dlg-calendario").addEventListener("close", seguro(async () => {
   const dlg = $("#dlg-calendario");

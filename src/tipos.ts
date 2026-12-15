@@ -69,6 +69,8 @@ export interface Comercial {
   telefono: string;
   zonas: string[];
   activo: boolean;
+  /** Calendario externo (Google, Outlook…) conectado: se respetan sus franjas ocupadas. */
+  calendario?: { revisado: string | null; error: string | null } | null;
 }
 
 export interface Inmueble {

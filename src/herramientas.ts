@@ -15,6 +15,8 @@ export interface Contexto {
   repo: Repo;
   ahora: () => Date;
   alNotificar?: (evento: "visita" | "aviso" | "humano", datos: unknown) => void;
+  /** Vuelve a leer el calendario externo del comercial si hace rato que no se lee (antes de agendar). */
+  refrescarCalendario?: (comercialId: string) => Promise<void>;
 }
 
 type Tool = Anthropic.Beta.Messages.BetaTool;
@@ -230,7 +232,7 @@ export async function ejecutar(ctx: Contexto, lead: Lead, nombre: string, entrad
       if (!i) throw new Error(`No existe el inmueble ${e.ref}`);
       if (i.estado !== "disponible") return JSON.stringify({ resultado: `El inmueble está ${i.estado}; no se puede visitar.` });
       const c = await comercialDe(ctx, lead, i);
-      const huecos = huecosLibres(ctx.agencia.config, c.id, await ctx.repo.visitas(), ctx.ahora(), { desdeFecha: e.desde_fecha });
+      const huecos = huecosLibres(ctx.agencia.config, c.id, await ctx.repo.ocupados(), ctx.ahora(), { desdeFecha: e.desde_fecha });
       return JSON.stringify({ comercial: c.nombre, huecos: huecos.map((h) => ({ inicio: h.inicio, texto: h.texto })) });
     }
     case "agendar_visita": {
@@ -240,7 +242,8 @@ export async function ejecutar(ctx: Contexto, lead: Lead, nombre: string, entrad
         throw new Error("Faltan el nombre y el teléfono del contacto. Pídelos y guárdalos antes de agendar.");
       }
       const c = await comercialDe(ctx, lead, i);
-      const hueco = huecoValido(ctx.agencia.config, c.id, await ctx.repo.visitas(), ctx.ahora(), e.inicio);
+      await ctx.refrescarCalendario?.(c.id).catch(() => {});
+      const hueco = huecoValido(ctx.agencia.config, c.id, await ctx.repo.ocupados(), ctx.ahora(), e.inicio);
       if (!hueco) throw new Error("Ese hueco ya no está libre o no es válido. Vuelve a consultar ver_huecos_visita.");
       const visita = await ctx.repo.crearVisita({ leadId: lead.id, ref: i.ref, comercialId: c.id, inicio: hueco.inicio, fin: hueco.fin });
       const actualizado = await ctx.repo.actualizarLead(lead.id, { estado: "visita_agendada", inmuebleRef: i.ref, ...asignar(ctx, lead, c) });
