@@ -733,3 +733,37 @@ dialog .par > label { margin-top: 10px; }
 /* Las ventanas con su propio «Cerrar» arriba usan la X */
 #cerrar-cruce, #dlg-ayuda .fila-botones:first-of-type .cerrar-ayuda { display: none; }
 dialog > .fila-botones:first-of-type, dialog > form > .fila-botones:first-of-type, dialog > div > .fila-botones:first-of-type { padding-right: 44px; }
+
+/* ---------- Tanda B: el día a día del comercial ---------- */
+/* Un único botón «Simular» con menú en lugar de cuatro botones sueltos (solo en demo) */
+.menu-simular { position: relative; margin-left: auto; }
+.menu-simular[hidden] { display: none; }
+.menu-simular > summary { list-style: none; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-weight: 500; border-radius: 999px; padding: 7px 15px; color: #fff; background: linear-gradient(180deg, var(--deep-2), var(--deep)); box-shadow: 0 6px 16px -6px rgba(15, 44, 38, .55); user-select: none; }
+.menu-simular > summary::-webkit-details-marker { display: none; }
+.menu-simular-lista { position: absolute; right: 0; top: calc(100% + 6px); min-width: 230px; display: flex; flex-direction: column; gap: 2px; padding: 6px; background: #fff; border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--sombra-alta); z-index: 20; }
+.menu-simular-lista button { text-align: left; border: 0; background: none; border-radius: 9px; padding: 9px 12px; }
+.menu-simular-lista button:hover:not(:disabled) { background: rgba(47, 138, 115, .08); transform: none; box-shadow: none; }
+.menu-simular-lista button[hidden] { display: none; }
+
+button.pequeno, select.pequeno { font-size: 12.5px; padding: 5px 11px; }
+.lista-cab { display: flex; align-items: center; justify-content: space-between; padding-right: 14px; }
+.solo-mios { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); padding: 0 18px 8px; cursor: pointer; }
+.solo-mios[hidden] { display: none; }
+.solo-mios input { width: auto; margin: 0; }
+
+#composer-plantilla { padding: 10px 14px 12px; border-top: 1px solid var(--line); background: #fff8e8; }
+#composer-plantilla[hidden], #composer-ayudas[hidden] { display: none; }
+#composer-plantilla .ayuda { margin: 0 0 8px; color: #7a5a12; }
+.fila-plantilla { display: flex; gap: 8px; align-items: center; }
+.fila-plantilla select { flex: 1; min-width: 0; font: inherit; border: 1px solid var(--line); border-radius: 999px; padding: 7px 10px; background: #fff; }
+.vista-plantilla { margin-top: 8px; font-size: 13px; color: var(--muted); white-space: pre-wrap; }
+#composer-ayudas { display: flex; gap: 8px; align-items: center; padding: 8px 14px 0; border-top: 1px solid var(--line); background: rgba(255, 255, 255, .6); flex-wrap: wrap; }
+#composer-ayudas + #composer { border-top: 0; }
+#composer-ayudas select { font: inherit; font-size: 12.5px; border: 1px solid var(--line); border-radius: 999px; padding: 5px 10px; background: #fff; max-width: 100%; }
+#btn-sugerir.cargando { pointer-events: none; opacity: .6; }
+@media (max-width: 760px) {
+  .menu-simular { margin-left: 0; }
+  .menu-simular-lista { left: 0; right: auto; }
+  .fila-plantilla { flex-wrap: wrap; }
+  .fila-plantilla select { flex: 1 1 100%; }
+}

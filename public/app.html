@@ -18,13 +18,15 @@
 <header>
   <h1 id="titulo">Asistente de leads<small id="subtitulo"></small></h1>
   <select id="agencia" hidden></select>
-  <div class="acciones" id="acciones-demo" hidden>
-    <button class="primario" id="btn-portal">Llega un lead de portal</button>
-    <button id="btn-wa">Nuevo WhatsApp</button>
-    <button id="btn-seg" title="Envía ya el siguiente seguimiento a quien no ha contestado">Seguimientos ahora</button>
-    <button id="btn-reset">Reiniciar demo</button>
-  </div>
-  <div class="metricas" id="metricas"></div>
+  <details class="menu-simular" id="acciones-demo" hidden>
+    <summary class="boton primario">Simular <span aria-hidden="true">▾</span></summary>
+    <div class="menu-simular-lista" role="menu">
+      <button role="menuitem" id="btn-portal">Llega un lead de portal</button>
+      <button role="menuitem" id="btn-wa">Nuevo WhatsApp</button>
+      <button role="menuitem" id="btn-seg" title="Envía ya el siguiente seguimiento a quien no ha contestado">Seguimientos ahora</button>
+      <button role="menuitem" id="btn-reset">Reiniciar demo</button>
+    </div>
+  </details>
 </header>
 <nav class="pestanas" id="pestanas">
   <button data-vista="crm" class="activa">CRM</button>
@@ -59,12 +61,28 @@
   </div>
   <div class="vista conversaciones" id="v-conversaciones" data-paso="lista">
     <section>
-      <h2>Contactos</h2>
+      <div class="lista-cab">
+        <h2>Contactos</h2>
+        <button type="button" class="primario pequeno" id="btn-nuevo-lead" title="Apunta a alguien que ha llamado o ha venido a la oficina">+ Nuevo</button>
+      </div>
+      <label class="solo-mios" id="solo-mios-fila" hidden><input type="checkbox" id="solo-mios" /> Solo mis contactos</label>
       <div class="scroll" id="leads"></div>
     </section>
     <section id="chat">
       <div id="chat-cabecera"><button type="button" class="solo-movil volver" id="volver-lista" aria-label="Volver a los contactos">‹</button><div class="chat-quien"><b id="chat-nombre">Elige un contacto</b><div class="modo" id="chat-sub"></div></div><div id="chat-acciones"></div><button type="button" class="solo-estrecho" id="ver-ficha">Ficha</button></div>
       <div class="scroll"><div id="mensajes"></div></div>
+      <div id="composer-plantilla" hidden>
+        <p class="ayuda" id="plantilla-motivo"></p>
+        <div class="fila-plantilla">
+          <select id="sel-plantilla" aria-label="Plantilla aprobada"></select>
+          <button class="primario" id="enviar-plantilla">Enviar plantilla</button>
+        </div>
+        <div class="vista-plantilla" id="vista-plantilla"></div>
+      </div>
+      <div id="composer-ayudas" hidden>
+        <button type="button" class="pequeno" id="btn-sugerir" title="El asistente redacta una respuesta; la revisas antes de enviarla">✨ Sugerir respuesta</button>
+        <select id="sel-rapida" class="pequeno" aria-label="Respuestas rápidas"></select>
+      </div>
       <div id="composer" hidden>
         <select id="canal"><option value="whatsapp">WhatsApp</option><option value="telegram">Telegram</option><option value="email">Email</option></select>
         <textarea id="texto"></textarea>
@@ -248,6 +266,10 @@
         <div class="campo" style="margin-top:10px"><label>Plantillas aprobadas en Meta (una por línea: nombre: texto con {{1}}, {{2}})</label><textarea name="plantillas"></textarea></div>
         <p class="ayuda">{{1}} es el nombre del contacto y {{2}} el inmueble. El texto debe ser idéntico al aprobado en Meta.</p>
       </div>
+      <div class="tarjeta"><h3>Respuestas rápidas</h3>
+        <div class="campo"><label>Textos que el equipo inserta al escribir a un cliente</label><textarea name="respuestasRapidas" style="min-height:140px" placeholder="Documentación para alquilar&#10;Para el alquiler necesitamos DNI, las 3 últimas nóminas y el contrato de trabajo.&#10;&#10;Dirección de la oficina&#10;Estamos en la calle ..."></textarea></div>
+        <p class="ayuda">Separa cada respuesta con una línea en blanco. La primera línea es el título que se ve en el menú y el resto es el texto.</p>
+      </div>
       <div class="tarjeta"><h3>Reparto entre comerciales</h3>
         <div class="rejilla">
           <div class="campo"><label>Un cliente que ya tiene comercial…</label><select name="asignacion.cliente">
@@ -332,6 +354,22 @@
     <label>Teléfono</label><input name="telefono" />
     <label>Mensaje</label><textarea name="mensaje"></textarea>
     <div class="botones"><button value="cancel" formnovalidate>Cancelar</button><button class="primario" value="ok">Enviar lead</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-nuevo-lead">
+  <form method="dialog" id="form-nuevo-lead">
+    <b>Nuevo contacto</b>
+    <p class="ayuda" style="margin:2px 0 4px">Para quien ha llamado o ha venido a la oficina. Hace falta un teléfono o un email.</p>
+    <label>Nombre</label><input name="nombre" required maxlength="120" autocomplete="off" />
+    <label>Teléfono</label><input name="telefono" type="tel" maxlength="40" autocomplete="off" />
+    <label>Email</label><input name="email" type="email" maxlength="200" autocomplete="off" />
+    <label>Piso que le interesa</label><select name="inmuebleRef" id="nuevo-lead-ref"></select>
+    <label>Comercial</label><select name="comercialId" id="nuevo-lead-comercial"></select>
+    <label>Nota para el equipo</label><textarea name="nota" maxlength="2000" placeholder="Ej.: llamó preguntando por el ático; prefiere tardes"></textarea>
+    <label>Escribirle ahora por WhatsApp</label><select name="plantilla" id="nuevo-lead-plantilla"></select>
+    <p class="ayuda" id="nuevo-lead-vista"></p>
+    <div class="botones"><button value="cancel" formnovalidate>Cancelar</button><button class="primario" value="ok">Guardar</button></div>
   </form>
 </dialog>
 

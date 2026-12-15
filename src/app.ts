@@ -4,12 +4,12 @@ import { entorno } from "./config.js";
 import type { Db } from "./db/index.js";
 import { Agencias } from "./agencias.js";
 import { Usuarios, requiereSesion, puedeEnAgencia, ponerCookieSesion, leerCookie, COOKIE, leerFoto } from "./auth.js";
-import { Motor } from "./motor.js";
+import { Motor, plantillasParaEquipo } from "./motor.js";
 import { llamadaReal, type LlamadaModelo } from "./agente.js";
 import { bus } from "./repo.js";
 import * as canales from "./canales.js";
 import { emailDePortalDeEjemplo, esEmailDePortal, leerEmailPortal } from "./portal.js";
-import { esquemaComercial, esquemaConfig, esquemaEdicionLead, esquemaInmueble } from "./validacion.js";
+import { esquemaComercial, esquemaConfig, esquemaEdicionLead, esquemaInmueble, esquemaNuevoLead } from "./validacion.js";
 import { normalizarEmailEntrante } from "./emailEntrante.js";
 import { calendarioIcs } from "./ical.js";
 import { tokenAleatorio } from "./cifrado.js";
@@ -468,9 +468,11 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
         repo.leads(), repo.visitas(), repo.avisos(), repo.inmuebles(), repo.comerciales(), repo.cuentaNotas(), repo.propuestas("pendiente"),
       ]);
       res.json({
-        agencia: { id: agencia.id, slug: agencia.slug, nombre: agencia.nombre, asistente: agencia.config.asistente.nombre, zonaHoraria: agencia.config.horarioVisitas.zonaHoraria, modoDemo: agencia.modoDemo, preguntas: agencia.config.cualificacion ?? [] },
+        agencia: { id: agencia.id, slug: agencia.slug, nombre: agencia.nombre, asistente: agencia.config.asistente.nombre, zonaHoraria: agencia.config.horarioVisitas.zonaHoraria, modoDemo: agencia.modoDemo, preguntas: agencia.config.cualificacion ?? [], plantillas: plantillasParaEquipo(agencia.config), respuestasRapidas: agencia.config.respuestasRapidas ?? [] },
         leads: leads.map((l) => ({
           ...sinHistorial(l),
+          // Pasadas 24 h desde su último WhatsApp, Meta solo deja escribirle con plantilla
+          fueraDeVentana: l.canal === "whatsapp" && motor.fueraDeVentana(l),
           notasEquipo: notas.get(l.id) ?? 0,
           crm: fichaCrm(l, visitas, agencia.config.cualificacion ?? [], new Date(), agencia.config.horarioVisitas.zonaHoraria),
         })),
@@ -512,6 +514,72 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
         return res.status(400).json({ error: (e as Error).message });
       }
       res.json({ ok: true });
+    }),
+  );
+  // Escribir por WhatsApp con una plantilla aprobada (pasadas 24 h o a quien aún no ha escrito)
+  ag.post(
+    "/leads/:leadId/plantilla",
+    lectura,
+    a(async (req, res) => {
+      const nombre = String(req.body?.nombre ?? "");
+      try {
+        await motor.enviarPlantillaComercial(idAg(req), String(req.params.leadId), nombre, req.usuario!.nombre);
+      } catch (e) {
+        return res.status(400).json({ error: (e as Error).message });
+      }
+      res.json({ ok: true });
+    }),
+  );
+  // Borrador de respuesta para revisar: no envía nada
+  ag.post(
+    "/leads/:leadId/sugerir",
+    lectura,
+    a(async (req, res) => {
+      try {
+        res.json({ texto: await motor.sugerirRespuesta(idAg(req), String(req.params.leadId), req.usuario!.nombre) });
+      } catch (e) {
+        res.status(400).json({ error: (e as Error).message });
+      }
+    }),
+  );
+  // Contacto apuntado a mano: alguien que llama o entra en la oficina
+  ag.post(
+    "/leads",
+    lectura,
+    a(async (req, res) => {
+      const r = esquemaNuevoLead.safeParse(req.body ?? {});
+      if (!r.success) return res.status(400).json({ error: r.error.issues.map((i) => i.message).join("; ") });
+      const d = r.data;
+      const u = req.usuario!;
+      const repo = motor.repo(idAg(req));
+      const existente = await repo.buscarLead({ telefono: d.telefono, email: d.email });
+      if (existente) return res.status(409).json({ error: `Ya existe: ${existente.nombre ?? existente.telefono ?? existente.email}. Te lo abro.`, leadId: existente.id });
+      if (d.inmuebleRef && !(await repo.inmuebles()).some((i) => i.ref === d.inmuebleRef)) return res.status(400).json({ error: `No existe el inmueble ${d.inmuebleRef}` });
+      const comerciales = await repo.comerciales();
+      // Si no se elige, se lo queda quien lo apunta (si es comercial)
+      const comercialId = d.comercialId ?? u.comercialId ?? null;
+      if (comercialId && !comerciales.some((c) => c.id === comercialId)) return res.status(400).json({ error: "Ese comercial no es de esta agencia" });
+      if (d.plantilla && !d.telefono) return res.status(400).json({ error: "Para escribirle por WhatsApp hace falta su teléfono" });
+      const lead = await repo.crearLead({
+        canal: d.telefono ? "whatsapp" : "email",
+        origen: "a mano",
+        nombre: d.nombre,
+        telefono: d.telefono,
+        email: d.email,
+        inmuebleRef: d.inmuebleRef,
+        comercialId,
+        asuntoEmail: d.telefono ? undefined : "Tu consulta",
+      });
+      await repo.anadirMensaje(lead.id, { de: "sistema", canal: lead.canal, texto: `Contacto apuntado a mano por ${u.nombre}.` });
+      if (d.nota) await repo.crearNota(lead.id, { autorId: u.id, autor: u.nombre, texto: d.nota });
+      if (d.plantilla) {
+        try {
+          await motor.enviarPlantillaComercial(idAg(req), lead.id, d.plantilla, u.nombre);
+        } catch (e) {
+          return res.status(201).json({ leadId: lead.id, aviso: `Contacto creado, pero no se ha podido escribirle: ${(e as Error).message}` });
+        }
+      }
+      res.status(201).json({ leadId: lead.id });
     }),
   );
   ag.delete(

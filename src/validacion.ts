@@ -43,7 +43,25 @@ export const esquemaConfig = z.object({
     })
     .optional(),
   crmWebhookUrl: z.string().url().startsWith("https://").optional().or(z.literal("")),
+  respuestasRapidas: z.array(z.object({ titulo: z.string().min(1).max(60), texto: z.string().min(1).max(2000) })).max(30).optional(),
 });
+
+/** Un campo de formulario vacío cuenta como no puesto. */
+const opcional = <T extends z.ZodTypeAny>(esquema: T) =>
+  z.preprocess((v) => (typeof v === "string" && v.trim() === "" ? undefined : typeof v === "string" ? v.trim() : v), esquema.optional());
+
+/** Contacto apuntado a mano (llamada, visita a la oficina...). */
+export const esquemaNuevoLead = z
+  .object({
+    nombre: z.string().trim().min(1, "Pon el nombre").max(120),
+    telefono: opcional(z.string().max(40).refine((t) => t.replace(/\D/g, "").length >= 6, "El teléfono no parece válido")),
+    email: opcional(z.string().email("El email no es válido").max(200)),
+    inmuebleRef: opcional(z.string().max(30)),
+    comercialId: opcional(z.string().max(60)),
+    nota: opcional(z.string().max(2000)),
+    plantilla: opcional(z.string().max(100)),
+  })
+  .refine((d) => d.telefono || d.email, "Pon al menos un teléfono o un email");
 
 export const esquemaInmueble = z.object({
   ref: z.string().min(1).max(30).regex(/^[A-Za-z0-9._-]+$/),

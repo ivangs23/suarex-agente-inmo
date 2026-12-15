@@ -40,6 +40,8 @@ export interface AgenciaConfig {
   asignacion?: { cliente: "primero" | "piso"; reparto: "turnos" | "zona" };
   /** Meses que se guardan los contactos desde su último mensaje (12 por defecto). */
   conservacionMeses?: number;
+  /** Textos guardados que el equipo inserta al escribir a un cliente (documentación, dirección...). */
+  respuestasRapidas?: { titulo: string; texto: string }[];
   /** Opcional: recibe un POST JSON por cada visita, aviso y mensaje (Zapier, Make, n8n o el CRM). */
   crmWebhookUrl?: string;
 }
