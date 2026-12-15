@@ -87,6 +87,19 @@ export const esquemaFicha = z
     return limpia as typeof f;
   });
 
+export const esquemaPrivado = z
+  .object({
+    propietario: textoFicha(120),
+    telefono: textoFicha(40),
+    email: textoFicha(200),
+    captacion: textoFicha(60),
+    alta: textoFicha(20),
+    llaves: textoFicha(150),
+    notas: textoFicha(1000),
+  })
+  .strict()
+  .transform((p) => Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined)) as typeof p);
+
 export const esquemaInmueble = z.object({
   ref: z.string().min(1).max(30).regex(/^[A-Za-z0-9._-]+$/),
   titulo: z.string().min(1).max(200),
@@ -104,6 +117,7 @@ export const esquemaInmueble = z.object({
   condiciones: z.string().max(500).optional(),
   descripcion: z.string().max(4000).optional(),
   ficha: esquemaFicha.optional(),
+  privado: esquemaPrivado.optional(),
   estado: z.enum(ESTADOS_INMUEBLE),
   comercial: z.string(),
   url: z.string().max(500).url().startsWith("http").optional().or(z.literal("").transform(() => undefined)),

@@ -99,6 +99,20 @@ export interface FichaInmueble {
   cerca?: string[];
 }
 
+/** Datos internos del inmueble: solo los ve el equipo en el panel, nunca el asistente ni los clientes. */
+export interface PrivadoInmueble {
+  propietario?: string;
+  telefono?: string;
+  email?: string;
+  /** Cómo llegó a la agencia: boca a boca, web, oficina, portal… */
+  captacion?: string;
+  /** Fecha de alta en la agencia, como venga («04/03/2024») */
+  alta?: string;
+  /** Dónde están las llaves o quién las tiene */
+  llaves?: string;
+  notas?: string;
+}
+
 export interface Inmueble {
   ref: string;
   titulo: string;
@@ -117,6 +131,8 @@ export interface Inmueble {
   /** Texto del anuncio: lo que contaría el comercial del inmueble */
   descripcion?: string;
   ficha?: FichaInmueble;
+  /** Solo para el equipo (propietario, captación, llaves) */
+  privado?: PrivadoInmueble;
   estado: EstadoInmueble;
   /** Cambios de precio, del más antiguo al último (lo lleva el servidor al guardar) */
   historialPrecios?: { precio: number; fecha: string }[];

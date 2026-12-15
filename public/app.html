@@ -454,6 +454,16 @@
       <label>Cerca hay (separado por comas)</label><input name="f_cerca" placeholder="Colegios, parque, supermercado" />
       <datalist id="lista-conservacion"><option value="A estrenar"><option value="Buen estado"><option value="Reformado"><option value="Para reformar"></datalist>
     </details>
+    <details class="ficha-inmueble privado-inmueble"><summary>Solo para el equipo <small class="modo">propietario, captación y llaves: el asistente no lo ve</small></summary>
+      <label>Propietario</label><input name="p_propietario" maxlength="120" autocomplete="off" />
+      <label>Teléfono del propietario</label><input name="p_telefono" maxlength="40" type="tel" autocomplete="off" />
+      <label>Email del propietario</label><input name="p_email" maxlength="200" type="email" autocomplete="off" />
+      <label>Cómo llegó (captación)</label><input name="p_captacion" maxlength="60" list="lista-captacion" />
+      <label>Fecha de alta</label><input name="p_alta" maxlength="20" placeholder="dd/mm/aaaa" />
+      <label>Llaves</label><input name="p_llaves" maxlength="150" placeholder="Ej.: en la oficina, cajón 3" />
+      <label>Notas internas</label><textarea name="p_notas" rows="2" maxlength="1000"></textarea>
+      <datalist id="lista-captacion"><option value="Boca a boca"><option value="Oficina"><option value="Web"><option value="Portal"><option value="Cartel"><option value="Directo"><option value="Captador"><option value="Colaborador"></datalist>
+    </details>
     <label>Estado</label><select name="estado"><option>disponible</option><option>reservado</option><option>vendido</option><option>alquilado</option><option value="retirado">retirado (el propietario lo ha sacado)</option></select>
     <label>Comercial</label><select name="comercial" id="sel-comercial-inmueble"></select>
     <p class="ayuda" id="historial-precio" hidden></p>

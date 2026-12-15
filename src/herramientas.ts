@@ -399,7 +399,8 @@ export async function ejecutar(ctx: Contexto, lead: Lead, nombre: string, entrad
       const i = buscarRef(ctx, e.ref);
       if (!i) throw new Error(`No existe el inmueble ${e.ref}`);
       const c = await comercialDe(ctx, lead, i).catch(() => null);
-      const { comercial: _captador, fotos, url, historialPrecios, ...ficha } = i;
+      // Lo privado (propietario, captación, llaves) no sale nunca hacia el modelo
+      const { comercial: _captador, privado: _privado, fotos, url, historialPrecios, ...ficha } = i;
       const cambio = historialPrecios && historialPrecios.length > 1 ? historialPrecios.slice(-2) : null;
       return JSON.stringify({
         ...ficha,
