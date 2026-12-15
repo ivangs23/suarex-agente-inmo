@@ -77,6 +77,10 @@ export interface Comercial {
   calendario?: { revisado: string | null; error: string | null } | null;
 }
 
+/** «retirado»: el propietario lo ha sacado de la venta o del alquiler (en InmoPC, «baja»). */
+export const ESTADOS_INMUEBLE = ["disponible", "reservado", "vendido", "alquilado", "retirado"] as const;
+export type EstadoInmueble = (typeof ESTADOS_INMUEBLE)[number];
+
 export interface Inmueble {
   ref: string;
   titulo: string;
@@ -94,7 +98,9 @@ export interface Inmueble {
   condiciones?: string;
   /** Texto del anuncio: lo que contaría el comercial del inmueble */
   descripcion?: string;
-  estado: "disponible" | "reservado" | "vendido" | "alquilado";
+  estado: EstadoInmueble;
+  /** Cambios de precio, del más antiguo al último (lo lleva el servidor al guardar) */
+  historialPrecios?: { precio: number; fecha: string }[];
   /** id del comercial responsable */
   comercial: string;
   /** Enlace al anuncio (web de la agencia o portal) */

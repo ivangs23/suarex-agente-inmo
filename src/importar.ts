@@ -90,6 +90,7 @@ function estadoDe(s: string) {
   if (/reserv|senal|arras/.test(n)) return "reservado";
   if (/vendid/.test(n)) return "vendido";
   if (/alquilad/.test(n)) return "alquilado";
+  if (/baja|retirad|fuera/.test(n)) return "retirado";
   return s.trim().toLowerCase();
 }
 

@@ -1,4 +1,4 @@
-import type { Comercial } from "./tipos.js";
+import type { Comercial, EstadoInmueble } from "./tipos.js";
 import { esquemaInmueble } from "./validacion.js";
 import { numeroEs } from "./importar.js";
 
@@ -16,7 +16,7 @@ import { numeroEs } from "./importar.js";
  */
 
 export const HOST_FOTOS_INMOPC = "storage.inmovirtual.es";
-const MAX_FOTOS = 12;
+const MAX_FOTOS = 24;
 
 export interface InmuebleInmopc {
   ref: string; tipo?: string; oper?: string; estado?: string; precio?: string; zona?: string; pob?: string;
@@ -51,8 +51,9 @@ const n = (s?: string) => (s ? numeroEs(s) ?? 0 : 0);
 const limpio = (s?: string) => (s ?? "").replace(/\s+/g, " ").trim();
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
 
-function estadoDe(s?: string): "disponible" | "reservado" | "vendido" | "alquilado" {
+function estadoDe(s?: string): EstadoInmueble {
   const t = (s ?? "").toLowerCase();
+  if (/baja|fuera de/.test(t)) return "retirado";
   if (/reserv|pendiente/.test(t)) return "reservado";
   if (/alquilad/.test(t)) return "alquilado";
   if (/vend/.test(t)) return "vendido";

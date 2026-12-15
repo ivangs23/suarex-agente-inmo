@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ESTADOS_INMUEBLE } from "./tipos.js";
 
 const tramo = z.string().regex(/^\d{2}:\d{2}-\d{2}:\d{2}$/, "Formato HH:MM-HH:MM");
 
@@ -80,7 +81,7 @@ export const esquemaInmueble = z.object({
   ibi: z.number().nonnegative().optional(),
   condiciones: z.string().max(500).optional(),
   descripcion: z.string().max(4000).optional(),
-  estado: z.enum(["disponible", "reservado", "vendido", "alquilado"]),
+  estado: z.enum(ESTADOS_INMUEBLE),
   comercial: z.string(),
   url: z.string().max(500).url().startsWith("http").optional().or(z.literal("").transform(() => undefined)),
 });

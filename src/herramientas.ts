@@ -398,10 +398,15 @@ export async function ejecutar(ctx: Contexto, lead: Lead, nombre: string, entrad
       const i = buscarRef(ctx, e.ref);
       if (!i) throw new Error(`No existe el inmueble ${e.ref}`);
       const c = await comercialDe(ctx, lead, i).catch(() => null);
-      const { comercial: _captador, fotos, url, ...ficha } = i;
+      const { comercial: _captador, fotos, url, historialPrecios, ...ficha } = i;
+      const cambio = historialPrecios && historialPrecios.length > 1 ? historialPrecios.slice(-2) : null;
       return JSON.stringify({
         ...ficha,
+        ...(i.estado === "retirado" ? { aviso: "El propietario lo ha retirado: ya no está a la venta ni en alquiler. Ofrece alternativas parecidas." } : {}),
         precio_texto: formatoPrecio(i),
+        ...(cambio && cambio[0].precio !== cambio[1].precio
+          ? { cambio_de_precio: `${cambio[1].precio < cambio[0].precio ? "Ha bajado" : "Ha subido"} de ${formatoPrecio({ ...i, precio: cambio[0].precio })} a ${formatoPrecio(i)} el ${cambio[1].fecha.slice(0, 10)}` }
+          : {}),
         comercial: c?.nombre ?? "un comercial de la agencia",
         fotos: fotos?.length ? `${fotos.length} fotos: envíalas con enviar_fotos si las pide` : "sin fotos cargadas",
         ...(url ? { anuncio: url } : {}),

@@ -8,7 +8,7 @@ import { z } from "zod";
 import { conConsumo, type LlamadaModelo } from "./agente.js";
 import type { Db } from "./db/index.js";
 import type { Repo } from "./repo.js";
-import type { Agencia, Comercial, Inmueble, Lead, Usuario } from "./tipos.js";
+import { ESTADOS_INMUEBLE, type Agencia, type Comercial, type Inmueble, type Lead, type Usuario } from "./tipos.js";
 import { entorno } from "./config.js";
 import { construirResumen } from "./resumen.js";
 import { fechaLocal, legible, sumarDias } from "./tiempo.js";
@@ -42,7 +42,6 @@ export interface ContextoInterno {
   devolverAlAsistente: (leadId: string) => Promise<void>;
 }
 
-const ESTADOS_INMUEBLE = ["disponible", "reservado", "vendido", "alquilado"] as const;
 
 export const herramientasInternas: Tool[] = [
   {
@@ -84,7 +83,7 @@ export const herramientasInternas: Tool[] = [
   },
   {
     name: "cambiar_estado_inmueble",
-    description: "Cambia el estado de un piso (disponible, reservado, vendido o alquilado). Solo administradores. Hazlo solo si la persona lo pide.",
+    description: "Cambia el estado de un piso (disponible, reservado, vendido, alquilado o retirado). Solo administradores. Hazlo solo si la persona lo pide.",
     input_schema: {
       type: "object",
       properties: { ref: { type: "string" }, estado: { type: "string", enum: [...ESTADOS_INMUEBLE] } },
