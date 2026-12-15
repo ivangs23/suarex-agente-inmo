@@ -65,6 +65,17 @@
         <h2>Contactos</h2>
         <button type="button" class="primario pequeno" id="btn-nuevo-lead" title="Apunta a alguien que ha llamado o ha venido a la oficina">+ Nuevo</button>
       </div>
+      <div class="lista-filtros">
+        <input type="search" id="buscar-leads" placeholder="Buscar nombre, teléfono, email o piso" aria-label="Buscar contactos" />
+        <select id="filtro-leads" aria-label="Filtrar contactos">
+          <option value="">Todos</option>
+          <option value="esperando">Esperan respuesta</option>
+          <option value="humano">Los lleva una persona</option>
+          <option value="caliente">Calientes</option>
+          <option value="visita">Con visita</option>
+          <option value="baja">Bajas</option>
+        </select>
+      </div>
       <label class="solo-mios" id="solo-mios-fila" hidden><input type="checkbox" id="solo-mios" /> Solo mis contactos</label>
       <div class="scroll" id="leads"></div>
     </section>
@@ -219,6 +230,17 @@
   </div>
 
   <div class="vista" id="v-configuracion" hidden>
+    <div class="contenedor contenedor-prueba">
+      <div class="tarjeta" id="prueba-asistente">
+        <div class="fila-botones" style="justify-content:space-between;margin:0 0 4px"><h3>Prueba el asistente</h3><button type="button" id="prueba-reiniciar">Empezar de nuevo</button></div>
+        <p class="ayuda">Escríbele como si fueras un cliente. Usa vuestra cartera, horarios y reglas, pero no envía nada a nadie, no agenda visitas ni avisa al equipo, y esta conversación no sale en Conversaciones.</p>
+        <div id="prueba-mensajes" aria-live="polite"></div>
+        <form id="prueba-form" class="prueba-form">
+          <input id="prueba-texto" autocomplete="off" maxlength="2000" placeholder="Por ejemplo: Hola, ¿tenéis algún piso de 3 habitaciones para alquilar?" />
+          <button class="primario" id="prueba-enviar">Enviar</button>
+        </form>
+      </div>
+    </div>
     <form class="contenedor" id="form-config">
       <div class="tarjeta"><h3>Agencia</h3><div class="rejilla">
         <div class="campo"><label>Nombre</label><input name="nombre" required /></div>

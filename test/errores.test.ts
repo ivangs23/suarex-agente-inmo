@@ -137,8 +137,9 @@ test("WhatsApp no entregado: se marca en el chat y se avisa al comercial", async
   // Un estado de otro mensaje o ya entregado no cambia nada
   await webhookWhatsApp(t, { statuses: [{ id: "wamid.otro", status: "delivered", recipient_id: "34655000111" }] });
 
-  const { json } = await t.pedir("GET", t.A + "/estado");
-  const respuesta = json.leads[0].mensajes.find((m: any) => m.de === "agente");
+  const { json: estado } = await t.pedir("GET", t.A + "/estado");
+  const { json } = await t.pedir("GET", `${t.A}/leads/${estado.leads[0].id}`);
+  const respuesta = json.mensajes.find((m: any) => m.de === "agente");
   assert.equal(respuesta.error, "El número no tiene WhatsApp");
   const avisos = (await t.repo.avisos()).filter((a) => /no ha entregado/.test(a.texto));
   assert.equal(avisos.length, 1);

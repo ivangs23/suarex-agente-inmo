@@ -769,3 +769,16 @@ button.pequeno, select.pequeno { font-size: 12.5px; padding: 5px 11px; }
   .fila-plantilla select { flex: 1 1 100%; }
 }
 .opinion-visita { margin-top: 6px; font-size: 13px; padding: 6px 8px; border-radius: 8px; background: rgba(47, 138, 115, .07); }
+.lista-filtros { display: flex; gap: 6px; padding: 0 14px 8px 18px; }
+.lista-filtros input { flex: 1; min-width: 0; font: inherit; font-size: 13px; border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; background: #fff; }
+.lista-filtros select { font: inherit; font-size: 12.5px; border: 1px solid var(--line); border-radius: 999px; padding: 5px 8px; background: #fff; max-width: 46%; }
+.lista-separador { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); padding: 12px 18px 4px; }
+
+/* ---------- Chat de prueba (Configuración) ---------- */
+.contenedor-prueba { padding-bottom: 0; }
+#prueba-mensajes { display: flex; flex-direction: column; gap: 8px; max-height: 380px; overflow-y: auto; padding: 12px; margin: 10px 0; border-radius: 14px; background: rgba(15, 44, 38, .04); min-height: 80px; }
+#prueba-mensajes:empty::before { content: "Aún no has escrito nada."; color: var(--muted); font-size: 13px; margin: auto; }
+#prueba-mensajes .msg { padding-bottom: 9px; }
+#prueba-mensajes .msg.pensando { opacity: .7; font-style: italic; }
+.prueba-form { display: flex; gap: 8px; }
+.prueba-form input { flex: 1; min-width: 0; }

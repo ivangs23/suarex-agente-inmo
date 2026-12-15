@@ -313,3 +313,19 @@ create index if not exists archivos_lead_lead on archivos_lead(lead_id);
 alter table visitas add column if not exists opinion_pedida_en timestamptz;
 alter table visitas add column if not exists opinion text;
 alter table visitas add column if not exists interes text;
+
+-- Contacto del chat de prueba del asistente (Configuración): no sale en listas ni se le escribe
+alter table leads add column if not exists prueba boolean not null default false;
+
+-- Consumo del modelo por agencia, mes y modelo (panel de SuarEx)
+create table if not exists consumo_ia (
+  agencia_id uuid not null references agencias(id) on delete cascade,
+  mes text not null, -- AAAA-MM
+  modelo text not null,
+  llamadas integer not null default 0,
+  entrada bigint not null default 0,
+  salida bigint not null default 0,
+  cache_lectura bigint not null default 0,
+  cache_escritura bigint not null default 0,
+  primary key (agencia_id, mes, modelo)
+);

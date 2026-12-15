@@ -806,6 +806,43 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
     });
   }
 
+  // ---------- Chat de prueba ----------
+
+  /** Mensajes del chat de prueba de esta persona (vacío si aún no lo ha usado). */
+  async chatDePrueba(agenciaId: string, usuarioId: string) {
+    const lead = await this.repo(agenciaId).leadDePrueba(usuarioId);
+    return lead?.mensajes.filter((m) => m.de === "lead" || m.de === "agente") ?? [];
+  }
+
+  /**
+   * Habla con el asistente como si fuera un cliente. Usa la cartera, el horario y las reglas
+   * reales, pero no envía nada por ningún canal, no agenda ni avisa a nadie, y el contacto
+   * de prueba no aparece en Conversaciones ni en las métricas.
+   */
+  async probar(agenciaId: string, usuarioId: string, texto: string): Promise<string | null> {
+    const ctx = await this.contexto(agenciaId);
+    let lead = await ctx.repo.leadDePrueba(usuarioId);
+    if (!lead) lead = await ctx.repo.crearLead({ canal: "whatsapp", origen: `prueba:${usuarioId}`, prueba: true });
+    const id = lead.id;
+    return this.encolar(id, async () => {
+      // Sin envíos reales: ni fotos por WhatsApp ni avisos al CRM
+      const ctxPrueba: Ctx = { ...ctx, enviarFotos: undefined, alNotificar: () => {} };
+      await ctx.repo.anadirMensaje(id, { de: "lead", canal: "whatsapp", texto });
+      const agente = new Agente(ctxPrueba, this.llamar);
+      const r = await agente.turno(id, `${agente.cabecera("whatsapp")}\n${texto}`);
+      const respuesta = r.rechazado ? "(El asistente no ha querido responder a esto; con un cliente real pasaría la conversación a una persona.)" : r.texto;
+      if (respuesta) await ctx.repo.anadirMensaje(id, { de: "agente", canal: "whatsapp", texto: respuesta });
+      return respuesta;
+    });
+  }
+
+  /** Empieza el chat de prueba desde cero. */
+  async reiniciarPrueba(agenciaId: string, usuarioId: string) {
+    const repo = this.repo(agenciaId);
+    const lead = await repo.leadDePrueba(usuarioId);
+    if (lead) await repo.borrarLead(lead.id);
+  }
+
   /** Borrador de respuesta para que el comercial lo revise antes de enviarlo. No envía nada. */
   async sugerirRespuesta(agenciaId: string, leadId: string, quien: string) {
     const ctx = await this.contexto(agenciaId);

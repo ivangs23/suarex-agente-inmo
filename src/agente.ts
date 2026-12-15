@@ -25,14 +25,26 @@ export interface ResultadoTurno {
 
 const MAX_VUELTAS = 8;
 
+/** Envuelve la llamada al modelo para apuntar los tokens que gasta cada agencia (sin frenar nunca la respuesta). */
+export function conConsumo(llamar: LlamadaModelo, repo: { registrarConsumo(modelo: string, u: Beta["usage"] | undefined): Promise<void> }): LlamadaModelo {
+  return async (params) => {
+    const resp = await llamar(params);
+    await repo.registrarConsumo(resp.model ?? String(params.model), resp.usage).catch((e) => console.error("[consumo]", (e as Error).message));
+    return resp;
+  };
+}
+
 /** Atiende los turnos de una agencia. Se crea con el contexto fresco de cada agencia. */
 export class Agente {
   private sistema: string;
 
+  private llamar: LlamadaModelo;
+
   constructor(
     private ctx: Contexto,
-    private llamar: LlamadaModelo,
+    llamar: LlamadaModelo,
   ) {
+    this.llamar = conConsumo(llamar, ctx.repo);
     this.sistema = promptSistema(ctx.agencia, ctx.comerciales.filter((c) => c.activo), ctx.inmuebles);
   }
 
