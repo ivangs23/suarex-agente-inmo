@@ -72,6 +72,9 @@ test("asistente interno: el equipo vincula su Telegram, consulta, prepara y env�
   const peticion = t.modelo.peticiones.at(-1)!;
   assert.match(JSON.stringify(peticion.messages), /No hay visitas agendadas/);
   assert.match(String((peticion.system as any)[0].text), /asistente interno de Inmobiliaria Brisa/);
+  // La fecha va con el año: sin él, el modelo buscaba visitas en el año equivocado
+  assert.match(String((peticion.system as any)[0].text), /fecha 2026-12-14/);
+  assert.match(String((peticion.system as any)[0].text), /- mañana: 2026-12-15/);
 
   // Prepara un borrador: no se envía nada al cliente todavía
   guion.push([{ herramienta: { nombre: "preparar_mensaje", entrada: { contacto_id: leadId, texto: "Hola Ana, te llamo esta tarde." } } }], [{ texto: "¿Lo envío?" }]);
