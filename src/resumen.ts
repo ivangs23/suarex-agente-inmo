@@ -1,7 +1,7 @@
 // Resumen diario para la agencia: qué ha entrado, qué visitas hay hoy y qué está pendiente.
 // Texto fijo, sin modelo: no gasta y no se inventa nada.
 
-import type { Agencia, Comercial, Inmueble, Lead, Visita } from "./tipos.js";
+import type { Agencia, Comercial, Inmueble, Lead, Visita, Solicitud } from "./tipos.js";
 import { fechaLocal, legible, sumarDias } from "./tiempo.js";
 
 const CANAL: Record<string, string> = { whatsapp: "WhatsApp", email: "email", telegram: "Telegram" };
@@ -27,6 +27,8 @@ export interface DatosResumen {
   comerciales: Comercial[];
   ahora: Date;
   urlPanel: string;
+  /** Quejas y peticiones de privacidad sin resolver. */
+  solicitudes?: Solicitud[];
 }
 
 const hora = (d: Date, zona: string) =>
@@ -93,6 +95,17 @@ export function construirResumen(d: DatosResumen): { asunto: string; texto: stri
   }
   L.push(`Próximos 7 días: ${proximas.length} visita${proximas.length === 1 ? "" : "s"} más.`, "");
 
+  const pendientes = (d.solicitudes ?? []).filter((s) => s.estado === "abierta");
+  if (pendientes.length) {
+    L.push(`QUEJAS Y PRIVACIDAD SIN RESOLVER: ${pendientes.length}`);
+    for (const s of pendientes.slice(0, 10)) {
+      const dias = s.plazo ? Math.round((Date.parse(s.plazo) - Date.parse(hoy)) / 86_400_000) : null;
+      const plazo = dias === null ? "" : dias < 0 ? ` · ¡PLAZO VENCIDO hace ${-dias} día${dias === -1 ? "" : "s"}!` : ` · quedan ${dias} día${dias === 1 ? "" : "s"} de plazo`;
+      L.push(`- ${s.tipo === "queja" ? `Queja (${s.categoria})` : `Privacidad (${s.categoria})`} · ${s.cliente ?? "un contacto"}${plazo}`);
+    }
+    L.push("");
+  }
+
   L.push(`TE NECESITAN: ${teNecesitan.length}`);
   for (const l of teNecesitan.slice(0, 10)) L.push(`- ${quien(l)}${l.inmuebleRef ? ` · ${l.inmuebleRef}` : ""}`);
   if (sinRespuesta.length) {
@@ -114,11 +127,12 @@ export function construirResumen(d: DatosResumen): { asunto: string; texto: stri
 
   L.push(`Abrir el panel: ${d.urlPanel}`);
 
-  const hayNovedades = nuevos.length > 0 || deHoy.length > 0 || teNecesitan.length > 0 || sinRespuesta.length > 0;
+  const hayNovedades = nuevos.length > 0 || deHoy.length > 0 || teNecesitan.length > 0 || sinRespuesta.length > 0 || pendientes.length > 0;
   const partes = [
     `${nuevos.length} nuevo${nuevos.length === 1 ? "" : "s"}`,
     `${deHoy.length} visita${deHoy.length === 1 ? "" : "s"} hoy`,
     teNecesitan.length ? `${teNecesitan.length} te necesita${teNecesitan.length === 1 ? "" : "n"}` : "",
+    pendientes.length ? `${pendientes.length} queja${pendientes.length === 1 ? "" : "s"} o petición${pendientes.length === 1 ? "" : "es"} pendiente${pendientes.length === 1 ? "" : "s"}` : "",
   ].filter(Boolean);
   return { asunto: `Resumen del día: ${partes.join(", ")}`, texto: L.join("\n"), hayNovedades };
 }

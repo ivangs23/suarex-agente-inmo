@@ -2,7 +2,7 @@ import { cifrar, descifrar } from "./cifrado.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type { Db } from "./db/index.js";
-import type { Aviso, Comercial, HistorialModelo, Inmueble, Lead, MensajeVisible, Operacion, Visita } from "./tipos.js";
+import type { Aviso, Comercial, HistorialModelo, Inmueble, Lead, MensajeVisible, Operacion, Visita, Solicitud } from "./tipos.js";
 
 /** Avisa de cambios para refrescar los paneles en vivo (SSE). */
 export const bus = new EventEmitter();
@@ -411,6 +411,50 @@ export class Repo {
     this.avisar("aviso");
     this.alAviso?.(aviso);
     return aviso;
+  }
+
+  // ----- Quejas y privacidad -----
+
+  async crearSolicitud(s: Omit<Solicitud, "id" | "estado" | "nota" | "creadaEn" | "resueltaEn">): Promise<Solicitud> {
+    const id = randomUUID();
+    await this.db.query(
+      `insert into solicitudes (id, agencia_id, lead_id, cliente, tipo, categoria, texto, sobre_comercial_id, plazo, creada_en)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+      [id, this.agenciaId, s.leadId, s.cliente, s.tipo, s.categoria, s.texto, s.sobreComercialId, s.plazo, this.ahora()],
+    );
+    this.avisar("aviso");
+    return (await this.solicitudes()).find((x) => x.id === id)!;
+  }
+
+  async solicitudes(soloAbiertas = false): Promise<Solicitud[]> {
+    const filas = await this.db.query(
+      `select *, plazo::text as plazo_txt from solicitudes where agencia_id = $1 ${soloAbiertas ? "and estado = 'abierta'" : ""}
+       order by case when estado = 'abierta' then 0 else 1 end, coalesce(plazo, (creada_en + interval '1 year')::date), creada_en desc limit 300`,
+      [this.agenciaId],
+    );
+    return filas.map((f) => ({
+      id: f.id,
+      leadId: f.lead_id ?? null,
+      cliente: f.cliente ?? null,
+      tipo: f.tipo,
+      categoria: f.categoria,
+      texto: f.texto,
+      sobreComercialId: f.sobre_comercial_id ?? null,
+      estado: f.estado,
+      plazo: f.plazo_txt ?? null,
+      nota: f.nota ?? null,
+      creadaEn: new Date(f.creada_en).toISOString(),
+      resueltaEn: f.resuelta_en ? new Date(f.resuelta_en).toISOString() : null,
+    }));
+  }
+
+  async cambiarSolicitud(id: string, estado: "abierta" | "resuelta", nota: string | null) {
+    const r = await this.db.query(
+      "update solicitudes set estado = $3, nota = coalesce($4, nota), resuelta_en = case when $3 = 'resuelta' then $5::timestamptz else null end where agencia_id = $1 and id = $2 returning id",
+      [this.agenciaId, id, estado, nota, this.ahora()],
+    );
+    this.avisar("aviso");
+    return r.length > 0;
   }
 
   /** Borra contactos, conversaciones, visitas y avisos (solo agencias en modo demo). */

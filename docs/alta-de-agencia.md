@@ -114,3 +114,10 @@ Por cada agencia:
 - **SuarEx** las ve todas en `/admin` → «Incidencias» (las que esperan respuesta llevan «te toca»), recibe un email con cada una nueva o cada respuesta de la agencia, y contesta desde ahí. A la agencia le llega la respuesta por email y la ve en «Ayuda». Si la agencia escribe en una resuelta, se reabre.
 - **Automáticas**: si falla el buzón, el calendario de un comercial, el token de WhatsApp o el asistente, la app abre una incidencia (una por problema, sin duplicados) y avisa a SuarEx por email. Cuando vuelve a funcionar se cierra sola.
 - Los clientes finales nunca llegan aquí: sus quejas van a la agencia.
+
+## Quejas y privacidad de los clientes
+
+- Si un cliente se queja (del trato, de una visita, de un comercial, del piso), el asistente la registra con `registrar_queja`: se disculpa sin culpar a nadie, para la conversación y avisa a la **administración** de la agencia (email y Telegram de los administradores), no al comercial, por si la queja es sobre él.
+- Si pide ver, corregir o borrar sus datos, o que no le escriban, la registra con `solicitud_privacidad`, con el **plazo legal de un mes** calculado, y avisa también a la administración.
+- Todo queda en la pestaña **Quejas y privacidad** (solo administradores), con el plazo en rojo si quedan 7 días o menos, y en el resumen diario mientras esté sin resolver. Al marcarla como resuelta se puede dejar una nota de cómo se resolvió.
+- Responder «BAJA» sigue funcionando como antes: deja de escribirle al momento.

@@ -23,6 +23,7 @@
 <nav class="pestanas" id="pestanas">
   <button data-vista="conversaciones" class="activa">Conversaciones</button>
   <button data-vista="inmuebles">Inmuebles</button>
+  <button data-vista="quejas" data-admin id="tab-quejas">Quejas y privacidad</button>
   <button data-vista="equipo" data-admin>Equipo</button>
   <button data-vista="configuracion" data-admin>Configuración</button>
   <button data-vista="integraciones" data-admin>Canales</button>
@@ -64,6 +65,16 @@
       <table><thead><tr><th>Ref.</th><th>Título</th><th>Operación</th><th>Precio</th><th>Zona</th><th>Estado</th><th>Comercial</th><th></th></tr></thead><tbody id="tabla-inmuebles"></tbody></table>
       <p class="ayuda">El asistente solo da datos que estén en la ficha. Lo que no esté, lo deja para el comercial.</p>
       <p class="ayuda">Para cargar la cartera de golpe: en Excel, <i>Guardar como → CSV</i>. Columnas: ref, titulo, operacion, precio, barrio, direccion, m2, habitaciones, banos, planta, extras, comunidad, ibi, condiciones, estado, comercial (nombre o email). Solo son obligatorias ref y precio. Si una referencia ya existe, se actualiza. Descarga la cartera en CSV para tener la plantilla.</p>
+    </div>
+  </div>
+
+  <div class="vista" id="v-quejas" hidden>
+    <div class="contenedor">
+      <div class="tarjeta">
+        <h3>Quejas y peticiones de privacidad de los clientes</h3>
+        <p class="ayuda">Las registra el asistente cuando un cliente se queja o pide ver, corregir o borrar sus datos. Llegan a la administración, no al comercial, y la conversación queda parada hasta que alguien la coja. Las peticiones de privacidad tienen <b>un mes</b> de plazo legal para responder.</p>
+        <table><thead><tr><th>Fecha</th><th>Tipo</th><th>Cliente</th><th>Qué pasa</th><th>Plazo</th><th>Estado</th><th></th></tr></thead><tbody id="tabla-quejas"></tbody></table>
+      </div>
     </div>
   </div>
 

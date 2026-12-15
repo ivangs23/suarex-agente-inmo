@@ -46,6 +46,16 @@ export function diaSemana(ymd: string): string {
   return DIAS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
 }
 
+/** AAAA-MM-DD + n meses (si el día no existe en ese mes, el último día del mes). */
+export function sumarMeses(ymd: string, n: number): string {
+  const [y, m, d] = ymd.split("-").map(Number);
+  const total = y * 12 + (m - 1) + n;
+  const ny = Math.floor(total / 12);
+  const nm = (total % 12) + 1;
+  const ultimo = new Date(Date.UTC(ny, nm, 0)).getUTCDate();
+  return `${ny}-${String(nm).padStart(2, "0")}-${String(Math.min(d, ultimo)).padStart(2, "0")}`;
+}
+
 export function sumarDias(ymd: string, n: number): string {
   const [y, m, d] = ymd.split("-").map(Number);
   const f = new Date(Date.UTC(y, m - 1, d + n));

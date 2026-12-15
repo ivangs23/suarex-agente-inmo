@@ -106,6 +106,8 @@ const cargar = seguro(async () => {
   pintar();
   if (vista === "inmuebles") pintarInmuebles();
   if (vista === "equipo") pintarEquipo();
+  if (vista === "quejas") pintarQuejas();
+  else if (esAdmin()) contarQuejas();
 });
 
 $("#quien").addEventListener("click", () => {
@@ -174,6 +176,7 @@ function mostrarVista(v) {
   $$(".vista").forEach((el) => (el.hidden = el.id !== `v-${v}`));
   if (v === "inmuebles") pintarInmuebles();
   if (v === "equipo") pintarEquipo();
+  if (v === "quejas") pintarQuejas();
   if (v === "configuracion") cargarConfig();
   if (v === "integraciones") cargarIntegraciones();
 }
@@ -222,7 +225,7 @@ function pintar() {
   }).join("") : `<div class="vacio">Sin visitas agendadas.</div>`;
 
   $("#avisos").innerHTML = avisos.length ? avisos.map((a) => {
-    const tipo = { resumen: "Resumen", visita: "Visita", humano: "Requiere persona", captacion: "Captación: propietario" }[a.tipo];
+    const tipo = { resumen: "Resumen", visita: "Visita", humano: "Requiere persona", captacion: "Captación: propietario", queja: "Queja de un cliente", privacidad: "Petición de privacidad" }[a.tipo];
     const c = nombreComercial(a.comercialId);
     return `<div class="aviso ${a.urgencia}"><div class="tipo">${tipo}${c ? " · para " + esc(c) : ""} · ${fmtHora(a.en)}</div>${esc(a.texto)}</div>`;
   }).join("") : `<div class="vacio">Aquí llegan los avisos al comercial.</div>`;
@@ -871,4 +874,53 @@ $("#ayuda-responder").addEventListener("submit", seguro(async (e) => {
   const id = $("#ayuda-detalle").dataset.id;
   await A(`/incidencias/${id}/mensajes`, "POST", { texto: e.target.elements.texto.value.trim() });
   await verIncidencia(id);
+}));
+
+// ---------- Quejas y privacidad ----------
+
+const CAT_QUEJA = { trato: "trato", visita: "visita", inmueble: "inmueble", otro: "otro" };
+const DERECHO = { acceso: "ver sus datos", rectificacion: "corregir sus datos", supresion: "borrar sus datos", oposicion: "que no le escribáis", limitacion: "limitar el uso", portabilidad: "llevarse sus datos" };
+const hoyYmd = () => new Date().toISOString().slice(0, 10);
+function marcarPestanaQuejas(lista) {
+  const n = lista.filter((s) => s.estado === "abierta").length;
+  $("#tab-quejas").textContent = n ? `Quejas y privacidad (${n})` : "Quejas y privacidad";
+}
+async function contarQuejas() {
+  const lista = await A("/solicitudes").catch(() => null);
+  if (lista) marcarPestanaQuejas(lista);
+}
+async function pintarQuejas() {
+  if (!esAdmin()) return;
+  const lista = await A("/solicitudes");
+  marcarPestanaQuejas(lista);
+  const com = (id) => estado?.comerciales.find((c) => c.id === id)?.nombre;
+  $("#tabla-quejas").innerHTML = lista.length ? lista.map((s) => {
+    const dias = s.plazo ? Math.round((Date.parse(s.plazo) - Date.parse(hoyYmd())) / 86_400_000) : null;
+    const plazo = !s.plazo ? "—" : s.estado === "resuelta" ? s.plazo.split("-").reverse().join("/")
+      : dias < 0 ? `<span class="error">Vencido hace ${-dias} d</span>` : `<span class="${dias <= 7 ? "error" : ""}">${s.plazo.split("-").reverse().join("/")} (${dias} d)</span>`;
+    const tipo = s.tipo === "queja" ? `Queja · ${CAT_QUEJA[s.categoria] ?? s.categoria}${s.sobreComercialId ? ` · sobre ${esc(com(s.sobreComercialId) ?? "su comercial")}` : ""}` : `Privacidad · ${DERECHO[s.categoria] ?? s.categoria}`;
+    return `<tr><td>${new Date(s.creadaEn).toLocaleDateString("es-ES")}</td><td>${tipo}</td>
+      <td>${s.leadId ? `<a href="#" data-ir-lead="${s.leadId}">${esc(s.cliente ?? "Contacto")}</a>` : esc(s.cliente ?? "(borrado)")}</td>
+      <td>${esc(s.texto)}${s.nota ? `<br><span class="ayuda">Nota: ${esc(s.nota)}</span>` : ""}</td><td>${plazo}</td>
+      <td>${s.estado === "abierta" ? "Pendiente" : "Resuelta"}</td>
+      <td>${s.estado === "abierta" ? `<button data-resolver="${s.id}">Marcar resuelta</button>` : `<button data-reabrir="${s.id}">Reabrir</button>`}</td></tr>`;
+  }).join("") : `<tr><td colspan="7" class="vacio">Ninguna queja ni petición de privacidad.</td></tr>`;
+}
+$("#tabla-quejas").addEventListener("click", seguro(async (e) => {
+  const lead = e.target.dataset.irLead;
+  if (lead) {
+    e.preventDefault();
+    actual = lead;
+    mostrarVista("conversaciones");
+    pintar();
+    return;
+  }
+  const r = e.target.dataset.resolver;
+  if (r) {
+    const nota = prompt("¿Cómo se ha resuelto? (queda anotado; opcional)") ?? "";
+    await A(`/solicitudes/${r}`, "PUT", { estado: "resuelta", nota });
+  }
+  const ab = e.target.dataset.reabrir;
+  if (ab) await A(`/solicitudes/${ab}`, "PUT", { estado: "abierta" });
+  if (r || ab) await pintarQuejas();
 }));

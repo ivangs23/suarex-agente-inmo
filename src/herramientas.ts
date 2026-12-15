@@ -1,3 +1,4 @@
+import { fechaLocal, sumarMeses } from "./tiempo.js";
 import { z } from "zod";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { Agencia, Comercial, Inmueble, Lead } from "./tipos.js";
@@ -111,6 +112,35 @@ export const definiciones: Tool[] = [
     },
   },
   {
+    name: "registrar_queja",
+    description:
+      "Registra una queja o reclamación del contacto (por el trato recibido, una visita, un comercial, el estado del inmueble…) y la pasa a la responsable de la agencia, no al comercial. Detiene las respuestas automáticas para este contacto. Úsala en vez de pasar_a_humano cuando haya queja.",
+    input_schema: {
+      type: "object",
+      properties: {
+        categoria: { type: "string", enum: ["trato", "visita", "inmueble", "otro"] },
+        resumen: { type: "string", description: "Qué ha pasado, en 2 o 3 frases y con las palabras del contacto" },
+        sobre_su_comercial: { type: "boolean", description: "true si la queja es sobre el comercial que le atiende" },
+      },
+      required: ["categoria", "resumen"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "solicitud_privacidad",
+    description:
+      "Registra que el contacto quiere ejercer sus derechos de protección de datos: ver qué datos tenéis (acceso), corregirlos (rectificacion), borrarlos (supresion), que no se usen para escribirle (oposicion), limitar su uso (limitacion) o llevárselos (portabilidad). La agencia tiene un mes para responder. Detiene las respuestas automáticas.",
+    input_schema: {
+      type: "object",
+      properties: {
+        derecho: { type: "string", enum: ["acceso", "rectificacion", "supresion", "oposicion", "limitacion", "portabilidad"] },
+        detalle: { type: "string", description: "Lo que pide, con sus palabras" },
+      },
+      required: ["derecho", "detalle"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "pasar_a_humano",
     description:
       "Pasa la conversación a una persona de la agencia y detiene las respuestas automáticas para este contacto.",
@@ -151,6 +181,8 @@ const esquemas = {
   ver_huecos_visita: z.object({ ref: z.string(), desde_fecha: z.string().optional() }),
   agendar_visita: z.object({ ref: z.string(), inicio: z.string() }),
   avisar_comercial: z.object({ resumen: z.string(), urgencia: z.enum(["normal", "alta"]) }),
+  registrar_queja: z.object({ categoria: z.enum(["trato", "visita", "inmueble", "otro"]), resumen: z.string(), sobre_su_comercial: z.boolean().optional() }),
+  solicitud_privacidad: z.object({ derecho: z.enum(["acceso", "rectificacion", "supresion", "oposicion", "limitacion", "portabilidad"]), detalle: z.string() }),
   pasar_a_humano: z.object({ motivo: z.string(), resumen: z.string(), es_propietario: z.boolean().optional() }),
 };
 
@@ -269,6 +301,59 @@ export async function ejecutar(ctx: Contexto, lead: Lead, nombre: string, entrad
       const aviso = await ctx.repo.crearAviso({ comercialId, leadId: lead.id, tipo: "resumen", urgencia: e.urgencia, texto: e.resumen });
       ctx.alNotificar?.("aviso", { aviso, lead });
       return JSON.stringify({ ok: true });
+    }
+    case "registrar_queja": {
+      const sobre = e.sobre_su_comercial ? lead.comercialId ?? null : null;
+      await ctx.repo.crearSolicitud({
+        leadId: lead.id,
+        cliente: lead.nombre || lead.telefono || lead.email || null,
+        tipo: "queja",
+        categoria: e.categoria,
+        texto: e.resumen,
+        sobreComercialId: sobre,
+        plazo: null,
+      });
+      const actualizado = await ctx.repo.actualizarLead(lead.id, { estado: "humano" });
+      const nombreCom = sobre ? ctx.comerciales.find((c) => c.id === sobre)?.nombre : undefined;
+      // comercialId null: el aviso va a la administración de la agencia, no al comercial
+      const aviso = await ctx.repo.crearAviso({
+        comercialId: null,
+        leadId: lead.id,
+        tipo: "queja",
+        urgencia: "alta",
+        texto: `Queja (${e.categoria})${nombreCom ? ` sobre ${nombreCom}` : ""}: ${e.resumen}`,
+      });
+      ctx.alNotificar?.("humano", { aviso, lead: actualizado });
+      return JSON.stringify({
+        ok: true,
+        nota: "Registrada y enviada a la responsable de la agencia. Discúlpate por la experiencia sin culpar a nadie ni prometer nada concreto, dile que la responsable le contactará personalmente y no sigas la conversación.",
+      });
+    }
+    case "solicitud_privacidad": {
+      const zona = ctx.agencia.config.horarioVisitas.zonaHoraria;
+      const plazo = sumarMeses(fechaLocal(ctx.ahora(), zona), 1);
+      await ctx.repo.crearSolicitud({
+        leadId: lead.id,
+        cliente: lead.nombre || lead.telefono || lead.email || null,
+        tipo: "privacidad",
+        categoria: e.derecho,
+        texto: e.detalle,
+        sobreComercialId: null,
+        plazo,
+      });
+      const actualizado = await ctx.repo.actualizarLead(lead.id, { estado: "humano" });
+      const aviso = await ctx.repo.crearAviso({
+        comercialId: null,
+        leadId: lead.id,
+        tipo: "privacidad",
+        urgencia: "alta",
+        texto: `Petición de privacidad (${e.derecho}): ${e.detalle}. Hay que responder antes del ${plazo.split("-").reverse().join("/")}.`,
+      });
+      ctx.alNotificar?.("humano", { aviso, lead: actualizado });
+      return JSON.stringify({
+        ok: true,
+        nota: "Registrada. Dile que la agencia ha recibido su petición y le responderá en un plazo máximo de un mes, y que no le escribiréis más por este canal mientras tanto. No sigas la conversación.",
+      });
     }
     case "pasar_a_humano": {
       const actualizado = await ctx.repo.actualizarLead(lead.id, { estado: "humano" });
