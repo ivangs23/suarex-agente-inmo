@@ -329,3 +329,6 @@ create table if not exists consumo_ia (
   cache_escritura bigint not null default 0,
   primary key (agencia_id, mes, modelo)
 );
+
+-- Búsquedas guardadas de cada contacto (lo que busca: operación, tipo, precio, dormitorios y zonas)
+alter table leads add column if not exists busquedas jsonb not null default '[]';

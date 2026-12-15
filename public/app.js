@@ -460,6 +460,7 @@ function pintarFicha(lead) {
   </dl><div class="fila-botones">${esAdmin() ? `<button id="operacion-lead" title="Venta o alquiler cerrado con este contacto">Registrar operación</button><button id="borrar-lead" title="Si el contacto pide que borréis sus datos">Borrar contacto y sus datos</button>` : ""}</div>`;
   pintarVisitasLead(lead);
   cargarNotas(lead);
+  pintarBusquedas(lead);
   cargarEncajan(lead);
 }
 
@@ -484,6 +485,54 @@ function pintarVisitasLead(lead) {
     return `<div class="visita ${v.resultado ?? ""}"><b>${fmtHora(v.inicio)}</b> · ${esc(refVisita(v.ref))}<br><span class="modo">con ${esc(nombreComercial(v.comercialId))}${empezada && !v.resultado ? " · ¿cómo fue?" : ""}</span>${opinion}<div class="visita-acciones">${acciones}</div></div>`;
   }).join("") : `<div class="vacio">Sin visitas. Cuando el asistente agende una, aparece aquí.</div>`;
 }
+
+// Búsquedas guardadas (como las demandas de InmoPC): un contacto puede tener varias
+function textoBusqueda(b) {
+  const partes = [b.operacion === "alquiler" ? "Alquiler" : "Compra", b.tipo ? esc(b.tipo).toLowerCase() : ""];
+  if (b.precioMax) partes.push(`hasta ${fmtEuros(b.precioMax)}${b.operacion === "alquiler" ? "/mes" : ""}`);
+  if (b.habitacionesMin) partes.push(`${b.habitacionesMin}+ dorm.`);
+  partes.push(b.zonas?.length ? `en ${esc(b.zonas.join(", "))}` : "cualquier zona");
+  return partes.filter(Boolean).join(" · ");
+}
+function pintarBusquedas(lead) {
+  const bs = lead.busquedas ?? [];
+  $("#busquedas-lead").innerHTML = bs.length ? bs.map((b) => `<div class="busqueda"><div><b>${textoBusqueda(b)}</b>${b.notas ? `<br><small class="modo">${esc(b.notas)}</small>` : ""}</div><button class="enlace" data-borrar-busqueda="${esc(b.id)}">Quitar</button></div>`).join("")
+    : `<div class="vacio">Sin búsquedas guardadas. Añade lo que pide (tipo, precio, dormitorios y zonas) y se cruzará con cada piso que entre o baje de precio.</div>`;
+  const barrios = [...new Set(estado.inmuebles.map((i) => i.barrio).filter(Boolean))].sort();
+  $("#zonas-busqueda").innerHTML = barrios.map((b) => `<option value="${esc(b)}">`).join("");
+}
+async function guardarBusquedas(busquedas) {
+  const r = await A(`/leads/${actual}/busquedas`, "PUT", { busquedas });
+  const lead = estado.leads.find((l) => l.id === actual);
+  if (!lead) return;
+  lead.busquedas = r.busquedas;
+  pintarBusquedas(lead);
+  cargarEncajan(lead, true);
+}
+$("#form-busqueda").addEventListener("submit", seguro(async (e) => {
+  e.preventDefault();
+  if (!actual) return;
+  const f = e.target.elements;
+  const num = (v) => (v.trim() === "" ? undefined : Number(v));
+  const nueva = {
+    operacion: f.operacion.value,
+    tipo: f.tipo.value.trim() || undefined,
+    precioMax: num(f.precioMax.value),
+    habitacionesMin: num(f.habitacionesMin.value),
+    zonas: f.zonas.value.split(",").map((z) => z.trim()).filter(Boolean),
+    notas: f.notas.value.trim() || undefined,
+  };
+  const lead = estado.leads.find((l) => l.id === actual);
+  await guardarBusquedas([...(lead?.busquedas ?? []), nueva]);
+  e.target.reset();
+  $("#nueva-busqueda").open = false;
+}));
+$("#busquedas-lead").addEventListener("click", seguro(async (e) => {
+  const id = e.target.dataset.borrarBusqueda;
+  if (!id || !actual || !confirm("¿Quitar esta búsqueda?")) return;
+  const lead = estado.leads.find((l) => l.id === actual);
+  await guardarBusquedas((lead?.busquedas ?? []).filter((b) => b.id !== id));
+}));
 
 // Notas del equipo: se piden al abrir la ficha y cuando cambia el número de notas
 const notasCargadas = { lead: null, n: -1 };
@@ -1006,10 +1055,12 @@ async function previsualizarInmopc(texto) {
   $("#resumen-importar").innerHTML = `
     <p>Desde InmoPC se van a importar <b>${r.inmuebles}</b> inmuebles (${r.nuevos} nuevos y ${r.actualizados} que se actualizan) y <b>${r.contactos}</b> contactos con lo que buscan.</p>
     ${r.fotos ? `<p class="ayuda">Las fotos (${r.fotos}, de ${r.inmueblesConFotos} inmuebles) se descargan en segundo plano durante unos minutos.</p>` : ""}
-    ${r.contactosYaExistentes || r.demandasDescartadas ? `<p class="ayuda">No entran ${r.contactosYaExistentes + r.demandasDescartadas} demandas: sin teléfono, repetidas o de contactos que ya tienes.</p>` : ""}
+    ${r.busquedas ? `<p class="ayuda">Sus demandas quedan como <b>${r.busquedas}</b> búsquedas guardadas en sus fichas (también en los contactos que ya tenías y aún no tenían ninguna).</p>` : ""}
+    ${r.contactosYaExistentes ? `<p class="ayuda">${r.contactosYaExistentes} contactos ya los tenías: no se duplican.</p>` : ""}
+    ${r.demandasDescartadas ? `<p class="ayuda">No entran ${r.demandasDescartadas} demandas sin un teléfono válido.</p>` : ""}
     <p class="ayuda">El asistente no escribe a estos contactos por su cuenta. Cuando un piso les encaje, te lo propondrá en el CRM para que decidas.</p>
     ${r.errores.length ? `<p class="error">${r.errores.length} con problemas (no se importan):</p><ul>${r.errores.map((x) => `<li>${x.ref ? "Ref. " + esc(x.ref) + ": " : ""}${esc(x.error)}</li>`).join("")}</ul>` : ""}`;
-  $("#confirmar-importar").hidden = !r.inmuebles && !r.contactos;
+  $("#confirmar-importar").hidden = !r.inmuebles && !r.contactos && !r.busquedas;
   $("#dlg-importar").showModal();
 }
 $("#dlg-importar").addEventListener("close", seguro(async () => {
@@ -1801,7 +1852,7 @@ $("#dlg-cruce").addEventListener("close", () => cargar());
 // En la ficha: otros pisos de la cartera que le pueden encajar
 const encajanCargado = { clave: null };
 async function cargarEncajan(lead, forzar = false) {
-  const clave = JSON.stringify([lead.id, lead.inmuebleRef, lead.cualificacion, estado.inmuebles.map((i) => [i.ref, i.precio, i.estado, i.fotos?.[0]]), (estado.propuestas ?? []).length]);
+  const clave = JSON.stringify([lead.id, lead.inmuebleRef, lead.cualificacion, lead.busquedas, estado.inmuebles.map((i) => [i.ref, i.precio, i.estado, i.fotos?.[0]]), (estado.propuestas ?? []).length]);
   if (!forzar && encajanCargado.clave === clave) return;
   encajanCargado.clave = clave;
   if ($("#encajan-lead").contains(document.activeElement) && document.activeElement.tagName === "TEXTAREA") return;

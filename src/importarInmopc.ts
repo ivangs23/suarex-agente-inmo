@@ -1,4 +1,4 @@
-import type { Comercial, EstadoInmueble } from "./tipos.js";
+import type { BusquedaGuardada, Comercial, EstadoInmueble } from "./tipos.js";
 import { esquemaInmueble } from "./validacion.js";
 import { numeroEs } from "./importar.js";
 
@@ -34,6 +34,8 @@ export interface ContactoImportado {
   /** Inmueble por el que preguntó, si la demanda lo nombra y está en la cartera importada */
   inmuebleRef?: string;
   cualificacion: Record<string, string>;
+  /** Todas sus demandas (como mucho 10, de la más reciente a la más antigua) como búsquedas guardadas */
+  busquedas: BusquedaGuardada[];
   notas: string;
 }
 
@@ -43,7 +45,7 @@ export interface ResultadoInmopc {
   fotos: Record<string, string[]>;
   contactos: ContactoImportado[];
   errores: { ref?: string; codigo?: string; error: string }[];
-  /** Demandas que no se importan (sin teléfono o repetidas) */
+  /** Demandas que no se importan (sin teléfono válido) */
   descartadas: number;
 }
 
@@ -130,6 +132,51 @@ function zonaDemanda(d: DemandaInmopc): string {
   return z || limpio(d["Población"]).replace(/^Badajoz \((.+)\)$/, "$1");
 }
 
+/** Zonas de una demanda como lista: «Almendralejo (Centro - Colegio, San Marcos...» → ["Centro - Colegio", "San Marcos"].
+ *  InmoPC corta la lista con «...»: el trozo cortado se descarta. Si la zona es el pueblo entero, la lista queda vacía. */
+export function zonasDeDemanda(d: DemandaInmopc): { zonas: string[]; cortada: boolean } {
+  const z = limpio(d.Zona);
+  const cortada = /\.\.\.$/.test(z);
+  const m = /^([^(]+)\((.*?)\)?$/.exec(z.replace(/\.\.\.$/, ""));
+  if (!m) return { zonas: [], cortada };
+  const pueblo = limpio(m[1]).toLowerCase();
+  let zonas = m[2].split(",").map(limpio).filter(Boolean);
+  if (cortada) zonas = zonas.slice(0, -1);
+  zonas = zonas.filter((x) => x.toLowerCase() !== pueblo);
+  return { zonas: [...new Set(zonas)].slice(0, 10), cortada };
+}
+
+/** «Local Com.» → «Local», «Atico» → «Atico» (el cruce compara sin tildes con el título del inmueble). */
+const tipoDemanda = (s?: string) => limpio(s).replace(/\s+\S+\.$/, "").replace(/\.$/, "");
+
+function busquedaDeDemanda(d: DemandaInmopc): BusquedaGuardada {
+  const tope = numeroEs(d["Valor Máx."] ?? "") ?? 0;
+  const dorm = Math.round(n(d["Dorm."]));
+  const tipo = tipoDemanda(d["Tipo Inmueble"]);
+  const { zonas, cortada } = zonasDeDemanda(d);
+  const notas = [
+    `InmoPC ${d["Cod."] ?? ""}`.trim(),
+    cortada && "InmoPC no daba todas sus zonas",
+    limpio(d.Observaciones).slice(0, 200),
+  ].filter(Boolean).join(" · ").slice(0, 300);
+  return {
+    id: `inmopc-${d["Cod."] ?? Math.random().toString(36).slice(2)}`,
+    operacion: /alquil/i.test(d["Oper."] ?? "") ? "alquiler" : "venta",
+    ...(tipo ? { tipo: tipo.slice(0, 40) } : {}),
+    ...(tope > 0 ? { precioMax: tope } : {}),
+    ...(dorm > 0 ? { habitacionesMin: Math.min(dorm, 20) } : {}),
+    zonas,
+    notas,
+    creada: fechaAlta(d["Fec. Alta"]),
+  };
+}
+
+/** «12/03/2024» → ISO; si no se entiende, la fecha de hoy. */
+function fechaAlta(s?: string) {
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(limpio(s));
+  return m ? new Date(Date.UTC(+m[3], +m[2] - 1, +m[1])).toISOString() : new Date().toISOString();
+}
+
 export function convertirInmopc(datos: ExportacionInmopc, comerciales: Comercial[]): ResultadoInmopc {
   const errores: ResultadoInmopc["errores"] = [];
   const inmuebles: ResultadoInmopc["inmuebles"] = [];
@@ -173,19 +220,21 @@ export function convertirInmopc(datos: ExportacionInmopc, comerciales: Comercial
     if (f.length) fotos[ref] = f;
   }
 
-  // Demandas: un contacto por teléfono (si tiene varias, se queda la más reciente, que es la de código mayor)
-  const porTelefono = new Map<string, DemandaInmopc>();
+  // Demandas: un contacto por teléfono. Sus datos salen de la más reciente (código mayor) y cada demanda
+  // queda como una búsqueda guardada, para cruzarla con la cartera.
+  const porTelefono = new Map<string, DemandaInmopc[]>();
   let descartadas = 0;
   const ordenadas = [...(datos.demandas ?? [])].sort((a, b) => Number(b["Cod."] ?? 0) - Number(a["Cod."] ?? 0));
   for (const d of ordenadas) {
     const tel = limpio(d.Movil || d["Tel. Domicilio"]).replace(/\s/g, "");
-    if (!/^\+?\d{9,15}$/.test(tel) || porTelefono.has(tel)) {
+    if (!/^\+?\d{9,15}$/.test(tel)) {
       descartadas++;
       continue;
     }
-    porTelefono.set(tel, d);
+    porTelefono.set(tel, [...(porTelefono.get(tel) ?? []), d]);
   }
-  const contactos: ContactoImportado[] = [...porTelefono].map(([telefono, d]) => {
+  const contactos: ContactoImportado[] = [...porTelefono].map(([telefono, ds]) => {
+    const d = ds[0];
     const alquiler = /alquil/i.test(d["Oper."] ?? "");
     const tope = numeroEs(d["Valor Máx."] ?? "") ?? 0;
     const tipo = limpio(d["Tipo Inmueble"]);
@@ -196,13 +245,23 @@ export function convertirInmopc(datos: ExportacionInmopc, comerciales: Comercial
     if (zona) cualificacion.zona = zona;
     const prefs = [tipo && tipo.toLowerCase(), dorm > 0 && `${dorm} dormitorios`].filter(Boolean).join(", ");
     if (prefs) cualificacion.preferencias = prefs;
-    const notas = [
-      `Demanda importada de InmoPC (código ${d["Cod."]}${d["Fec. Alta"] ? `, alta el ${d["Fec. Alta"]}` : ""}).`,
-      limpio(d.Observaciones) && `Observaciones: ${limpio(d.Observaciones)}`,
-    ].filter(Boolean).join("\n");
-    const nombrada = /referencia\s*(\d+)/i.exec(d.Observaciones ?? "")?.[1];
-    const inmuebleRef = nombrada && inmuebles.some((i) => i.ref === nombrada) ? nombrada : undefined;
-    return { codigo: String(d["Cod."] ?? ""), ...(inmuebleRef ? { inmuebleRef } : {}), nombre: limpio(d.Cliente).slice(0, 120) || "Sin nombre", telefono, cualificacion, notas };
+    const notas = ds
+      .map((x) => [
+        `Demanda importada de InmoPC (código ${x["Cod."]}${x["Fec. Alta"] ? `, alta el ${x["Fec. Alta"]}` : ""}).`,
+        limpio(x.Observaciones) && `Observaciones: ${limpio(x.Observaciones)}`,
+      ].filter(Boolean).join("\n"))
+      .join("\n")
+      .slice(0, 2000);
+    const nombrada = ds.map((x) => /referencia\s*(\d+)/i.exec(x.Observaciones ?? "")?.[1]).find((r) => r && inmuebles.some((i) => i.ref === r));
+    return {
+      codigo: String(d["Cod."] ?? ""),
+      ...(nombrada ? { inmuebleRef: nombrada } : {}),
+      nombre: limpio(d.Cliente).slice(0, 120) || "Sin nombre",
+      telefono,
+      cualificacion,
+      busquedas: ds.slice(0, 10).map(busquedaDeDemanda),
+      notas,
+    };
   });
 
   return { inmuebles, fotos, contactos, errores, descartadas };

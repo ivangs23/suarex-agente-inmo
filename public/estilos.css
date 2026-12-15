@@ -872,3 +872,11 @@ button.pequeno, select.pequeno { font-size: 12.5px; padding: 5px 11px; }
 .dc-acciones .primario:hover:not(:disabled) { background: #eaf5f0; color: var(--deep); }
 .dc-acciones .enlace:hover:not(:disabled) { color: #fff; }
 .chipf.activo:hover:not(:disabled) { background: var(--deep-2); border-color: var(--deep-2); }
+
+/* Búsquedas guardadas de un contacto */
+.busqueda { display: flex; gap: 8px; align-items: flex-start; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.busqueda:last-child { border-bottom: 0; }
+#nueva-busqueda summary { cursor: pointer; margin-top: 8px; }
+.form-busqueda { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.form-busqueda label { display: flex; flex-direction: column; gap: 4px; font-size: .9em; }
+.form-busqueda .ancha, .form-busqueda button { grid-column: 1 / -1; }

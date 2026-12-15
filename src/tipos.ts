@@ -128,6 +128,19 @@ export interface MensajeVisible {
   error?: string | null;
 }
 
+/** Lo que busca un contacto, guardado a mano o importado (en InmoPC, una «demanda»). Un contacto puede tener varias. */
+export interface BusquedaGuardada {
+  id: string;
+  operacion: "venta" | "alquiler";
+  /** Piso, casa, chalet, local… (se compara con el título del inmueble) */
+  tipo?: string;
+  precioMax?: number;
+  habitacionesMin?: number;
+  zonas: string[];
+  notas?: string;
+  creada: string;
+}
+
 export interface Lead {
   id: string;
   nombre?: string | null;
@@ -140,6 +153,7 @@ export interface Lead {
   estado: EstadoLead;
   temperatura?: "caliente" | "templado" | "frio" | null;
   cualificacion: Record<string, string>;
+  busquedas?: BusquedaGuardada[];
   notas?: string | null;
   comercialId?: string | null;
   creadoEn: string;

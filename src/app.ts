@@ -9,7 +9,8 @@ import { llamadaReal, type LlamadaModelo } from "./agente.js";
 import { bus } from "./repo.js";
 import * as canales from "./canales.js";
 import { emailDePortalDeEjemplo, esEmailDePortal, leerEmailPortal } from "./portal.js";
-import { esquemaComercial, esquemaConfig, esquemaEdicionLead, esquemaInmueble, esquemaNuevoLead } from "./validacion.js";
+import { esquemaBusquedas, esquemaComercial, esquemaConfig, esquemaEdicionLead, esquemaInmueble, esquemaNuevoLead } from "./validacion.js";
+import { randomUUID } from "node:crypto";
 import { normalizarEmailEntrante } from "./emailEntrante.js";
 import { calendarioIcs } from "./ical.js";
 import { tokenAleatorio } from "./cifrado.js";
@@ -726,6 +727,23 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     }),
   );
 
+  // Búsquedas guardadas de un contacto (como las demandas de InmoPC): se manda la lista entera
+  ag.put(
+    "/leads/:leadId/busquedas",
+    lectura,
+    a(async (req, res) => {
+      const r = esquemaBusquedas.safeParse(req.body?.busquedas ?? req.body);
+      if (!r.success) return res.status(400).json({ error: r.error.issues.map((i) => `${i.path.join(".") || "búsquedas"}: ${i.message}`).join("; ") });
+      const repo = motor.repo(idAg(req));
+      const lead = await repo.lead(String(req.params.leadId));
+      if (!lead) return res.sendStatus(404);
+      const hoy = reloj().toISOString();
+      const busquedas = r.data.map((b) => ({ ...b, id: b.id || randomUUID(), creada: b.creada || hoy }));
+      const actualizado = await repo.actualizarLead(lead.id, { busquedas });
+      res.json({ busquedas: actualizado?.busquedas ?? [] });
+    }),
+  );
+
   // Notas del equipo en la ficha (no las ve el cliente ni el asistente)
   ag.get(
     "/leads/:leadId/notas",
@@ -1131,8 +1149,12 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       const r = convertirInmopc(datos, await repo.comerciales());
       const actuales = await repo.inmuebles();
       const existentes = new Map(actuales.map((i) => [i.ref, i]));
-      const telefonos = new Set((await repo.leads(5000)).map((l) => (l.telefono ? normalizarTelefono(l.telefono) : "")).filter(Boolean));
-      const contactosNuevos = r.contactos.filter((c) => !telefonos.has(normalizarTelefono(c.telefono)));
+      const porTelefono = new Map((await repo.leads(5000)).filter((l) => l.telefono).map((l) => [normalizarTelefono(l.telefono!), l]));
+      const contactosNuevos = r.contactos.filter((c) => !porTelefono.has(normalizarTelefono(c.telefono)));
+      // A los que ya estaban (de una importación anterior) se les añaden sus demandas si aún no tienen búsquedas guardadas
+      const sinBusquedas = r.contactos
+        .map((c) => ({ c, lead: porTelefono.get(normalizarTelefono(c.telefono)) }))
+        .filter((x): x is { c: (typeof r.contactos)[number]; lead: Lead } => !!x.lead && !x.lead.busquedas?.length && x.c.busquedas.length > 0);
       const conFotos = Object.keys(r.fotos).filter((ref) => !(existentes.get(ref)?.fotos?.length));
       const resumen = {
         inmuebles: r.inmuebles.length,
@@ -1140,6 +1162,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
         actualizados: r.inmuebles.filter((i) => existentes.has(i.ref)).length,
         contactos: contactosNuevos.length,
         contactosYaExistentes: r.contactos.length - contactosNuevos.length,
+        busquedas: contactosNuevos.reduce((n, c) => n + c.busquedas.length, 0) + sinBusquedas.reduce((n, x) => n + x.c.busquedas.length, 0),
         demandasDescartadas: r.descartadas,
         inmueblesConFotos: conFotos.length,
         fotos: conFotos.reduce((s, ref) => s + r.fotos[ref].length, 0),
@@ -1154,8 +1177,9 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       // (no hay seguimientos sin conversación) y las oportunidades las aprueba una persona.
       for (const c of contactosNuevos) {
         const lead = await repo.crearLead({ nombre: c.nombre, telefono: c.telefono, canal: "whatsapp", origen: "inmopc", inmuebleRef: c.inmuebleRef ?? null });
-        await repo.actualizarLead(lead.id, { cualificacion: c.cualificacion, notas: c.notas, estado: "cualificado" });
+        await repo.actualizarLead(lead.id, { cualificacion: c.cualificacion, notas: c.notas, estado: "cualificado", busquedas: c.busquedas });
       }
+      for (const { c, lead } of sinBusquedas) await repo.actualizarLead(lead.id, { busquedas: c.busquedas });
       // Oportunidades: solo para los pisos que entran nuevos o cambian, igual que al importar un CSV
       for (const i of r.inmuebles) resumen.propuestas += (await motor.cruzarInmueble(agenciaId, existentes.get(i.ref), i as Inmueble)).length;
       res.json(resumen);

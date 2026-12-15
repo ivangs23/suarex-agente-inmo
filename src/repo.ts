@@ -24,6 +24,7 @@ const COLUMNAS_LEAD: Record<string, string> = {
   estado: "estado",
   temperatura: "temperatura",
   cualificacion: "cualificacion",
+  busquedas: "busquedas",
   notas: "notas",
   comercialId: "comercial_id",
   asuntoEmail: "asunto_email",
@@ -47,6 +48,7 @@ function filaALead(f: any, mensajes: MensajeVisible[] = []): Lead {
     estado: f.estado,
     temperatura: f.temperatura,
     cualificacion: f.cualificacion ?? {},
+    ...(f.busquedas?.length ? { busquedas: f.busquedas } : {}),
     notas: f.notas,
     comercialId: f.comercial_id,
     ...(f.prueba ? { prueba: true } : {}),
@@ -424,8 +426,9 @@ export class Repo {
     for (const [k, v] of Object.entries(cambios)) {
       const col = COLUMNAS_LEAD[k];
       if (!col || v === undefined) continue;
-      vals.push(col === "cualificacion" ? JSON.stringify(v) : v);
-      sets.push(`${col} = $${vals.length}${col === "cualificacion" ? "::jsonb" : ""}`);
+      const json = col === "cualificacion" || col === "busquedas";
+      vals.push(json ? JSON.stringify(v) : v);
+      sets.push(`${col} = $${vals.length}${json ? "::jsonb" : ""}`);
       if (col === "telefono") {
         vals.push(v ? normalizarTelefono(String(v)) : null);
         sets.push(`telefono_norm = $${vals.length}`);

@@ -1,4 +1,4 @@
-import type { Inmueble, Lead, PropuestaCruce } from "./tipos.js";
+import type { BusquedaGuardada, Inmueble, Lead, PropuestaCruce } from "./tipos.js";
 import { formatoPrecio } from "./prompt.js";
 
 /**
@@ -61,6 +61,49 @@ export interface Busqueda {
   habitacionesMin: number | null;
   /** true si las habitaciones las ha dicho él; false si se deducen del piso que preguntó */
   habitacionesDichas: boolean;
+  /** Tipo de inmueble que busca (piso, casa…), solo en búsquedas guardadas */
+  tipo?: string | null;
+  /** Zonas escritas a mano: valen aunque no coincidan letra a letra con el barrio */
+  zonasLibres?: boolean;
+}
+
+/** Una búsqueda guardada, en el mismo formato que la que se deduce de la conversación. */
+export function busquedaGuardada(g: BusquedaGuardada): Busqueda {
+  return {
+    operacion: g.operacion,
+    presupuestoMax: g.precioMax ?? null,
+    precioReferencia: null,
+    zonas: g.zonas,
+    zonasDichas: g.zonas.length > 0,
+    habitacionesMin: g.habitacionesMin ?? null,
+    habitacionesDichas: g.habitacionesMin != null && g.habitacionesMin > 0,
+    tipo: g.tipo ?? null,
+    zonasLibres: true,
+  };
+}
+
+/** Todo lo que busca un contacto: lo que se deduce de su ficha y sus búsquedas guardadas. */
+export function busquedasDe(lead: Lead, inmuebles: Inmueble[]): Busqueda[] {
+  return [busquedaDe(lead, inmuebles), ...(lead.busquedas ?? []).map(busquedaGuardada)];
+}
+
+/** La búsqueda del contacto a la que mejor encaja el inmueble (o null si no encaja con ninguna). */
+export function encajaAlguna(bs: Busqueda[], i: Inmueble) {
+  let mejor: { puntos: number; razones: string[] } | null = null;
+  for (const b of bs) {
+    const r = encaja(b, i);
+    if (r && (!mejor || r.puntos > mejor.puntos)) mejor = r;
+  }
+  return mejor;
+}
+
+/** «Mercado - Zona Mercadona» encaja con el barrio «Mercado - Mercado»: basta con que coincida la zona grande o una contenga a la otra. */
+function zonaParecida(zona: string, barrio: string) {
+  const z = sinAcentos(zona).trim(), b = sinAcentos(barrio).trim();
+  if (!z || !b) return false;
+  if (z === b || (z.length > 3 && b.includes(z)) || (b.length > 3 && z.includes(b))) return true;
+  const grande = (s: string) => s.split(" - ")[0].trim();
+  return grande(z).length > 2 && grande(z) === grande(b);
 }
 
 export function busquedaDe(lead: Lead, inmuebles: Inmueble[]): Busqueda {
@@ -111,8 +154,14 @@ export function encaja(b: Busqueda, i: Inmueble): { puntos: number; razones: str
     return null; // sin ninguna pista de precio, la propuesta sería a ciegas
   }
 
+  if (b.tipo) {
+    if (!sinAcentos(i.titulo).includes(sinAcentos(b.tipo))) return null;
+    puntos += 2;
+    razones.push(`Es ${b.tipo.toLowerCase()}, lo que busca`);
+  }
+
   if (b.zonas.length) {
-    const z = b.zonas.find((x) => sinAcentos(x) === sinAcentos(i.barrio));
+    const z = b.zonas.find((x) => (b.zonasLibres ? zonaParecida(x, i.barrio) : sinAcentos(x) === sinAcentos(i.barrio)));
     if (z) {
       puntos += 3;
       razones.push(`En la zona que busca (${z})`);
@@ -141,17 +190,17 @@ export function aQuienLeEncaja(i: Inmueble, leads: Lead[], inmuebles: Inmueble[]
   if (i.estado !== "disponible") return [];
   return leads
     .filter((l) => motivo === "bajada" || motivo === "disponible" || l.inmuebleRef !== i.ref)
-    .map((l) => ({ lead: l, r: encaja(busquedaDe(l, inmuebles), i) }))
+    .map((l) => ({ lead: l, r: encajaAlguna(busquedasDe(l, inmuebles), i) }))
     .filter((x): x is { lead: Lead; r: { puntos: number; razones: string[] } } => x.r !== null)
     .sort((a, b) => b.r.puntos - a.r.puntos);
 }
 
 /** Inmuebles disponibles que le encajan a un contacto (sin el que ya preguntó). */
 export function queLeEncaja(lead: Lead, inmuebles: Inmueble[], limite = 5) {
-  const b = busquedaDe(lead, inmuebles);
+  const bs = busquedasDe(lead, inmuebles);
   return inmuebles
     .filter((i) => i.estado === "disponible" && i.ref !== lead.inmuebleRef)
-    .map((i) => ({ inmueble: i, r: encaja(b, i) }))
+    .map((i) => ({ inmueble: i, r: encajaAlguna(bs, i) }))
     .filter((x): x is { inmueble: Inmueble; r: { puntos: number; razones: string[] } } => x.r !== null)
     .sort((a, b) => b.r.puntos - a.r.puntos)
     .slice(0, limite);
