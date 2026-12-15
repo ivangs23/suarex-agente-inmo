@@ -846,7 +846,7 @@ function abrirInmueble(i) {
   $("#titulo-inmueble").textContent = i ? `Editar ${i.ref}` : "Nuevo inmueble";
   f.elements.ref.readOnly = !!i;
   if (i) {
-    for (const k of ["ref", "titulo", "url", "operacion", "precio", "barrio", "direccion", "m2", "habitaciones", "banos", "planta", "comunidad", "ibi", "condiciones", "estado", "comercial"]) {
+    for (const k of ["ref", "titulo", "url", "operacion", "precio", "barrio", "direccion", "m2", "habitaciones", "banos", "planta", "comunidad", "ibi", "condiciones", "descripcion", "estado", "comercial"]) {
       f.elements[k].value = i[k] ?? "";
     }
     f.elements.extras.value = (i.extras ?? []).join(", ");
@@ -954,6 +954,7 @@ $("#form-inmueble").addEventListener("submit", async (e) => {
     m2: num("m2") ?? 0, habitaciones: num("habitaciones") ?? 0, banos: num("banos") ?? 0, planta: f.planta.value.trim(),
     extras: f.extras.value.split(",").map((x) => x.trim()).filter(Boolean),
     comunidad: num("comunidad"), ibi: num("ibi"), condiciones: f.condiciones.value.trim() || undefined,
+    descripcion: f.descripcion.value.trim() || undefined,
     estado: f.estado.value, comercial: f.comercial.value, url: f.url.value.trim(),
   };
   try {
@@ -980,7 +981,9 @@ $("#archivo-inmuebles").addEventListener("change", seguro(async (e) => {
   const archivo = e.target.files[0];
   e.target.value = "";
   if (!archivo) return;
+  if (/\.json$/i.test(archivo.name)) return previsualizarInmopc(await leerArchivoTexto(archivo));
   csvPendiente = await leerArchivoTexto(archivo);
+  inmopcPendiente = null;
   const r = await A("/inmuebles/importar", "POST", { csv: csvPendiente, aplicar: false });
   $("#resumen-importar").innerHTML = `
     <p>${r.validos ? `Se van a importar <b>${r.validos}</b> inmuebles: ${r.nuevos} nuevos y ${r.actualizados} que ya existían y se actualizan.` : "No hay ningún inmueble válido."}</p>
@@ -989,7 +992,30 @@ $("#archivo-inmuebles").addEventListener("change", seguro(async (e) => {
   $("#confirmar-importar").hidden = !r.validos;
   $("#dlg-importar").showModal();
 }));
+// Exportación de InmoPC (.json): pisos activos con fotos y demandas como contactos
+let inmopcPendiente = null;
+async function previsualizarInmopc(texto) {
+  let datos;
+  try { datos = JSON.parse(texto); } catch { throw new Error("El archivo .json no se puede leer"); }
+  const r = await A("/importar/inmopc", "POST", { datos, aplicar: false });
+  inmopcPendiente = datos;
+  csvPendiente = null;
+  $("#resumen-importar").innerHTML = `
+    <p>Desde InmoPC se van a importar <b>${r.inmuebles}</b> inmuebles (${r.nuevos} nuevos y ${r.actualizados} que se actualizan) y <b>${r.contactos}</b> contactos con lo que buscan.</p>
+    ${r.fotos ? `<p class="ayuda">Las fotos (${r.fotos}, de ${r.inmueblesConFotos} inmuebles) se descargan en segundo plano durante unos minutos.</p>` : ""}
+    ${r.contactosYaExistentes || r.demandasDescartadas ? `<p class="ayuda">No entran ${r.contactosYaExistentes + r.demandasDescartadas} demandas: sin teléfono, repetidas o de contactos que ya tienes.</p>` : ""}
+    <p class="ayuda">El asistente no escribe a estos contactos por su cuenta. Cuando un piso les encaje, te lo propondrá en el CRM para que decidas.</p>
+    ${r.errores.length ? `<p class="error">${r.errores.length} con problemas (no se importan):</p><ul>${r.errores.map((x) => `<li>${x.ref ? "Ref. " + esc(x.ref) + ": " : ""}${esc(x.error)}</li>`).join("")}</ul>` : ""}`;
+  $("#confirmar-importar").hidden = !r.inmuebles && !r.contactos;
+  $("#dlg-importar").showModal();
+}
 $("#dlg-importar").addEventListener("close", seguro(async () => {
+  if ($("#dlg-importar").returnValue === "ok" && inmopcPendiente) {
+    const r = await A("/importar/inmopc", "POST", { datos: inmopcPendiente, aplicar: true });
+    inmopcPendiente = null;
+    aviso(`Importados ${r.inmuebles} inmuebles y ${r.contactos} contactos${r.fotos ? ". Las fotos van llegando en unos minutos" : ""}`);
+    return cargar();
+  }
   if ($("#dlg-importar").returnValue !== "ok" || !csvPendiente) return;
   const r = await A("/inmuebles/importar", "POST", { csv: csvPendiente, aplicar: true });
   csvPendiente = null;

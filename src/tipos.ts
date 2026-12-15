@@ -92,6 +92,8 @@ export interface Inmueble {
   comunidad?: number;
   ibi?: number;
   condiciones?: string;
+  /** Texto del anuncio: lo que contaría el comercial del inmueble */
+  descripcion?: string;
   estado: "disponible" | "reservado" | "vendido" | "alquilado";
   /** id del comercial responsable */
   comercial: string;

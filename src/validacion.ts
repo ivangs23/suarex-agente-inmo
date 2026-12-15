@@ -79,6 +79,7 @@ export const esquemaInmueble = z.object({
   comunidad: z.number().nonnegative().optional(),
   ibi: z.number().nonnegative().optional(),
   condiciones: z.string().max(500).optional(),
+  descripcion: z.string().max(4000).optional(),
   estado: z.enum(["disponible", "reservado", "vendido", "alquilado"]),
   comercial: z.string(),
   url: z.string().max(500).url().startsWith("http").optional().or(z.literal("").transform(() => undefined)),
