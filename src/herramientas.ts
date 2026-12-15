@@ -15,7 +15,7 @@ export interface Contexto {
   inmuebles: Inmueble[];
   repo: Repo;
   ahora: () => Date;
-  alNotificar?: (evento: "visita" | "aviso" | "humano", datos: unknown) => void;
+  alNotificar?: (evento: "visita" | "aviso" | "humano" | "opinion_visita", datos: unknown) => void;
   /** Vuelve a leer el calendario externo del comercial si hace rato que no se lee (antes de agendar). */
   refrescarCalendario?: (comercialId: string) => Promise<void>;
   /** Envía fotos del inmueble por el canal del contacto. Devuelve qué ha pasado, para el modelo. */
@@ -142,6 +142,66 @@ export const definiciones: Tool[] = [
     },
   },
   {
+    name: "registrar_propietario",
+    description:
+      "Guarda los datos de un propietario que quiere vender o alquilar su vivienda con la agencia. Llámala cada vez que te dé datos nuevos de su vivienda. Después ofrécele una visita de valoración.",
+    input_schema: {
+      type: "object",
+      properties: {
+        operacion: { type: "string", enum: ["venta", "alquiler"], description: "Si quiere vender o alquilar" },
+        direccion: { type: "string", description: "Dirección de la vivienda (calle, número y piso)" },
+        barrio: { type: "string" },
+        m2: { type: "number", description: "Metros cuadrados aproximados" },
+        habitaciones: { type: "integer" },
+        estado_vivienda: { type: "string", description: "Para entrar a vivir, a reformar, reformado..." },
+        plazo: { type: "string", description: "Cuándo quiere venderla o alquilarla" },
+        precio_esperado: { type: "string", description: "Precio que tiene en mente, si lo dice" },
+      },
+      required: ["operacion"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "ver_huecos_valoracion",
+    description: "Devuelve los huecos libres para que un comercial vaya a valorar la vivienda del propietario.",
+    input_schema: {
+      type: "object",
+      properties: { desde_fecha: { type: "string", description: "YYYY-MM-DD si el contacto pide a partir de un día concreto" } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "agendar_valoracion",
+    description:
+      "Agenda la visita de valoración en la vivienda del propietario. Antes hacen falta su nombre, su teléfono y la dirección (registrar_propietario), y que confirme la hora.",
+    input_schema: {
+      type: "object",
+      properties: { inicio: { type: "string", description: "El valor «inicio» exacto devuelto por ver_huecos_valoracion" } },
+      required: ["inicio"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "registrar_opinion_visita",
+    description:
+      "Guarda qué le pareció al contacto la visita que ya ha hecho y qué quiere hacer después. Úsala cuando te cuente su impresión tras la visita. Avisa al comercial.",
+    input_schema: {
+      type: "object",
+      properties: {
+        opinion: { type: "string", description: "Lo que dijo, resumido con sus palabras (qué le gustó y qué no)" },
+        interes: { type: "string", enum: ["alto", "medio", "bajo", "ninguno"], description: "Cuánto le interesa ese piso ahora" },
+        siguiente: {
+          type: "string",
+          enum: ["oferta", "otra_visita", "pensarlo", "ver_otros"],
+          description: "oferta: quiere hacer una oferta o reservar; otra_visita: quiere volver a verlo; pensarlo: lo está pensando; ver_otros: ese no, prefiere ver otros",
+        },
+        ref: { type: "string", description: "Referencia del piso visitado, si ha visitado más de uno" },
+      },
+      required: ["opinion", "interes", "siguiente"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "avisar_comercial",
     description: "Envía al comercial responsable un resumen del contacto para que haga el seguimiento.",
     input_schema: {
@@ -226,6 +286,24 @@ const esquemas = {
   agendar_visita: z.object({ ref: z.string(), inicio: z.string() }),
   cambiar_visita: z.object({ inicio: z.string(), ref: z.string().optional() }),
   cancelar_visita: z.object({ motivo: z.string(), ref: z.string().optional() }),
+  registrar_propietario: z.object({
+    operacion: z.enum(["venta", "alquiler"]),
+    direccion: z.string().optional(),
+    barrio: z.string().optional(),
+    m2: z.number().optional(),
+    habitaciones: z.number().int().optional(),
+    estado_vivienda: z.string().optional(),
+    plazo: z.string().optional(),
+    precio_esperado: z.string().optional(),
+  }),
+  ver_huecos_valoracion: z.object({ desde_fecha: z.string().optional() }),
+  agendar_valoracion: z.object({ inicio: z.string() }),
+  registrar_opinion_visita: z.object({
+    opinion: z.string().min(1),
+    interes: z.enum(["alto", "medio", "bajo", "ninguno"]),
+    siguiente: z.enum(["oferta", "otra_visita", "pensarlo", "ver_otros"]),
+    ref: z.string().optional(),
+  }),
   avisar_comercial: z.object({ resumen: z.string(), urgencia: z.enum(["normal", "alta"]) }),
   registrar_queja: z.object({ categoria: z.enum(["trato", "visita", "inmueble", "otro"]), resumen: z.string(), sobre_su_comercial: z.boolean().optional() }),
   solicitud_privacidad: z.object({ derecho: z.enum(["acceso", "rectificacion", "supresion", "oposicion", "limitacion", "portabilidad"]), detalle: z.string() }),
@@ -252,6 +330,9 @@ function asignar(ctx: Contexto, lead: Lead, c: Comercial): Partial<Lead> {
   if (!lead.comercialId || asignacionDe(ctx.agencia).cliente === "piso") return { comercialId: c.id };
   return {};
 }
+
+/** Referencia con la que se guardan las visitas de valoración a la vivienda de un propietario. */
+export const REF_VALORACION = "VALORACION";
 
 /** La visita pendiente del contacto (la del piso indicado si tiene varias). Lanza un error que el modelo entiende. */
 async function suVisita(ctx: Contexto, lead: Lead, ref?: string) {
@@ -403,6 +484,95 @@ export async function ejecutar(ctx: Contexto, lead: Lead, nombre: string, entrad
       });
       ctx.alNotificar?.("visita", { visita: { ...v, estado: "cancelada" }, cancelada: true, motivo: e.motivo, lead });
       return JSON.stringify({ ok: true, resultado: "Visita cancelada y comercial avisado. Ofrécele otra fecha u otro piso si encaja, sin insistir." });
+    }
+    case "registrar_propietario": {
+      const datos: Record<string, string> = {
+        propietario_operacion: e.operacion,
+        ...(e.direccion ? { propietario_direccion: e.direccion } : {}),
+        ...(e.barrio ? { propietario_barrio: e.barrio } : {}),
+        ...(e.m2 ? { propietario_m2: String(e.m2) } : {}),
+        ...(e.habitaciones != null ? { propietario_habitaciones: String(e.habitaciones) } : {}),
+        ...(e.estado_vivienda ? { propietario_estado: e.estado_vivienda } : {}),
+        ...(e.plazo ? { propietario_plazo: e.plazo } : {}),
+        ...(e.precio_esperado ? { propietario_precio: e.precio_esperado } : {}),
+      };
+      await ctx.repo.actualizarLead(lead.id, { cualificacion: { ...lead.cualificacion, ...datos } });
+      const falta = [!lead.nombre && "nombre", !lead.telefono && "teléfono", !(e.direccion || lead.cualificacion.propietario_direccion) && "dirección"].filter(Boolean);
+      return JSON.stringify({
+        ok: true,
+        siguiente: falta.length
+          ? `Para agendar la valoración aún falta: ${falta.join(", ")}.`
+          : "Ofrécele una visita de valoración sin compromiso: ver_huecos_valoracion y, cuando elija hora, agendar_valoracion. No le des precios ni valoraciones tú.",
+      });
+    }
+    case "ver_huecos_valoracion": {
+      const c = await comercialDe(ctx, lead);
+      await ctx.refrescarCalendario?.(c.id).catch(() => {});
+      const huecos = huecosLibres(ctx.agencia.config, c.id, await ctx.repo.ocupados(), ctx.ahora(), { desdeFecha: e.desde_fecha });
+      return JSON.stringify({ comercial: c.nombre, huecos: huecos.map((h) => ({ inicio: h.inicio, texto: h.texto })) });
+    }
+    case "agendar_valoracion": {
+      const direccion = lead.cualificacion.propietario_direccion;
+      if (!lead.nombre || !lead.telefono) throw new Error("Faltan el nombre y el teléfono del propietario. Pídelos y guárdalos antes de agendar.");
+      if (!direccion) throw new Error("Falta la dirección de la vivienda. Pídela y guárdala con registrar_propietario.");
+      const ya = (await ctx.repo.visitas()).find((v) => v.leadId === lead.id && v.ref === REF_VALORACION && Date.parse(v.fin) > ctx.ahora().getTime());
+      if (ya) throw new Error(`Ya tiene una valoración el ${legible(new Date(ya.inicio), zona)}. Si quiere otra hora, usa cambiar_visita; si la anula, cancelar_visita.`);
+      const c = await comercialDe(ctx, lead);
+      await ctx.refrescarCalendario?.(c.id).catch(() => {});
+      const hueco = huecoValido(ctx.agencia.config, c.id, await ctx.repo.ocupados(), ctx.ahora(), e.inicio);
+      if (!hueco) throw new Error("Ese hueco ya no está libre o no es válido. Vuelve a consultar ver_huecos_valoracion.");
+      const visita = await ctx.repo.crearVisita({ leadId: lead.id, ref: REF_VALORACION, comercialId: c.id, inicio: hueco.inicio, fin: hueco.fin });
+      const actualizado = await ctx.repo.actualizarLead(lead.id, { estado: "visita_agendada", ...asignar(ctx, lead, c) });
+      const q = lead.cualificacion;
+      const resumen = [
+        q.propietario_operacion === "alquiler" ? "quiere alquilar" : "quiere vender",
+        direccion,
+        q.propietario_m2 && `${q.propietario_m2} m²`,
+        q.propietario_habitaciones && `${q.propietario_habitaciones} hab.`,
+        q.propietario_estado,
+        q.propietario_plazo && `plazo: ${q.propietario_plazo}`,
+        q.propietario_precio && `espera: ${q.propietario_precio}`,
+      ].filter(Boolean).join(" · ");
+      const aviso = await ctx.repo.crearAviso({
+        comercialId: c.id,
+        leadId: lead.id,
+        tipo: "captacion",
+        urgencia: "alta",
+        texto: `Valoración agendada: ${lead.nombre} (${lead.telefono}) ${resumen} · ${legible(new Date(hueco.inicio), zona)}`,
+      });
+      ctx.alNotificar?.("visita", { visita, valoracion: true, aviso, lead: actualizado });
+      return JSON.stringify({ ok: true, confirmacion: `${legible(new Date(hueco.inicio), zona)} con ${c.nombre}, en ${direccion}` });
+    }
+    case "registrar_opinion_visita": {
+      const ahora = ctx.ahora().getTime();
+      const pasadas = (await ctx.repo.visitas())
+        .filter((v) => v.leadId === lead.id && v.ref !== REF_VALORACION && Date.parse(v.inicio) <= ahora && v.resultado !== "no_vino")
+        .filter((v) => !e.ref || v.ref.toLowerCase() === e.ref.trim().toLowerCase())
+        .sort((a, b) => b.inicio.localeCompare(a.inicio));
+      const v = pasadas[0];
+      if (!v) throw new Error(e.ref ? `No consta ninguna visita hecha a ${e.ref}.` : "No consta ninguna visita hecha de este contacto.");
+      await ctx.repo.guardarOpinion(v.id, e.opinion, e.interes);
+      const temperatura = e.interes === "alto" ? "caliente" : e.interes === "medio" ? "templado" : "frio";
+      // Una oferta la negocia una persona; en lo demás el asistente sigue (otra visita, otros pisos...)
+      const estado = e.siguiente === "oferta" ? "humano" : "cualificado";
+      await ctx.repo.actualizarLead(lead.id, { temperatura, estado });
+      const sig = e.siguiente as "oferta" | "otra_visita" | "pensarlo" | "ver_otros";
+      const que = { oferta: "quiere hacer una oferta o reservar", otra_visita: "quiere volver a verlo", pensarlo: "lo está pensando", ver_otros: "prefiere ver otros pisos" }[sig];
+      await ctx.repo.crearAviso({
+        comercialId: v.comercialId,
+        leadId: lead.id,
+        tipo: e.siguiente === "oferta" ? "humano" : "visita",
+        urgencia: e.siguiente === "oferta" ? "alta" : "normal",
+        texto: `Tras la visita a ${v.ref}, ${lead.nombre ?? "el contacto"} ${que} (interés ${e.interes}). Dice: ${e.opinion}`,
+      });
+      ctx.alNotificar?.("opinion_visita", { visita: { ...v, opinion: e.opinion, interes: e.interes }, siguiente: e.siguiente, lead });
+      const instruccion = {
+        oferta: "Agradécele y dile que su comercial le llama para hablar de la oferta. No negocies precio ni condiciones.",
+        otra_visita: "Ofrécele otra visita: consulta ver_huecos_visita y agéndala con agendar_visita.",
+        pensarlo: "Agradécele, dile que estás para cualquier duda y no insistas.",
+        ver_otros: "Pregúntale qué no le convenció y, si encaja, propón otros pisos de la cartera.",
+      }[sig];
+      return JSON.stringify({ ok: true, instruccion });
     }
     case "avisar_comercial": {
       const inm = lead.inmuebleRef ? buscarRef(ctx, lead.inmuebleRef) : undefined;

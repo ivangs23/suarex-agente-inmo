@@ -23,6 +23,8 @@ export interface AgenciaConfig {
     plantillas: Record<string, string>;
   };
   pasarAHumanoSi: string[];
+  /** Pregunta al cliente qué le pareció la visita, horas después. horasDespues 0 = desactivado. */
+  trasVisita?: { horasDespues: number };
   /** Recordatorio al cliente antes de la visita. horasAntes 0 = desactivado. */
   recordatorios?: { horasAntes: number; plantilla: string };
   /** Datos de la agencia como responsable del tratamiento, para su política de privacidad. */
@@ -111,7 +113,7 @@ export interface MensajeVisible {
   asunto?: string | null;
   plantilla?: string | null;
   /** Fotos que se enviaron con el mensaje */
-  adjuntos?: { tipo: "foto"; id: string }[] | null;
+  adjuntos?: ({ tipo: "foto"; id: string } | { tipo: "archivo"; id: string; mime: string; nombre?: string | null })[] | null;
   /** Id del mensaje en WhatsApp (solo salientes), para cruzarlo con los avisos de entrega. */
   idExterno?: string | null;
   /** Motivo por el que WhatsApp no lo entregó. */
@@ -153,6 +155,9 @@ export interface Visita {
   estado: "agendada" | "cancelada";
   /** Lo marca el comercial cuando ya ha pasado: hecha o el cliente no vino. */
   resultado?: "hecha" | "no_vino" | null;
+  /** Lo que dijo el cliente después de la visita, y su interés. */
+  opinion?: string | null;
+  interes?: "alto" | "medio" | "bajo" | "ninguno" | null;
   creadaEn: string;
 }
 

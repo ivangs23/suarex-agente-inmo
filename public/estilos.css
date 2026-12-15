@@ -663,6 +663,7 @@ label.boton.cargando { pointer-events: none; opacity: .6; }
 label.boton.cargando::after { content: " · subiendo…"; }
 .adjuntos { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 4px; margin: 2px 0 6px; max-width: 280px; }
 .adjuntos img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; display: block; }
+.adjuntos a.archivo { grid-column: 1 / -1; display: inline-flex; align-items: center; gap: 6px; padding: 8px 10px; border-radius: 10px; background: rgba(15, 44, 38, .06); color: inherit; text-decoration: none; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---------- Oportunidades: pisos que encajan con los contactos ---------- */
 .crm-oportunidades { border: 1px solid rgba(243, 164, 108, .45); background: linear-gradient(180deg, rgba(253, 238, 226, .65), var(--glass)); }
@@ -767,3 +768,4 @@ button.pequeno, select.pequeno { font-size: 12.5px; padding: 5px 11px; }
   .fila-plantilla { flex-wrap: wrap; }
   .fila-plantilla select { flex: 1 1 100%; }
 }
+.opinion-visita { margin-top: 6px; font-size: 13px; padding: 6px 8px; border-radius: 8px; background: rgba(47, 138, 115, .07); }

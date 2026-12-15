@@ -295,3 +295,21 @@ create table if not exists entrantes_vistos (
   clave text primary key,
   en timestamptz not null
 );
+
+-- Fotos y documentos que manda el cliente (DNI, nóminas, capturas). Solo los ve el equipo con
+-- sesión; se borran con el contacto.
+create table if not exists archivos_lead (
+  id uuid primary key,
+  agencia_id uuid not null references agencias(id) on delete cascade,
+  lead_id uuid not null references leads(id) on delete cascade,
+  tipo text not null,
+  nombre text,
+  datos bytea not null,
+  en timestamptz not null
+);
+create index if not exists archivos_lead_lead on archivos_lead(lead_id);
+
+-- Después de la visita: el asistente pregunta qué le pareció y guarda la respuesta
+alter table visitas add column if not exists opinion_pedida_en timestamptz;
+alter table visitas add column if not exists opinion text;
+alter table visitas add column if not exists interes text;

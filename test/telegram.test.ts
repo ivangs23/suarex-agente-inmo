@@ -152,3 +152,12 @@ test("telegram: un update reenviado por Telegram solo se procesa una vez", async
   assert.equal(lead.mensajes.filter((m) => m.de === "lead").length, 1);
   assert.equal(t.modelo.consumidos(), 1);
 });
+
+test("telegram: una foto llega como archivo (la mayor resolución) con su pie como texto", () => {
+  const m = mensajeTelegram({ update_id: 1, message: { message_id: 1, chat: { id: 5, type: "private" }, from: { id: 5, first_name: "Ana" }, photo: [{ file_id: "peq" }, { file_id: "grande" }], caption: "Mi nómina" } });
+  assert.equal(m?.texto, "Mi nómina");
+  assert.deepEqual(m?.archivo, { id: "grande", mime: "image/jpeg" });
+  const d = mensajeTelegram({ update_id: 2, message: { message_id: 2, chat: { id: 5, type: "private" }, document: { file_id: "doc", mime_type: "application/pdf", file_name: "contrato.pdf" } } });
+  assert.match(d!.texto, /contrato\.pdf/);
+  assert.equal(d!.archivo!.mime, "application/pdf");
+});

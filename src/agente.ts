@@ -4,6 +4,7 @@ import { definiciones, ejecutar } from "./herramientas.js";
 import { promptSistema } from "./prompt.js";
 import { entorno } from "./config.js";
 import type { Canal, Lead } from "./tipos.js";
+import type { ArchivoParaModelo } from "./motor.js";
 
 type Beta = Anthropic.Beta.Messages.BetaMessage;
 type Params = Anthropic.Beta.Messages.MessageCreateParamsNonStreaming;
@@ -87,12 +88,22 @@ ${conversacion || "(sin mensajes)"}`;
    * Añade un mensaje (del contacto o un evento interno) al historial y ejecuta el
    * bucle de herramientas hasta que el modelo termina. Devuelve el texto a enviar.
    */
-  async turno(leadId: string, texto: string): Promise<ResultadoTurno> {
+  async turno(leadId: string, texto: string, archivos: ArchivoParaModelo[] = []): Promise<ResultadoTurno> {
     const repo = this.ctx.repo;
     const historial = await repo.historial(leadId);
-    const nuevo: Anthropic.Beta.Messages.BetaMessageParam = { role: "user", content: [{ type: "text", text: texto }] };
+    // Las fotos y PDF van en este turno; en el historial guardado queda solo una nota,
+    // para no reenviarlos (ni pagarlos) en cada mensaje siguiente.
+    const bloques: Anthropic.Beta.Messages.BetaContentBlockParam[] = archivos.map((a) =>
+      a.mime === "application/pdf"
+        ? { type: "document", source: { type: "base64", media_type: "application/pdf", data: a.base64 }, ...(a.nombre ? { title: a.nombre } : {}) }
+        : { type: "image", source: { type: "base64", media_type: a.mime as "image/jpeg", data: a.base64 } },
+    );
+    const nuevo: Anthropic.Beta.Messages.BetaMessageParam = { role: "user", content: [...bloques, { type: "text", text: texto }] };
     historial.push(nuevo);
-    await repo.anadirHistorial(leadId, nuevo);
+    const notaArchivos = archivos.length
+      ? [{ type: "text" as const, text: `[El contacto envió ${archivos.length === 1 ? "un archivo" : `${archivos.length} archivos`} (${archivos.map((a) => (a.mime === "application/pdf" ? "PDF" : "foto")).join(", ")}) que viste en este turno; no se guardan en el historial.]` }]
+      : [];
+    await repo.anadirHistorial(leadId, { role: "user", content: [...notaArchivos, { type: "text", text: texto }] });
     const usadas: string[] = [];
 
     for (let vuelta = 0; vuelta < MAX_VUELTAS; vuelta++) {

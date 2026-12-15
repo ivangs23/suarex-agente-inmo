@@ -1,5 +1,6 @@
 import { Agente, type LlamadaModelo } from "./agente.js";
 import type { Contexto } from "./herramientas.js";
+import { REF_VALORACION } from "./herramientas.js";
 import type { Agencia, Aviso, Canal, Inmueble, Lead, PropuestaCruce, Usuario } from "./tipos.js";
 import { Repo } from "./repo.js";
 import type { Db } from "./db/index.js";
@@ -21,6 +22,8 @@ import { formatoPrecio } from "./prompt.js";
 
 /** Plantilla de WhatsApp para proponer un piso pasadas las 24 h: {{1}} nombre, {{2}} el piso, {{3}} precio y zona. */
 export const PLANTILLA_NOVEDAD = "novedad_inmueble";
+/** Plantilla para preguntar qué le pareció la visita pasadas 24 h: {{1}} nombre, {{2}} el piso. */
+const PLANTILLA_OPINION = "opinion_visita";
 
 export const urlFoto = (id: string) => `${entorno.urlBase}/fotos/${id}.jpg`;
 
@@ -35,7 +38,7 @@ type Ctx = Contexto & { cred: canales.CredWhatsApp | null; tg: string | null };
  */
 export class Motor {
   private colas = new Map<string, Promise<unknown>>();
-  private pendientes = new Map<string, { agenciaId: string; textos: string[] }>();
+  private pendientes = new Map<string, { agenciaId: string; textos: string[]; archivos: ArchivoParaModelo[] }>();
   private temporizadores = new Map<string, NodeJS.Timeout>();
   private intervalo: NodeJS.Timeout | null = null;
   private agencias: Agencias;
@@ -412,16 +415,48 @@ export class Motor {
     });
   }
 
-  async recibirWhatsApp(agenciaId: string, e: { telefono: string; nombre?: string; texto: string }) {
+  /**
+   * Descarga y guarda la foto o el documento que manda el contacto. Devuelve el adjunto para el
+   * chat y, si el modelo lo puede leer (imagen o PDF), los bytes para el turno. Si falla, se sigue
+   * con una nota para que el asistente lo sepa.
+   */
+  private async recogerArchivo(
+    agenciaId: string,
+    leadId: string,
+    archivo: { mime: string; nombre?: string },
+    descargar: () => Promise<{ datos: Buffer; mime: string }>,
+  ): Promise<{ adjunto?: { tipo: "archivo"; id: string; mime: string; nombre?: string | null }; paraModelo?: ArchivoParaModelo; nota?: string }> {
+    try {
+      const { datos, mime: mimeReal } = await descargar();
+      const mime = (mimeReal || archivo.mime).toLowerCase();
+      const id = await this.repo(agenciaId).guardarArchivo(leadId, { tipo: mime, nombre: archivo.nombre, datos });
+      const adjunto = { tipo: "archivo" as const, id, mime, nombre: archivo.nombre ?? null };
+      if (IMAGENES_MODELO.includes(mime) && datos.length <= MAX_IMAGEN_MODELO) return { adjunto, paraModelo: { mime, base64: datos.toString("base64") } };
+      if (mime === "application/pdf" && datos.length <= MAX_PDF_MODELO) return { adjunto, paraModelo: { mime, base64: datos.toString("base64"), nombre: archivo.nombre } };
+      return { adjunto, nota: " [Este archivo no lo puedes abrir tú; el equipo lo ve en el panel.]" };
+    } catch (err) {
+      console.error("[archivos]", (err as Error).message);
+      return { nota: " [No se ha podido descargar el archivo. Pídele que lo reenvíe o que te cuente qué es.]" };
+    }
+  }
+
+  async recibirWhatsApp(agenciaId: string, e: { telefono: string; nombre?: string; texto: string; archivo?: canales.MensajeEntranteWA["archivo"] }) {
     const repo = this.repo(agenciaId);
     let lead = await repo.buscarLead({ telefono: e.telefono }, { incluirDescartados: true });
     if (!lead) lead = await repo.crearLead({ canal: "whatsapp", origen: "whatsapp", telefono: e.telefono, nombre: e.nombre });
     else if (lead.canal !== "whatsapp") lead = await repo.actualizarLead(lead.id, { canal: "whatsapp" });
-    await repo.anadirMensaje(lead.id, { de: "lead", canal: "whatsapp", texto: e.texto });
+    const a = e.archivo
+      ? await this.recogerArchivo(agenciaId, lead.id, e.archivo, async () => {
+          const cred = await this.agencias.credencialesWhatsApp(agenciaId);
+          if (!cred) throw new Error("WhatsApp no está conectado");
+          return canales.descargarMediaWhatsApp(cred, e.archivo!.id);
+        })
+      : null;
+    await repo.anadirMensaje(lead.id, { de: "lead", canal: "whatsapp", texto: e.texto, adjuntos: a?.adjunto ? [a.adjunto] : undefined });
     if (/^\s*(baja|stop)\s*$/i.test(e.texto)) {
       return repo.actualizarLead(lead.id, { estado: "descartado", notas: "Pidió no recibir más mensajes" });
     }
-    await this.trasMensajeDelContacto(agenciaId, lead, e.texto);
+    await this.trasMensajeDelContacto(agenciaId, lead, e.texto + (a?.nota ?? ""), a?.paraModelo);
     return lead;
   }
 
@@ -500,7 +535,7 @@ export class Motor {
     });
   }
 
-  async recibirTelegram(agenciaId: string, e: { chatId: string; nombre?: string; texto: string; telefono?: string }) {
+  async recibirTelegram(agenciaId: string, e: { chatId: string; nombre?: string; texto: string; telefono?: string; archivo?: canales.MensajeEntranteTG["archivo"] }) {
     const repo = this.repo(agenciaId);
     let lead = await repo.buscarLead({ telegramChatId: e.chatId }, { incluirDescartados: true });
     if (!lead) lead = await repo.crearLead({ canal: "telegram", origen: "telegram", telegramChatId: e.chatId, nombre: e.nombre, telefono: e.telefono });
@@ -510,11 +545,18 @@ export class Motor {
       if (e.telefono && !lead.telefono) cambios.telefono = e.telefono;
       if (Object.keys(cambios).length) lead = await repo.actualizarLead(lead.id, cambios);
     }
-    await repo.anadirMensaje(lead.id, { de: "lead", canal: "telegram", texto: e.texto });
+    const a = e.archivo
+      ? await this.recogerArchivo(agenciaId, lead.id, e.archivo, async () => {
+          const tg = await this.agencias.credencialesTelegram(agenciaId);
+          if (!tg) throw new Error("Telegram no está conectado");
+          return { ...(await canales.descargarArchivoTelegram(tg.token, e.archivo!.id)), mime: e.archivo!.mime };
+        })
+      : null;
+    await repo.anadirMensaje(lead.id, { de: "lead", canal: "telegram", texto: e.texto, adjuntos: a?.adjunto ? [a.adjunto] : undefined });
     if (/^\s*(baja|stop|\/stop)\s*$/i.test(e.texto)) {
       return repo.actualizarLead(lead.id, { estado: "descartado", notas: "Pidió no recibir más mensajes" });
     }
-    await this.trasMensajeDelContacto(agenciaId, lead, e.texto);
+    await this.trasMensajeDelContacto(agenciaId, lead, e.texto + (a?.nota ?? ""), a?.paraModelo);
     return lead;
   }
 
@@ -619,7 +661,7 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
     return (await repo.lead(id))!;
   }
 
-  private async trasMensajeDelContacto(agenciaId: string, lead: Lead, texto: string) {
+  private async trasMensajeDelContacto(agenciaId: string, lead: Lead, texto: string, archivo?: ArchivoParaModelo) {
     const repo = this.repo(agenciaId);
     if (lead.estado === "humano") {
       await repo.crearAviso({ comercialId: lead.comercialId, leadId: lead.id, tipo: "humano", urgencia: "alta", texto: `Nuevo mensaje de ${lead.nombre ?? "un contacto"} (lo llevas tú): ${texto.slice(0, 200)}` });
@@ -645,8 +687,9 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
     }
     // El contacto ha vuelto a escribir: los seguimientos empiezan de cero
     if (lead.seguimientosEnviados) await repo.actualizarLead(lead.id, { seguimientosEnviados: 0 });
-    const p = this.pendientes.get(lead.id) ?? { agenciaId, textos: [] };
+    const p = this.pendientes.get(lead.id) ?? { agenciaId, textos: [], archivos: [] };
     p.textos.push(texto);
+    if (archivo) p.archivos.push(archivo);
     this.pendientes.set(lead.id, p);
     clearTimeout(this.temporizadores.get(lead.id));
     // Agrupa varios mensajes seguidos antes de responder, como haría una persona
@@ -668,15 +711,15 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
       const lead = await ctx.repo.lead(leadId);
       if (!lead || lead.estado === "humano" || lead.estado === "descartado") return;
       const agente = new Agente(ctx, this.llamar);
-      await this.turnoYEnviar(ctx, leadId, `${agente.cabecera(lead.canal)}\n${p.textos.join("\n")}`, lead.canal);
+      await this.turnoYEnviar(ctx, leadId, `${agente.cabecera(lead.canal)}\n${p.textos.join("\n")}`, lead.canal, p.archivos);
     });
   }
 
-  private async turnoYEnviar(ctx: Ctx, leadId: string, texto: string, canal: Canal) {
+  private async turnoYEnviar(ctx: Ctx, leadId: string, texto: string, canal: Canal, archivos: ArchivoParaModelo[] = []) {
     const repo = ctx.repo;
     const comercialId = async () => (await repo.lead(leadId))?.comercialId;
     try {
-      const r = await new Agente(ctx, this.llamar).turno(leadId, texto);
+      const r = await new Agente(ctx, this.llamar).turno(leadId, texto, archivos);
       if (r.rechazado) {
         await this.enviar(ctx, leadId, "Gracias por tu mensaje. Un compañero de la agencia te responde en breve.", canal);
         await repo.actualizarLead(leadId, { estado: "humano" });
@@ -731,7 +774,8 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
 
   private async enviarPlantilla(ctx: Ctx, lead: Lead, nombre: string, extra: string[] = [], ref = lead.inmuebleRef, de: "agente" | "comercial" = "agente") {
     const inmueble = ctx.inmuebles.find((i) => i.ref === ref);
-    const parametros = [lead.nombre?.split(" ")[0] ?? "", inmueble ? inmueble.titulo.replace(/^Alquiler: /, "el ") : "el inmueble", ...extra];
+    const piso = inmueble ? inmueble.titulo.replace(/^Alquiler: /, "el ") : ref === REF_VALORACION ? "la valoración de tu vivienda" : "el inmueble";
+    const parametros = [lead.nombre?.split(" ")[0] ?? "", piso, ...extra];
     const plantilla = ctx.agencia.config.whatsapp.plantillas[nombre] ?? "";
     const r = await canales.whatsappPlantilla(ctx.cred, lead.telefono!, nombre, parametros);
     await ctx.repo.anadirMensaje(lead.id, { de, canal: "whatsapp", texto: canales.rellenarPlantilla(plantilla, parametros), plantilla: nombre, idExterno: canales.idEnviado(r) });
@@ -843,6 +887,7 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
       await this.refrescarCalendarios(a).catch((e) => console.error(`[calendarios ${a.slug}]`, (e as Error).message));
       await this.seguimientos(a.id).catch((e) => console.error(`[seguimientos ${a.slug}]`, (e as Error).message));
       await this.recordatorios(a.id).catch((e) => console.error(`[recordatorios ${a.slug}]`, (e as Error).message));
+      await this.trasVisitas(a.id).catch((e) => console.error(`[tras visita ${a.slug}]`, (e as Error).message));
       await this.resumenSiToca(a).catch((e) => console.error(`[resumen ${a.slug}]`, (e as Error).message));
     }
   }
@@ -898,7 +943,9 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
       const comercial = ctx.comerciales.find((c) => c.id === v.comercialId);
       const nombre = lead.nombre?.split(" ")[0];
       const texto = [
-        `Hola${nombre ? " " + nombre : ""}, te recuerdo tu visita a *${inm?.titulo ?? v.ref}* el *${cuando}*.`,
+        v.ref === REF_VALORACION
+          ? `Hola${nombre ? " " + nombre : ""}, te recuerdo que el *${cuando}* vamos a tu vivienda para la valoración${lead.cualificacion.propietario_direccion ? ` (${lead.cualificacion.propietario_direccion})` : ""}.`
+          : `Hola${nombre ? " " + nombre : ""}, te recuerdo tu visita a *${inm?.titulo ?? v.ref}* el *${cuando}*.`,
         inm?.direccion ? `Dirección: ${inm.direccion}.` : "",
         comercial ? `Te atenderá ${comercial.nombre}${comercial.telefono ? ` (${comercial.telefono})` : ""}.` : "",
         "Si no puedes venir, contéstame y buscamos otro hueco.",
@@ -920,6 +967,59 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
       }
     }
     return enviados;
+  }
+
+  /**
+   * Unas horas después de la visita, el asistente pregunta qué le pareció. Si el cliente ya ha
+   * escrito después de la visita, no hace falta. En WhatsApp fuera de las 24 h se usa la plantilla
+   * «opinion_visita» si está aprobada; si no, se pide al comercial que le pregunte él.
+   */
+  async trasVisitas(agenciaId: string) {
+    const ctx = await this.contexto(agenciaId);
+    // Las agencias creadas antes de esta función no lo tienen en la configuración: 3 h por defecto
+    const horas = ctx.agencia.config.trasVisita?.horasDespues ?? 3;
+    if (!horas) return [];
+    const preguntadas: string[] = [];
+    for (const v of await ctx.repo.visitasParaOpinion(this.opciones.ahora(), horas)) {
+      await ctx.repo.marcarOpinionPedida(v.id); // antes de enviar: un fallo no repite la pregunta cada minuto
+      const lead = await ctx.repo.lead(v.leadId);
+      if (!lead) continue;
+      if (lead.mensajes.some((m) => m.de === "lead" && new Date(m.en).getTime() > new Date(v.fin).getTime())) continue;
+      const inm = ctx.inmuebles.find((i) => i.ref === v.ref);
+      const comercial = ctx.comerciales.find((c) => c.id === v.comercialId);
+      try {
+        await this.encolar(lead.id, async () => {
+          if (lead.canal === "whatsapp" && this.fueraDeVentana(lead)) {
+            if (!ctx.agencia.config.whatsapp.plantillas[PLANTILLA_OPINION]) {
+              await ctx.repo.crearAviso({
+                comercialId: v.comercialId,
+                leadId: lead.id,
+                tipo: "visita",
+                urgencia: "normal",
+                texto: `Pregunta tú a ${lead.nombre ?? "el contacto"} qué le pareció ${v.ref}: por WhatsApp no se le puede escribir sin la plantilla «${PLANTILLA_OPINION}».`,
+              });
+              return;
+            }
+            await this.enviarPlantilla(ctx, lead, PLANTILLA_OPINION, [], v.ref);
+            return;
+          }
+          const agente = new Agente(ctx, this.llamar);
+          await this.turnoYEnviar(
+            ctx,
+            lead.id,
+            `${agente.cabecera(lead.canal)}
+[Evento interno: hace unas horas fue su visita a ${v.ref}${inm ? ` (${inm.titulo})` : ""}${comercial ? ` con ${comercial.nombre}` : ""}. Escríbele un mensaje breve preguntando qué le pareció. No propongas nada todavía. Cuando conteste, usa registrar_opinion_visita.]`,
+            lead.canal,
+          );
+        });
+        preguntadas.push(v.id);
+      } catch (e) {
+        const motivo = (e as Error).message;
+        console.error(`[tras visita ${ctx.agencia.slug}]`, motivo);
+        await this.envioFallido(ctx, lead, `No se ha podido preguntar a ${lead.nombre ?? "un contacto"} qué le pareció la visita a ${v.ref} (${motivo}). Pregúntale tú.`, motivo);
+      }
+    }
+    return preguntadas;
   }
 
   /** Envía el siguiente seguimiento a quien lleve el tiempo configurado sin responder. `forzar` ignora los tiempos (demo). */
@@ -979,6 +1079,16 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
 }
 
 export type { Agencia };
+
+/** Foto o PDF del contacto que se pasa al modelo en el turno. */
+export interface ArchivoParaModelo {
+  mime: string;
+  base64: string;
+  nombre?: string;
+}
+const IMAGENES_MODELO = ["image/jpeg", "image/png", "image/gif", "image/webp"];
+const MAX_IMAGEN_MODELO = 5 * 1024 * 1024;
+const MAX_PDF_MODELO = 8 * 1024 * 1024;
 
 /**
  * Plantillas que el equipo puede enviar a mano: las que solo usan {{1}} (nombre) y {{2}} (piso).

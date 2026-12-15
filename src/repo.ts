@@ -100,7 +100,7 @@ const filaAPropuesta = (f: any): PropuestaCruce => ({
 
 /** Fotos por inmueble como máximo. */
 export const MAX_FOTOS_INMUEBLE = 12;
-export const filaAVisita = (f: any): Visita => ({ id: f.id, leadId: f.lead_id, ref: f.ref, comercialId: f.comercial_id, inicio: f.inicio, fin: f.fin, estado: f.estado, resultado: f.resultado ?? null, creadaEn: f.creada_en });
+export const filaAVisita = (f: any): Visita => ({ id: f.id, leadId: f.lead_id, ref: f.ref, comercialId: f.comercial_id, inicio: f.inicio, fin: f.fin, estado: f.estado, resultado: f.resultado ?? null, opinion: f.opinion ?? null, interes: f.interes ?? null, creadaEn: f.creada_en });
 const filaANota = (f: any): NotaLead => ({
   id: f.id,
   leadId: f.lead_id,
@@ -456,6 +456,20 @@ export class Repo {
     return msg;
   }
 
+  /** Guarda una foto o documento que ha mandado el contacto. */
+  async guardarArchivo(leadId: string, a: { tipo: string; nombre?: string | null; datos: Buffer }) {
+    const id = randomUUID();
+    await this.db.query("insert into archivos_lead (id, agencia_id, lead_id, tipo, nombre, datos, en) values ($1, $2, $3, $4, $5, $6, $7)", [
+      id, this.agenciaId, leadId, a.tipo, a.nombre ?? null, a.datos, this.ahora(),
+    ]);
+    return id;
+  }
+
+  async archivo(id: string): Promise<{ tipo: string; nombre: string | null; datos: Buffer } | undefined> {
+    const [f] = await this.db.query("select tipo, nombre, datos from archivos_lead where agencia_id = $1 and id = $2", [this.agenciaId, id]);
+    return f ? { tipo: f.tipo, nombre: f.nombre, datos: Buffer.from(f.datos) } : undefined;
+  }
+
   /** WhatsApp avisa de que un mensaje enviado no se entregó. Devuelve el mensaje marcado, si es de esta agencia. */
   async marcarNoEntregado(idExterno: string, error: string): Promise<{ leadId: string; texto: string } | undefined> {
     const [f] = await this.db.query(
@@ -509,6 +523,37 @@ export class Repo {
   }
 
   /** Visitas que necesitan recordatorio: empiezan dentro de `horas`, no se ha enviado y se agendaron antes de esa ventana. */
+  /**
+   * Visitas que acabaron hace más de `horas` y de las que aún no se ha preguntado. Solo las de las
+   * últimas 48 h: no se pregunta por visitas antiguas. Las marcadas «No vino» no cuentan.
+   */
+  async visitasParaOpinion(ahora: Date, horas: number): Promise<Visita[]> {
+    const filas = await this.db.query(
+      `select v.* from visitas v join leads l on l.id = v.lead_id
+       where v.agencia_id = $1 and v.estado = 'agendada' and v.opinion_pedida_en is null and v.opinion is null and v.ref <> 'VALORACION'
+         and coalesce(v.resultado, 'hecha') = 'hecha'
+         and v.fin <= $2 and v.fin > $3
+         and l.estado not in ('descartado', 'humano')
+       order by v.fin`,
+      [this.agenciaId, new Date(ahora.getTime() - horas * 3_600_000).toISOString(), new Date(ahora.getTime() - 48 * 3_600_000).toISOString()],
+    );
+    return filas.map(filaAVisita);
+  }
+
+  async marcarOpinionPedida(id: string) {
+    await this.db.query("update visitas set opinion_pedida_en = $3 where agencia_id = $1 and id = $2", [this.agenciaId, id, this.ahora()]);
+  }
+
+  /** Guarda lo que dijo el cliente; si nadie había marcado el resultado, la visita cuenta como hecha. */
+  async guardarOpinion(id: string, opinion: string, interes: string) {
+    const [f] = await this.db.query(
+      "update visitas set opinion = $3, interes = $4, resultado = coalesce(resultado, 'hecha') where agencia_id = $1 and id = $2 returning *",
+      [this.agenciaId, id, opinion, interes],
+    );
+    this.avisar("visita");
+    return f ? filaAVisita(f) : null;
+  }
+
   async visitasParaRecordar(ahora: Date, horas: number): Promise<Visita[]> {
     const limite = new Date(ahora.getTime() + horas * 3_600_000).toISOString();
     const filas = await this.db.query(
