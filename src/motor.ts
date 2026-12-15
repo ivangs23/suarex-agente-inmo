@@ -6,7 +6,9 @@ import type { Db } from "./db/index.js";
 import { Agencias } from "./agencias.js";
 import { entorno } from "./config.js";
 import * as canales from "./canales.js";
-import type { LeadPortal } from "./portal.js";
+import { esEmailDePortal, leerEmailPortal, type LeadPortal } from "./portal.js";
+import { imapReal, leerDireccionDe, MAXIMO_POR_VUELTA, type ClienteBuzon } from "./buzon.js";
+import type { EmailEntrante } from "./emailEntrante.js";
 import { diaYHora, fechaLocal } from "./tiempo.js";
 import { CONSERVACION_MESES_POR_DEFECTO } from "./legal.js";
 import { construirResumen } from "./resumen.js";
@@ -34,7 +36,7 @@ export class Motor {
   constructor(
     private db: Db,
     private llamar: LlamadaModelo,
-    private opciones: { agruparMs: number; ahora: () => Date; correo?: typeof canales.enviarEmail } = { agruparMs: entorno.agruparMs, ahora: () => new Date() },
+    private opciones: { agruparMs: number; ahora: () => Date; correo?: typeof canales.enviarEmail; imap?: ClienteBuzon } = { agruparMs: entorno.agruparMs, ahora: () => new Date() },
   ) {
     this.agencias = new Agencias(db);
     this.usuarios = new Usuarios(db);
@@ -247,6 +249,61 @@ export class Motor {
     return lead;
   }
 
+  /** Un email ya normalizado (webhook o buzón): aviso de portal, respuesta de un cliente o nada. */
+  async entradaEmail(agenciaId: string, e: EmailEntrante, soloConocidos = false): Promise<"portal" | "cliente" | "ignorado"> {
+    // Los avisos de portales se leen del cuerpo entero (también si llegan reenviados)
+    if (esEmailDePortal(e.asunto, e.completo)) {
+      await this.recibirLeadPortal(agenciaId, leerEmailPortal(e.asunto, e.completo, e.de), { asunto: e.asunto, texto: e.completo });
+      return "portal";
+    }
+    // Rebotes y respuestas automáticas no se contestan: evita bucles entre contestadores
+    if (e.automatico || !e.texto) return "ignorado";
+    // En el buzón de la agencia hay de todo (proveedores, bancos, compañeros): solo se contesta
+    // a quien ya es contacto; el resto lo sigue viendo la agencia en su correo, como siempre
+    if (soloConocidos && !(await this.repo(agenciaId).buscarLead({ email: e.de }))) return "ignorado";
+    await this.recibirEmail(agenciaId, { de: e.de, nombre: e.nombre, asunto: e.asunto, texto: e.texto });
+    return "cliente";
+  }
+
+  private revisandoBuzon = new Set<string>();
+  private ultimaRevisionBuzon = new Map<string, number>();
+
+  /** Lee los correos nuevos del buzón de la agencia (como mucho cada 2 minutos). */
+  async revisarBuzon(agenciaId: string, forzar = false) {
+    const ahora = this.opciones.ahora().getTime();
+    if (!forzar && ahora - (this.ultimaRevisionBuzon.get(agenciaId) ?? 0) < 120_000) return null;
+    if (this.revisandoBuzon.has(agenciaId)) return null;
+    const b = await this.agencias.buzon(agenciaId);
+    if (!b) return null;
+    this.revisandoBuzon.add(agenciaId);
+    this.ultimaRevisionBuzon.set(agenciaId, ahora);
+    const cuenta = { portal: 0, cliente: 0, ignorado: 0 };
+    try {
+      const imap = this.opciones.imap ?? imapReal;
+      const r = await imap.leer(b.cred, b.posicion, MAXIMO_POR_VUELTA);
+      // Se guarda la posición antes de procesar: un fallo nunca hace contestar dos veces
+      await this.agencias.anotarBuzon(agenciaId, { posicion: r.posicion, revisado: this.opciones.ahora(), error: null });
+      const propias = new Set([b.cred.usuario.toLowerCase(), leerDireccionDe(entorno.email.from)].filter(Boolean));
+      for (const e of r.correos) {
+        if (propias.has(e.de)) {
+          cuenta.ignorado++;
+          continue;
+        }
+        try {
+          cuenta[await this.entradaEmail(agenciaId, e, true)]++;
+        } catch (x) {
+          console.error("[buzón]", (x as Error).message);
+        }
+      }
+      return cuenta;
+    } catch (x) {
+      await this.agencias.anotarBuzon(agenciaId, { revisado: this.opciones.ahora(), error: (x as Error).message });
+      throw x;
+    } finally {
+      this.revisandoBuzon.delete(agenciaId);
+    }
+  }
+
   async recibirEmail(agenciaId: string, e: { de: string; nombre?: string; asunto: string; texto: string }) {
     const repo = this.repo(agenciaId);
     let lead = await repo.buscarLead({ email: e.de });
@@ -369,7 +426,8 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
         asunto,
         texto,
         nombreRemitente: ctx.agencia.nombre,
-        responderA: entorno.email.dominioEntrante ? `${ctx.agencia.emailToken}@${entorno.email.dominioEntrante}` : undefined,
+        // Las respuestas del cliente vuelven al buzón que lee la app
+        responderA: ctx.agencia.buzon?.usuario || (entorno.email.dominioEntrante ? `${ctx.agencia.emailToken}@${entorno.email.dominioEntrante}` : undefined),
       });
       await ctx.repo.anadirMensaje(leadId, { de, canal, texto, asunto });
     }
@@ -454,6 +512,7 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
     await this.purgarAntiguos().catch((e) => console.error("[conservación]", e));
     for (const a of await this.agencias.listar()) {
       if (!a.activa) continue;
+      await this.revisarBuzon(a.id).catch((e) => console.error(`[buzón ${a.slug}]`, (e as Error).message));
       await this.seguimientos(a.id);
       await this.recordatorios(a.id);
       await this.resumenSiToca(a).catch((e) => console.error(`[resumen ${a.slug}]`, (e as Error).message));

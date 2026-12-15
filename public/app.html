@@ -177,7 +177,20 @@
 
   <div class="vista" id="v-integraciones" hidden>
     <div class="contenedor">
-      <div class="tarjeta"><h3>Email</h3>
+      <div class="tarjeta"><h3>Buzón de la agencia</h3>
+        <p id="buzon-estado"></p>
+        <p class="ayuda">La app mira este buzón cada 2 minutos. Contesta a los avisos de Idealista, Fotocasa, Habitaclia… y a los clientes que ya están en la app. El resto del correo no lo toca: no lo marca como leído, no lo mueve ni lo borra. Solo lee lo que llega desde que lo conectas.</p>
+        <p class="ayuda">Con Gmail: activa la verificación en dos pasos y crea una <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">contraseña de aplicación</a>. Pega aquí esa, no la contraseña normal.</p>
+        <form id="form-buzon" class="rejilla" style="margin-top:10px">
+          <div class="campo"><label>Email del buzón</label><input name="usuario" type="email" required autocomplete="off" /></div>
+          <div class="campo"><label>Contraseña de aplicación</label><input name="contrasena" type="password" required autocomplete="new-password" /></div>
+          <div class="campo"><label>Servidor IMAP (vacío = automático en Gmail y Outlook)</label><input name="servidor" placeholder="imap.gmail.com" /></div>
+          <div class="campo"><label>Puerto</label><input name="puerto" type="number" value="993" /></div>
+          <div class="campo" style="align-self:end"><button class="primario">Conectar</button></div>
+        </form>
+        <div class="fila-botones"><button id="buzon-revisar" hidden>Revisar ahora</button><button id="buzon-desconectar" hidden>Desconectar</button></div>
+      </div>
+      <div class="tarjeta"><h3>Email por reenvío (avanzado)</h3>
         <p>Reenvía a esta agencia los avisos de los portales y el buzón de contacto. El proveedor de email entrante debe hacer un POST a:</p>
         <div class="copiar" id="email-webhook"></div>
         <p id="email-direccion-p" hidden>O reenvía directamente a la dirección: <span class="copiar" id="email-direccion"></span></p>

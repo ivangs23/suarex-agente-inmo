@@ -18,6 +18,17 @@ Lista para cada cliente, de la firma al primer lead atendido. Lo que hace SuarEx
 
 ## 3. Email (portales y buzón de contacto)
 
+**Lo normal: conectar el buzón de la agencia** (Canales, «Buzón de la agencia»). No hace falta dominio ni proveedor de email entrante.
+
+1. **(agencia)** Con Gmail: activar la verificación en dos pasos y crear una contraseña de aplicación en https://myaccount.google.com/apppasswords. Con otro correo (Hostinger, Outlook…): su servidor IMAP y la contraseña del buzón.
+2. **(agencia)** Pegar el email y esa contraseña en el panel. La escribe la agencia; se guarda cifrada y nunca vuelve a mostrarse.
+3. La app lee el buzón cada 2 minutos, solo lo que llegue desde que se conecta. No marca nada como leído, ni mueve ni borra.
+4. Contesta a los **avisos de portales** (crea el contacto) y a los **correos de quien ya es contacto** (sigue la conversación). Lo demás (proveedores, bancos, boletines, respuestas automáticas) se queda en el correo de la agencia sin contestar.
+5. Los emails que envía el asistente llevan como «responder a» el buzón de la agencia, así las respuestas vuelven a él.
+6. Si el buzón da error (contraseña cambiada, por ejemplo), se ve en Canales. «Revisar ahora» fuerza una lectura.
+
+**Alternativa avanzada: reenvío a un webhook** (si la agencia no quiere dar acceso a su buzón):
+
 1. **(SuarEx)** En la pestaña *Canales* está la URL secreta de entrada de la agencia (y su dirección, si hay `EMAIL_DOMINIO_ENTRANTE`).
 2. **(SuarEx)** En el proveedor de email entrante, una ruta que haga `POST` a esa URL. Se entienden directamente Postmark Inbound (JSON), CloudMailin (JSON normalizado) y Mailgun Routes (formulario), además del formato propio `{from, fromName, subject, text}`. Las citas del hilo anterior se quitan solas y las respuestas automáticas (vacaciones, rebotes) no se contestan.
 3. **(agencia)** En su correo, una regla que reenvíe a esa dirección los avisos de lead de cada portal (Idealista, Fotocasa, Habitaclia, pisos.com) y, si quiere, el buzón de contacto de la web.

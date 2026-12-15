@@ -18,12 +18,13 @@ import { filaAComercial } from "./repo.js";
 import { filasAInmuebles, inmueblesACsv } from "./importar.js";
 import { esquemaOperacion, informeACsv, informeMensual } from "./informe.js";
 import { fechaLocal } from "./tiempo.js";
+import { imapReal, servidorPorDefecto, type ClienteBuzon } from "./buzon.js";
 import type { Lead, Rol } from "./tipos.js";
 
 type Async = (req: Request, res: Response) => Promise<unknown>;
 const a = (f: Async) => (req: Request, res: Response, next: NextFunction) => f(req, res).catch(next);
 
-export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () => Date; agruparMs?: number; correo?: typeof canales.enviarEmail } = {}) {
+export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () => Date; agruparMs?: number; correo?: typeof canales.enviarEmail; imap?: ClienteBuzon } = {}) {
   const agencias = new Agencias(db);
   const usuarios = new Usuarios(db);
   const reloj = opciones.ahora ?? (() => new Date());
@@ -31,6 +32,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     agruparMs: opciones.agruparMs ?? entorno.agruparMs,
     ahora: opciones.ahora ?? (() => new Date()),
     correo: opciones.correo,
+    imap: opciones.imap,
   });
 
   const app = express();
@@ -92,17 +94,13 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       if (!ag) return res.sendStatus(404);
       const e = normalizarEmailEntrante(req.body);
       if (!e) return res.status(400).json({ error: "No se reconoce el remitente del email" });
-      // Los avisos de portales se leen del cuerpo entero (también si llegan reenviados)
-      if (esEmailDePortal(e.asunto, e.completo)) {
-        res.sendStatus(202);
-        motor.recibirLeadPortal(ag.id, leerEmailPortal(e.asunto, e.completo, e.de), { asunto: e.asunto, texto: e.completo }).catch((x) => console.error("[email]", x));
-        return;
+      if (!esEmailDePortal(e.asunto, e.completo)) {
+        // Rebotes y respuestas automáticas no se contestan: evita bucles entre contestadores
+        if (e.automatico) return res.status(202).json({ ignorado: "respuesta automática" });
+        if (!e.texto) return res.status(202).json({ ignorado: "sin texto" });
       }
-      // Rebotes y respuestas automáticas no se contestan: evita bucles entre contestadores
-      if (e.automatico) return res.status(202).json({ ignorado: "respuesta automática" });
-      if (!e.texto) return res.status(202).json({ ignorado: "sin texto" });
       res.sendStatus(202);
-      motor.recibirEmail(ag.id, { de: e.de, nombre: e.nombre, asunto: e.asunto, texto: e.texto }).catch((x) => console.error("[email]", x));
+      motor.entradaEmail(ag.id, e).catch((x) => console.error("[email]", x));
     }),
   );
 
@@ -427,6 +425,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
           whatsappConectado: x.tieneWhatsapp,
           telegramConectado: x.tieneTelegram,
           telegramBot: x.telegramBot,
+          buzon: x.buzon,
         },
       });
     }),
@@ -493,6 +492,50 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       if (!r.success) return res.status(400).json({ error: r.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
       const nombre = String(req.body?.nombre ?? "").trim() || undefined;
       await agencias.actualizar(idAg(req), { nombre, config: r.data as any });
+      res.json({ ok: true });
+    }),
+  );
+  ag.put(
+    "/buzon",
+    admin,
+    a(async (req, res) => {
+      const usuario = String(req.body?.usuario ?? "").trim().toLowerCase();
+      const contrasena = String(req.body?.contrasena ?? "").replace(/\s+/g, ""); // Google la enseña en grupos de 4
+      const host = String(req.body?.servidor ?? "").trim() || servidorPorDefecto(usuario);
+      const puerto = Number(req.body?.puerto ?? 993) || 993;
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(usuario) || !contrasena) return res.status(400).json({ error: "Faltan el email y la contraseña de aplicación" });
+      if (!host) return res.status(400).json({ error: "Indica el servidor IMAP de tu correo (por ejemplo imap.hostinger.com)" });
+      if (!/^[a-z0-9.-]+$/i.test(host) || puerto < 1 || puerto > 65535) return res.status(400).json({ error: "Servidor o puerto no válidos" });
+      const cred = { host, puerto, usuario, contrasena };
+      try {
+        await (opciones.imap ?? imapReal).probar(cred);
+      } catch (e) {
+        return res.status(400).json({ error: (e as Error).message });
+      }
+      await agencias.guardarBuzon(idAg(req), cred);
+      // Fija desde dónde empezar: solo se leerán los correos que lleguen a partir de ahora
+      await motor.revisarBuzon(idAg(req), true).catch(() => {});
+      res.json({ ok: true, usuario, servidor: host });
+    }),
+  );
+  ag.post(
+    "/buzon/revisar",
+    admin,
+    a(async (req, res) => {
+      try {
+        const r = await motor.revisarBuzon(idAg(req), true);
+        if (!r) return res.status(400).json({ error: "No hay ningún buzón conectado" });
+        res.json(r);
+      } catch (e) {
+        res.status(400).json({ error: (e as Error).message });
+      }
+    }),
+  );
+  ag.delete(
+    "/buzon",
+    admin,
+    a(async (req, res) => {
+      await agencias.guardarBuzon(idAg(req), null);
       res.json({ ok: true });
     }),
   );
