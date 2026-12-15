@@ -25,7 +25,7 @@
   <button data-vista="inmuebles">Inmuebles</button>
   <button data-vista="equipo" data-admin>Equipo</button>
   <button data-vista="configuracion" data-admin>Configuración</button>
-  <button data-vista="integraciones" data-admin>WhatsApp y email</button>
+  <button data-vista="integraciones" data-admin>Canales</button>
 </nav>
 <main>
   <div class="vista conversaciones" id="v-conversaciones">
@@ -37,7 +37,7 @@
       <div id="chat-cabecera"><div><b id="chat-nombre">Elige un contacto</b><div class="modo" id="chat-sub"></div></div><div id="chat-acciones"></div></div>
       <div class="scroll"><div id="mensajes"></div></div>
       <div id="composer" hidden>
-        <select id="canal"><option value="whatsapp">WhatsApp</option><option value="email">Email</option></select>
+        <select id="canal"><option value="whatsapp">WhatsApp</option><option value="telegram">Telegram</option><option value="email">Email</option></select>
         <textarea id="texto"></textarea>
         <button class="primario" id="enviar">Enviar</button>
       </div>
@@ -142,6 +142,22 @@
         <div class="copiar" id="email-webhook"></div>
         <p id="email-direccion-p" hidden>O reenvía directamente a la dirección: <span class="copiar" id="email-direccion"></span></p>
         <div class="fila-botones"><button id="regenerar-email">Cambiar la URL secreta</button></div>
+      </div>
+      <div class="tarjeta"><h3>Telegram</h3>
+        <p id="tg-estado"></p>
+        <details class="ayuda"><summary>Cómo crear el bot (2 minutos)</summary>
+          <ol>
+            <li>En Telegram, abre <b>@BotFather</b> y escribe <code>/newbot</code>.</li>
+            <li>Ponle un nombre (por ejemplo, el de la agencia) y un usuario que acabe en <code>bot</code>.</li>
+            <li>BotFather te da un token del tipo <code>123456789:AA…</code>. Pégalo aquí.</li>
+          </ol>
+        </details>
+        <form id="form-tg-conectar" class="rejilla" style="margin-top:10px">
+          <div class="campo"><label>Token del bot</label><input name="token" type="password" required autocomplete="off" placeholder="123456789:AA…" /></div>
+          <div class="campo" style="align-self:end"><button class="primario">Conectar bot</button></div>
+        </form>
+        <div class="fila-botones"><button id="tg-desconectar">Desconectar</button></div>
+        <p class="ayuda">El token se guarda cifrado y no se vuelve a mostrar. Quien escriba al bot aparece como un contacto nuevo y el asistente le contesta por Telegram.</p>
       </div>
       <div class="tarjeta"><h3>WhatsApp Business (Cloud API)</h3>
         <p id="wa-estado"></p>

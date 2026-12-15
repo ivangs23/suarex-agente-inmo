@@ -100,6 +100,85 @@ export function mensajesWhatsApp(payload: any): MensajeEntranteWA[] {
   return res;
 }
 
+// ---------- Telegram (un bot por agencia, creado con @BotFather) ----------
+
+export interface CredTelegram {
+  token: string;
+  /** Lo manda Telegram en la cabecera X-Telegram-Bot-Api-Secret-Token de cada webhook */
+  secreto: string;
+}
+
+/** Se lee en cada llamada para poder apuntar a un Telegram falso en los tests. */
+const apiTelegram = () => process.env.TELEGRAM_API_URL ?? "https://api.telegram.org";
+
+async function telegram(token: string, metodo: string, cuerpo?: unknown): Promise<any> {
+  const r = await fetch(`${apiTelegram()}/bot${token}/${metodo}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(cuerpo ?? {}),
+  });
+  const j: any = await r.json().catch(() => ({}));
+  if (!r.ok || !j.ok) {
+    const m = j?.description ?? `HTTP ${r.status}`;
+    throw new Error(r.status === 401 || r.status === 404 ? `Telegram rechaza el token del bot: ${m}` : `Telegram ${metodo}: ${m}`);
+  }
+  return j.result;
+}
+
+/** Comprueba el token y devuelve el @usuario del bot. */
+export async function comprobarTelegram(token: string): Promise<{ bot: string; nombre: string }> {
+  const yo = await telegram(token, "getMe");
+  return { bot: yo.username, nombre: yo.first_name ?? "" };
+}
+
+/** Dice a Telegram adónde mandar los mensajes del bot. */
+export async function webhookTelegram(cred: CredTelegram, url: string) {
+  await telegram(cred.token, "setWebhook", { url, secret_token: cred.secreto, allowed_updates: ["message"], drop_pending_updates: false });
+}
+
+export async function quitarWebhookTelegram(token: string) {
+  await telegram(token, "deleteWebhook").catch(() => undefined);
+}
+
+/** Pasa la *negrita* de estilo WhatsApp a HTML de Telegram, escapando el resto. */
+export function textoTelegram(texto: string) {
+  const html = texto.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return html.replace(/(^|[\s(¿¡])\*([^*\n]+?)\*(?=$|[\s.,;:!?)])/g, "$1<b>$2</b>");
+}
+
+export async function telegramTexto(cred: CredTelegram | null, chatId: string, texto: string) {
+  if (!cred) return { simulado: true };
+  return telegram(cred.token, "sendMessage", { chat_id: chatId, text: textoTelegram(texto), parse_mode: "HTML", link_preview_options: { is_disabled: true } });
+}
+
+export function secretoTelegramValido(recibido: string | undefined, esperado: string) {
+  if (!recibido || !esperado) return false;
+  const a = Buffer.from(recibido);
+  const b = Buffer.from(esperado);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+export interface MensajeEntranteTG {
+  chatId: string;
+  nombre?: string;
+  texto: string;
+}
+
+/** Extrae el mensaje de un update de Telegram. Solo chats privados: grupos y canales se ignoran. */
+export function mensajeTelegram(update: any): MensajeEntranteTG | null {
+  const m = update?.message;
+  if (!m?.chat || m.chat.type !== "private") return null;
+  const nombre = [m.from?.first_name, m.from?.last_name].filter(Boolean).join(" ") || undefined;
+  let texto: string | undefined = m.text ?? m.caption;
+  if (texto && /^\/start(\s|$)/.test(texto)) texto = "Hola"; // botón «Iniciar» del bot
+  if (!texto) {
+    const tipo = ["photo", "voice", "audio", "video", "document", "sticker", "location", "contact"].find((k) => k in m) ?? "desconocido";
+    if (tipo === "contact" && m.contact?.phone_number) texto = `Mi teléfono es ${m.contact.phone_number}`;
+    else texto = `[El contacto ha enviado un mensaje de tipo ${tipo} que no se puede leer automáticamente]`;
+  }
+  return { chatId: String(m.chat.id), nombre, texto };
+}
+
 let transporte: Transporter | null = null;
 
 export async function enviarEmail(d: { para: string; asunto: string; texto: string; nombreRemitente: string; responderA?: string }) {

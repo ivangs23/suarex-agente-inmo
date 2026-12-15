@@ -67,6 +67,8 @@ const filaAAgencia = (f: any): Agencia => ({
   emailToken: f.email_token,
   whatsappPhoneNumberId: f.whatsapp_phone_number_id,
   tieneWhatsapp: Boolean(f.whatsapp_credenciales),
+  telegramBot: f.telegram_bot ?? null,
+  tieneTelegram: Boolean(f.telegram_credenciales),
   creadaEn: f.creada_en,
 });
 
@@ -130,6 +132,39 @@ export class Agencias {
     const [f] = await this.db.query("select whatsapp_phone_number_id, whatsapp_credenciales from agencias where id = $1", [id]);
     if (!f?.whatsapp_credenciales || !f.whatsapp_phone_number_id) return null;
     return { phoneNumberId: f.whatsapp_phone_number_id, ...JSON.parse(descifrar(f.whatsapp_credenciales)) };
+  }
+
+  async porTelegramWebhook(token: string) {
+    const [f] = await this.db.query("select * from agencias where telegram_webhook_token = $1 and activa", [token]);
+    return f ? filaAAgencia(f) : undefined;
+  }
+
+  /** Guarda el bot cifrado con un secreto nuevo para su webhook. Devuelve las credenciales y la ruta del webhook. */
+  async guardarTelegram(id: string, d: { token: string; bot: string } | null) {
+    if (!d) {
+      await this.db.query("update agencias set telegram_credenciales = null, telegram_bot = null, telegram_webhook_token = null where id = $1", [id]);
+      return null;
+    }
+    const cred = { token: d.token, secreto: tokenAleatorio(24) };
+    const ruta = tokenAleatorio(18);
+    await this.db.query("update agencias set telegram_credenciales = $2, telegram_bot = $3, telegram_webhook_token = $4 where id = $1", [
+      id,
+      cifrar(JSON.stringify(cred)),
+      d.bot,
+      ruta,
+    ]);
+    return { cred, ruta };
+  }
+
+  async credencialesTelegram(id: string): Promise<{ token: string; secreto: string } | null> {
+    const [f] = await this.db.query("select telegram_credenciales from agencias where id = $1", [id]);
+    return f?.telegram_credenciales ? JSON.parse(descifrar(f.telegram_credenciales)) : null;
+  }
+
+  /** Agencias con bot, para volver a registrar su webhook al arrancar (por si cambia URL_BASE). */
+  async conTelegram(): Promise<{ id: string; ruta: string }[]> {
+    const filas = await this.db.query("select id, telegram_webhook_token from agencias where telegram_credenciales is not null and telegram_webhook_token is not null");
+    return filas.map((f) => ({ id: f.id, ruta: f.telegram_webhook_token }));
   }
 
   async regenerarEmailToken(id: string) {

@@ -16,6 +16,7 @@ const COLUMNAS_LEAD: Record<string, string> = {
   nombre: "nombre",
   telefono: "telefono",
   email: "email",
+  telegramChatId: "telegram_chat_id",
   canal: "canal",
   origen: "origen",
   inmuebleRef: "inmueble_ref",
@@ -37,6 +38,7 @@ function filaALead(f: any, mensajes: MensajeVisible[] = []): Lead {
     nombre: f.nombre,
     telefono: f.telefono,
     email: f.email,
+    telegramChatId: f.telegram_chat_id ?? null,
     canal: f.canal,
     origen: f.origen,
     inmuebleRef: f.inmueble_ref,
@@ -165,12 +167,20 @@ export class Repo {
     return f ? this.lead(f.id) : undefined;
   }
 
+  async buscarLeadTelegram(chatId: string): Promise<Lead | undefined> {
+    const [f] = await this.db.query(
+      "select id from leads where agencia_id = $1 and telegram_chat_id = $2 and estado <> 'descartado' order by creado_en desc limit 1",
+      [this.agenciaId, chatId],
+    );
+    return f ? this.lead(f.id) : undefined;
+  }
+
   async crearLead(d: Partial<Lead> & Pick<Lead, "canal" | "origen">): Promise<Lead> {
     const id = randomUUID();
     await this.db.query(
-      `insert into leads (id, agencia_id, nombre, telefono, telefono_norm, email, canal, origen, inmueble_ref, comercial_id, asunto_email, creado_en)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-      [id, this.agenciaId, d.nombre ?? null, d.telefono ?? null, d.telefono ? normalizarTelefono(d.telefono) : null, d.email ?? null, d.canal, d.origen, d.inmuebleRef ?? null, d.comercialId ?? null, d.asuntoEmail ?? null, this.ahora()],
+      `insert into leads (id, agencia_id, nombre, telefono, telefono_norm, email, canal, origen, inmueble_ref, comercial_id, asunto_email, creado_en, telegram_chat_id)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+      [id, this.agenciaId, d.nombre ?? null, d.telefono ?? null, d.telefono ? normalizarTelefono(d.telefono) : null, d.email ?? null, d.canal, d.origen, d.inmuebleRef ?? null, d.comercialId ?? null, d.asuntoEmail ?? null, this.ahora(), d.telegramChatId ?? null],
     );
     this.avisar("lead");
     return (await this.lead(id))!;

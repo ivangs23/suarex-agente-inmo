@@ -5,6 +5,7 @@ import { conectar, migrar } from "./db/index.js";
 import { Usuarios } from "./auth.js";
 import { Agencias } from "./agencias.js";
 import { crearAgenciaDemo } from "./semilla.js";
+import * as canales from "./canales.js";
 
 if (process.env.NODE_ENV === "production") {
   const faltan = ["CLAVE_CIFRADO", "URL_BASE", "DATABASE_URL"].filter((k) => !process.env[k]);
@@ -35,6 +36,13 @@ if (!(await new Agencias(db).listar()).length) {
 
 const { app, motor } = crearApp(db);
 motor.iniciarSeguimientos();
+
+// Vuelve a registrar el webhook de cada bot de Telegram con la URL actual (por si ha cambiado el dominio)
+const agenciasTg = new Agencias(db);
+for (const { id, ruta } of await agenciasTg.conTelegram()) {
+  const cred = await agenciasTg.credencialesTelegram(id).catch(() => null);
+  if (cred) canales.webhookTelegram(cred, `${entorno.urlBase}/webhooks/telegram/${ruta}`).catch((e) => console.warn(`[telegram] agencia ${id}: ${(e as Error).message}`));
+}
 
 if (!process.env.ANTHROPIC_API_KEY && !process.env.ANTHROPIC_AUTH_TOKEN) {
   console.warn("Aviso: no hay ANTHROPIC_API_KEY. Añádela en .env (o usa `ant auth login`).");

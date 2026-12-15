@@ -1,13 +1,13 @@
 # Asistente de leads para inmobiliarias
 
-SaaS de SuarEx Soluciones Digitales. Un agente de IA que atiende los contactos de cada inmobiliaria por WhatsApp y email en segundos, los cualifica, agenda la visita en la agenda del comercial y le deja un resumen.
+SaaS de SuarEx Soluciones Digitales. Un agente de IA que atiende los contactos de cada inmobiliaria por WhatsApp, Telegram y email en segundos, los cualifica, agenda la visita en la agenda del comercial y le deja un resumen.
 
 Es **multitenant**: una sola instalación sirve a todas las agencias. Cada agencia tiene sus datos separados, su número de WhatsApp, su dirección de email de entrada, su cartera, su equipo y su configuración, y lo gestiona todo desde su panel.
 
 Trae una agencia de demostración (*Inmobiliaria Brisa Mediterránea*, Valencia, 8 inmuebles y 2 comerciales) en **modo demo**: un simulador de WhatsApp y de emails de portales para enseñarlo sin conectar nada real.
 ## Qué hace
 
-1. **Entra un lead.** Por el email de aviso de un portal (Idealista, Fotocasa…), por email directo o por WhatsApp.
+1. **Entra un lead.** Por el email de aviso de un portal (Idealista, Fotocasa…), por email directo, por WhatsApp o por Telegram.
 2. **Responde en segundos** con los datos reales del inmueble. Si el lead vino de un portal y dejó teléfono, le abre también un WhatsApp con una plantilla aprobada para seguir por ahí.
 3. **Cualifica** sin interrogar: compra o alquiler, presupuesto, financiación y plazo. Puntúa al contacto como caliente, templado o frío.
 4. **Agenda la visita** en un hueco real del comercial del inmueble (horario de la agencia, antelación mínima, sin solapes). Nunca se inventa una hora.
@@ -61,7 +61,7 @@ Para enseñarlo con los inmuebles de un cliente en la llamada de venta, crea una
 | `src/herramientas.ts` | Herramientas del agente: buscar y ver inmuebles, guardar datos del lead, ver huecos, agendar, avisar y pasar a persona. Valida cada entrada. |
 | `src/calendario.ts` | Huecos libres por comercial según horario, antelación y visitas ya agendadas. |
 | `src/motor.ts` | Entrada de mensajes de todas las agencias, cola por contacto, agrupado, envíos, seguimientos y paso a persona. |
-| `src/canales.ts` | WhatsApp Cloud API, email por SMTP y webhook del CRM. Sin credenciales no envía nada fuera. |
+| `src/canales.ts` | WhatsApp Cloud API, bots de Telegram, email por SMTP y webhook del CRM. Sin credenciales no envía nada fuera. |
 | `src/portal.ts` | Lectura del email de aviso de los portales. |
 | `src/db/` | Esquema de Postgres y conexión (`pg` en producción, PGlite en local y en tests). |
 | `src/repo.ts` | Acceso a datos, siempre filtrado por agencia. |
@@ -92,8 +92,12 @@ La lista completa está en [docs/alta-de-agencia.md](docs/alta-de-agencia.md). E
 
 1. En `/admin`, **Crear agencia** con el nombre y el email del administrador. Pásale la contraseña inicial por un canal seguro.
 2. Él (o tú, desde su panel) añade comerciales, inmuebles y ajusta la configuración: tono, horarios de visita, preguntas de cualificación, seguimientos y cuándo pasar a persona.
-3. **Email.** En *WhatsApp y email* está su URL secreta de entrada. Se configura en el proveedor de email entrante.
+3. **Email.** En *Canales* está su URL secreta de entrada. Se configura en el proveedor de email entrante.
 4. **WhatsApp.** Se conecta su número con el *phone number id* y un token permanente. Mira abajo.
+
+### Telegram
+
+Cada agencia conecta su propio bot: se crea en 2 minutos con **@BotFather** (`/newbot`) y se pega el token en *Canales → Telegram*. Al conectarlo, la app registra sola el webhook `https://TU-DOMINIO/webhooks/telegram/<url-secreta>` con un secreto que Telegram envía en cada llamada. Quien escribe al bot aparece como contacto nuevo y el asistente contesta por Telegram. No hay plantillas ni ventana de 24 h. Telegram exige que `URL_BASE` sea `https`. Al arrancar, la app vuelve a registrar los webhooks por si ha cambiado el dominio.
 
 ### WhatsApp (Cloud API de Meta)
 

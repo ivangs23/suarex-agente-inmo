@@ -165,7 +165,7 @@ function pintar() {
   $("#leads").innerHTML = leads.length ? leads.map((l) => {
     const ult = l.mensajes.at(-1);
     return `<div class="lead ${l.id === actual ? "activo" : ""}" data-id="${l.id}">
-      <div class="fila"><span class="nombre">${esc(l.nombre ?? l.telefono ?? l.email)}</span><span class="chip">${l.canal === "whatsapp" ? "WhatsApp" : "Email"}</span></div>
+      <div class="fila"><span class="nombre">${esc(l.nombre ?? l.telefono ?? l.email)}</span><span class="chip">${nombreCanal[l.canal] ?? l.canal}</span></div>
       <div class="prev">${esc(ult?.texto ?? "")}</div>
       <div class="fila" style="margin-top:4px"><span class="chip ${l.estado}">${nombreEstado[l.estado]}</span>${l.temperatura ? `<span class="chip ${l.temperatura}">${l.temperatura}</span>` : ""}<span class="chip">${esc(l.origen)}</span></div>
     </div>`;
@@ -188,8 +188,10 @@ function pintar() {
     return `<div class="aviso ${a.urgencia}"><div class="tipo">${tipo}${c ? " · para " + esc(c) : ""} · ${fmtHora(a.en)}</div>${esc(a.texto)}</div>`;
   }).join("") : `<div class="vacio">Aquí llegan los avisos al comercial.</div>`;
 
-  $("#modo").innerHTML = `Modelo: ${esc(modo.modelo)} · WhatsApp: ${modo.whatsappReal ? "conectado" : "simulado"} · Email saliente: ${modo.emailReal ? "real" : "simulado"}`;
+  $("#modo").innerHTML = `Modelo: ${esc(modo.modelo)} · WhatsApp: ${modo.whatsappReal ? "conectado" : "simulado"} · Telegram: ${modo.telegramBot ? "@" + esc(modo.telegramBot) : "sin bot"} · Email saliente: ${modo.emailReal ? "real" : "simulado"}`;
 }
+
+const nombreCanal = { whatsapp: "WhatsApp", telegram: "Telegram", email: "Email" };
 
 function pintarChat(lead) {
   if (!lead) {
@@ -203,7 +205,7 @@ function pintarChat(lead) {
   const demo = estado.agencia.modoDemo;
   const humano = lead.estado === "humano";
   $("#chat-nombre").textContent = lead.nombre ?? lead.telefono ?? lead.email;
-  $("#chat-sub").textContent = [lead.telefono, lead.email, "desde " + lead.origen].filter(Boolean).join(" · ");
+  $("#chat-sub").textContent = [lead.telefono, lead.email, lead.telegramChatId && "Telegram", "desde " + lead.origen].filter(Boolean).join(" · ");
   $("#chat-acciones").innerHTML = humano
     ? `<button id="devolver">Devolver al asistente</button>`
     : lead.estado !== "descartado" ? `<button id="tomar" title="El asistente deja de contestar y respondes tú">Tomar la conversación</button>` : "";
@@ -229,6 +231,7 @@ function pintarChat(lead) {
   if (!humano) $("#canal").value = lead.canal;
   $("#canal").querySelector('[value="whatsapp"]').disabled = !lead.telefono;
   $("#canal").querySelector('[value="email"]').disabled = !lead.email;
+  $("#canal").querySelector('[value="telegram"]').disabled = !lead.telegramChatId;
 }
 
 function pintarFicha(lead) {
@@ -268,6 +271,7 @@ const enviar = seguro(async () => {
   $("#texto").value = "";
   if (lead.estado === "humano") return A(`/leads/${lead.id}/responder`, "POST", { texto });
   if ($("#canal").value === "whatsapp") await A("/sim/whatsapp", "POST", { telefono: lead.telefono, nombre: lead.nombre, texto });
+  else if ($("#canal").value === "telegram") await A("/sim/telegram", "POST", { chatId: lead.telegramChatId, nombre: lead.nombre, texto });
   else await A("/sim/email", "POST", { de: lead.email, nombre: lead.nombre, asunto: "Re: " + (lead.asuntoEmail ?? "Consulta"), texto });
 });
 $("#enviar").addEventListener("click", enviar);
@@ -568,6 +572,10 @@ const cargarIntegraciones = seguro(async () => {
   $("#email-webhook").textContent = i.emailWebhook;
   $("#email-direccion-p").hidden = !i.emailDireccion;
   $("#email-direccion").textContent = i.emailDireccion ?? "";
+  $("#tg-estado").innerHTML = i.telegramBot
+    ? `<span class="ok">Conectado</span> · <a href="https://t.me/${encodeURIComponent(i.telegramBot)}" target="_blank" rel="noopener">@${esc(i.telegramBot)}</a>`
+    : `Sin conectar. Crea un bot con @BotFather y pega aquí su token.`;
+  $("#tg-desconectar").hidden = !i.telegramBot;
   $("#wa-webhook").textContent = i.whatsappWebhook;
   $("#wa-estado").innerHTML = i.whatsappConectado
     ? `<span class="ok">Conectado</span> · phone number ID <b>${esc(i.whatsappPhoneNumberId)}</b>`
@@ -580,6 +588,20 @@ $("#form-wa-conectar").addEventListener("submit", seguro(async (e) => {
   const r = await A("/whatsapp", "PUT", Object.fromEntries(new FormData(e.target)));
   e.target.elements.token.value = "";
   aviso(`Conectado: ${r.numero}${r.nombre ? " · " + r.nombre : ""}`);
+  cargarIntegraciones();
+  cargar();
+}));
+$("#form-tg-conectar").addEventListener("submit", seguro(async (e) => {
+  e.preventDefault();
+  const r = await A("/telegram", "PUT", Object.fromEntries(new FormData(e.target)));
+  e.target.elements.token.value = "";
+  aviso(`Bot conectado: @${r.bot}. Escríbele en ${r.enlace}`);
+  cargarIntegraciones();
+  cargar();
+}));
+$("#tg-desconectar").addEventListener("click", seguro(async () => {
+  if (!confirm("¿Desconectar el bot de Telegram? El asistente dejará de recibir y enviar por Telegram.")) return;
+  await A("/telegram", "DELETE");
   cargarIntegraciones();
   cargar();
 }));
