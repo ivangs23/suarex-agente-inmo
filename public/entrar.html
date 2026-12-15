@@ -5,18 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Entrar · Asistente de leads</title>
 <link rel="stylesheet" href="/estilos.css" />
-<style>
-  body { display: grid; place-items: center; min-height: 100vh; }
-  .caja { width: min(360px, 92vw); }
-  .caja h1 { font-size: 18px; margin: 0 0 4px; }
-  .caja .campo { margin-top: 12px; }
-  .caja button { width: 100%; margin-top: 16px; }
-</style>
 </head>
-<body>
+<body class="acceso">
 <form class="tarjeta caja" id="form">
-  <h1>Asistente de leads</h1>
-  <div class="ayuda">SuarEx Soluciones Digitales</div>
+  <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#eaf5f0" stroke-width="2.6" stroke-linecap="round"><path d="M8 17 11 7M13 17l3-10"/><circle cx="18.5" cy="7" r="1.2" fill="#eaf5f0"/></svg></div>
+  <h1>Tu asistente, <span class="serif">siempre activo</span></h1>
+  <div class="ayuda">Entra al panel de SuarEx Soluciones Digitales</div>
   <div class="campo"><label>Email</label><input name="email" type="email" autocomplete="username" required autofocus /></div>
   <div class="campo"><label>Contraseña</label><input name="contrasena" type="password" autocomplete="current-password" required /></div>
   <p class="error" id="error"></p>
