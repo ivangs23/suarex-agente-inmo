@@ -73,7 +73,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       if (!ag) return res.sendStatus(404);
       res.sendStatus(200); // Telegram reintenta si no respondemos rápido; el trabajo sigue en segundo plano
       const m = canales.mensajeTelegram(req.body);
-      if (m) await motor.recibirTelegram(ag.id, m);
+      if (m) await motor.recibirTelegramEntrante(ag.id, m);
     })().catch((e) => {
       console.error("[telegram]", e);
       if (!res.headersSent) res.sendStatus(500);
@@ -190,6 +190,36 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
         return res.status(400).json({ error: (e as Error).message });
       }
       ponerCookieSesion(res, null);
+      res.json({ ok: true });
+    }),
+  );
+
+  // Telegram del equipo: avisos al momento y asistente interno en el bot de la agencia
+  app.get(
+    "/api/yo/telegram",
+    sesion,
+    a(async (req, res) => {
+      const u = (await usuarios.porId(req.usuario!.id))!;
+      const ag = u.agenciaId ? await agencias.porId(u.agenciaId) : undefined;
+      res.json({ vinculado: Boolean(u.telegramVinculado), bot: ag?.telegramBot ?? null });
+    }),
+  );
+  app.post(
+    "/api/yo/telegram",
+    sesion,
+    a(async (req, res) => {
+      const u = req.usuario!;
+      const ag = u.agenciaId ? await agencias.porId(u.agenciaId) : undefined;
+      if (!ag?.telegramBot) return res.status(400).json({ error: "La agencia aún no tiene bot de Telegram. Un administrador lo conecta en Canales." });
+      const codigo = await usuarios.codigoTelegram(u.id, (opciones.ahora ?? (() => new Date()))());
+      res.json({ codigo, bot: ag.telegramBot, enlace: `https://t.me/${ag.telegramBot}?start=equipo-${codigo}`, minutos: 15 });
+    }),
+  );
+  app.delete(
+    "/api/yo/telegram",
+    sesion,
+    a(async (req, res) => {
+      await usuarios.desvincularTelegram(req.usuario!.id);
       res.json({ ok: true });
     }),
   );

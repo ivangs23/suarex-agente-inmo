@@ -69,6 +69,7 @@ async function iniciar() {
   const u = yo.usuario;
   $("#quien").textContent = `${u.nombre} · ${{ superadmin: "superadmin", admin: "administrador", comercial: "comercial" }[u.rol]}`;
   $("#enlace-admin").hidden = u.rol !== "superadmin";
+  $("#mi-telegram").hidden = !u.agenciaId;
   if (!esAdmin()) $$("[data-admin]").forEach((e) => (e.hidden = true));
   if (!yo.agencias.length) {
     if (u.rol === "superadmin") location.href = "/admin";
@@ -109,6 +110,41 @@ $("#quien").addEventListener("click", () => {
   $("#form-contrasena").reset();
   $("#error-contrasena").textContent = "";
   $("#dlg-contrasena").showModal();
+});
+async function pintarMiTelegram() {
+  $("#error-tg-yo").textContent = "";
+  const r = await api("/api/yo/telegram");
+  $("#tg-yo-estado").textContent = r.vinculado
+    ? `Vinculado con @${r.bot ?? "el bot"}. Escríbele cuando quieras.`
+    : r.bot ? "Aún no está vinculado." : "La agencia aún no tiene bot de Telegram. Un administrador lo conecta en Canales.";
+  $("#tg-yo-quitar").hidden = !r.vinculado;
+  $("#tg-yo-vincular").hidden = !r.bot;
+  $("#tg-yo-vincular").textContent = r.vinculado ? "Vincular otro móvil" : "Vincular mi Telegram";
+}
+$("#mi-telegram").addEventListener("click", async () => {
+  $("#tg-yo-enlace").hidden = true;
+  $("#dlg-telegram").showModal();
+  await pintarMiTelegram().catch((err) => ($("#error-tg-yo").textContent = err.message));
+});
+$("#tg-yo-vincular").addEventListener("click", async () => {
+  try {
+    const r = await api("/api/yo/telegram", "POST", {});
+    $("#tg-yo-url").href = r.enlace;
+    $("#tg-yo-url").textContent = r.enlace;
+    $("#tg-yo-codigo").textContent = `/vincular ${r.codigo}`;
+    $("#tg-yo-enlace").hidden = false;
+  } catch (err) {
+    $("#error-tg-yo").textContent = err.message;
+  }
+});
+$("#tg-yo-quitar").addEventListener("click", async () => {
+  try {
+    await api("/api/yo/telegram", "DELETE", {});
+    $("#tg-yo-enlace").hidden = true;
+    await pintarMiTelegram();
+  } catch (err) {
+    $("#error-tg-yo").textContent = err.message;
+  }
 });
 $("#form-contrasena").addEventListener("submit", async (e) => {
   if (e.submitter?.value !== "ok") return;

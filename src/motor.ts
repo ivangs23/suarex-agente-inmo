@@ -1,6 +1,6 @@
 import { Agente, type LlamadaModelo } from "./agente.js";
 import type { Contexto } from "./herramientas.js";
-import type { Agencia, Aviso, Canal, Lead } from "./tipos.js";
+import type { Agencia, Aviso, Canal, Lead, Usuario } from "./tipos.js";
 import { Repo } from "./repo.js";
 import type { Db } from "./db/index.js";
 import { Agencias } from "./agencias.js";
@@ -10,6 +10,8 @@ import type { LeadPortal } from "./portal.js";
 import { diaYHora, fechaLocal } from "./tiempo.js";
 import { CONSERVACION_MESES_POR_DEFECTO } from "./legal.js";
 import { construirResumen } from "./resumen.js";
+import { Usuarios } from "./auth.js";
+import { AsistenteInterno } from "./interno.js";
 
 const VENTANA_WHATSAPP_MS = 24 * 3_600_000;
 
@@ -26,6 +28,8 @@ export class Motor {
   private temporizadores = new Map<string, NodeJS.Timeout>();
   private intervalo: NodeJS.Timeout | null = null;
   private agencias: Agencias;
+  private usuarios: Usuarios;
+  private interno: AsistenteInterno;
 
   constructor(
     private db: Db,
@@ -33,6 +37,8 @@ export class Motor {
     private opciones: { agruparMs: number; ahora: () => Date; correo?: typeof canales.enviarEmail } = { agruparMs: entorno.agruparMs, ahora: () => new Date() },
   ) {
     this.agencias = new Agencias(db);
+    this.usuarios = new Usuarios(db);
+    this.interno = new AsistenteInterno(db, llamar);
   }
 
   private get correo() {
@@ -67,7 +73,6 @@ export class Motor {
       const admins = await this.db.query("select email from usuarios where agencia_id = $1 and rol = 'admin'", [agenciaId]);
       para = admins.map((f) => f.email);
     }
-    if (!para.length) return;
     const tipo = { resumen: "Nuevo contacto", visita: "Visita agendada", humano: "Te necesita", captacion: "Captación: propietario" }[a.tipo];
     const quien = lead?.nombre ?? lead?.telefono ?? lead?.email ?? "un contacto";
     const lineas = [
@@ -78,6 +83,21 @@ export class Motor {
       "",
       `Abrir la conversación: ${entorno.urlBase}/app?agencia=${agenciaId}&lead=${a.leadId}`,
     ].filter((l, i, arr) => l !== "" || arr[i - 1] !== "");
+    // También por Telegram a quien lo tenga vinculado (al momento, en el móvil)
+    const chats = await this.usuarios.chatsParaAviso(agenciaId, a.comercialId);
+    if (chats.length) {
+      const tg = await this.agencias.credencialesTelegram(agenciaId);
+      const textoTg = [
+        `${a.urgencia === "alta" ? "⚠ " : ""}*${tipo}: ${quien}*`,
+        a.texto,
+        `Contacto: ${[lead?.nombre, lead?.telefono, lead?.email].filter(Boolean).join(" · ") || "–"}${lead?.inmuebleRef ? ` · ${lead.inmuebleRef}` : ""}`,
+        "Pregúntame por este contacto o ábrelo en el panel.",
+      ].join("\n");
+      for (const chat of chats) {
+        await canales.telegramTexto(tg?.token ?? null, chat, textoTg).catch((e) => console.error("[aviso por telegram]", (e as Error).message));
+      }
+    }
+    if (!para.length) return;
     await this.correo({
       para: para.join(", "),
       asunto: `${a.urgencia === "alta" ? "⚠ " : ""}${tipo}: ${quien}`,
@@ -142,6 +162,71 @@ export class Motor {
     }
     await this.trasMensajeDelContacto(agenciaId, lead, e.texto);
     return lead;
+  }
+
+  /**
+   * Todo lo que llega al bot de la agencia. Si el chat es de alguien del equipo, va al asistente
+   * interno; si es un código de vinculación, lo vincula; si no, es un cliente.
+   */
+  async recibirTelegramEntrante(agenciaId: string, e: canales.MensajeEntranteTG) {
+    const crudo = e.crudo?.trim() ?? "";
+    const codigo = crudo.match(/^\/start\s+equipo-([A-Za-z0-9]+)$/)?.[1] ?? crudo.match(/^\/vincular\s+([A-Za-z0-9]+)$/i)?.[1];
+    if (codigo) {
+      const tg = await this.agencias.credencialesTelegram(agenciaId);
+      const u = await this.usuarios.vincularTelegram(agenciaId, codigo, e.chatId, this.opciones.ahora());
+      const texto = u
+        ? `Hola ${u.nombre}, ya estás vinculado. Te avisaré aquí de los contactos y visitas nuevos, y puedes preguntarme cosas como «¿qué visitas tengo mañana?» o «resúmeme a Ana».`
+        : "El código no es válido o ha caducado. Genera otro en el panel, en tu nombre (arriba a la derecha) → Mi Telegram.";
+      await canales.telegramTexto(tg?.token ?? null, e.chatId, texto);
+      return;
+    }
+    const usuario = await this.usuarios.porTelegram(agenciaId, e.chatId);
+    if (usuario) return this.recibirTelegramEquipo(agenciaId, usuario, e);
+    return this.recibirTelegram(agenciaId, e);
+  }
+
+  /** Mensaje de alguien del equipo al bot: lo atiende el asistente interno y contesta por el mismo chat. */
+  async recibirTelegramEquipo(agenciaId: string, usuario: Usuario, e: canales.MensajeEntranteTG) {
+    return this.encolar(`interno:${usuario.id}`, async () => {
+      const ctx = await this.contexto(agenciaId);
+      const crudo = e.crudo?.trim() ?? "";
+      let respuesta: string;
+      if (/^\/(olvidar|nuevo)$/i.test(crudo)) {
+        await this.interno.olvidar(usuario.id);
+        respuesta = "Hecho, empezamos de cero.";
+      } else if (/^\/desvincular$/i.test(crudo)) {
+        await this.usuarios.desvincularTelegram(usuario.id);
+        await this.interno.olvidar(usuario.id);
+        respuesta = "Listo, he desvinculado este chat. Ya no recibirás avisos aquí.";
+      } else {
+        const texto = /^\/start$/.test(crudo) ? "Hola" : e.texto;
+        try {
+          respuesta = await this.interno.turno(
+            {
+              agencia: ctx.agencia,
+              usuario,
+              comerciales: ctx.comerciales,
+              inmuebles: ctx.inmuebles,
+              repo: ctx.repo,
+              ahora: this.opciones.ahora,
+              urlPanel: `${entorno.urlBase}/app?agencia=${agenciaId}`,
+              enviarAlContacto: async (leadId, t) => {
+                await this.pasarAPersona(agenciaId, leadId);
+                await this.responderComoComercial(agenciaId, leadId, t, usuario.nombre);
+              },
+              tomarConversacion: (leadId) => this.pasarAPersona(agenciaId, leadId).then(() => undefined),
+              devolverAlAsistente: (leadId) => this.devolverAlAgente(agenciaId, leadId).then(() => undefined),
+            },
+            texto,
+          );
+        } catch (err) {
+          console.error(`[interno ${ctx.agencia.slug}]`, (err as Error).message);
+          respuesta = "Ahora mismo no puedo contestar. Inténtalo en un rato o míralo en el panel.";
+        }
+      }
+      await canales.telegramTexto(ctx.tg, e.chatId, respuesta);
+      return respuesta;
+    });
   }
 
   async recibirTelegram(agenciaId: string, e: { chatId: string; nombre?: string; texto: string; telefono?: string }) {

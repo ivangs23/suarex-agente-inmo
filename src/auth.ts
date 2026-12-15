@@ -23,7 +23,18 @@ export function verificarContrasena(contrasena: string, guardado: string): boole
 
 const hashToken = (t: string) => crypto.createHash("sha256").update(t).digest("hex");
 
-const filaAUsuario = (f: any): Usuario => ({ id: f.id, agenciaId: f.agencia_id, email: f.email, nombre: f.nombre, rol: f.rol, comercialId: f.comercial_id });
+const filaAUsuario = (f: any): Usuario => ({
+  id: f.id,
+  agenciaId: f.agencia_id,
+  email: f.email,
+  nombre: f.nombre,
+  rol: f.rol,
+  comercialId: f.comercial_id,
+  telegramVinculado: Boolean(f.telegram_chat_id),
+});
+
+/** Minutos que vale el código para vincular Telegram. */
+const MINUTOS_CODIGO_TELEGRAM = 15;
 
 export class Usuarios {
   constructor(private db: Db) {}
@@ -46,6 +57,48 @@ export class Usuarios {
 
   async deAgencia(agenciaId: string) {
     return (await this.db.query("select * from usuarios where agencia_id = $1 order by nombre", [agenciaId])).map(filaAUsuario);
+  }
+
+  // ----- Telegram del equipo -----
+
+  /** Código de un solo uso para vincular el Telegram del usuario: se manda al bot con /start equipo-CODIGO. */
+  async codigoTelegram(id: string, ahora = new Date()): Promise<string> {
+    const codigo = crypto.randomBytes(5).toString("hex").toUpperCase();
+    const hasta = new Date(ahora.getTime() + MINUTOS_CODIGO_TELEGRAM * 60_000);
+    await this.db.query("update usuarios set telegram_codigo = $2, telegram_codigo_hasta = $3 where id = $1", [id, codigo, hasta.toISOString()]);
+    return codigo;
+  }
+
+  /** Vincula el chat al usuario de esa agencia dueño del código, si sigue vigente. El código se gasta. */
+  async vincularTelegram(agenciaId: string, codigo: string, chatId: string, ahora = new Date()): Promise<Usuario | undefined> {
+    const [f] = await this.db.query(
+      `update usuarios set telegram_chat_id = $3, telegram_codigo = null, telegram_codigo_hasta = null
+       where agencia_id = $1 and telegram_codigo = $2 and telegram_codigo_hasta > $4 returning *`,
+      [agenciaId, codigo.toUpperCase(), chatId, ahora.toISOString()],
+    );
+    if (!f) return undefined;
+    // Un chat solo puede ser de un usuario de la agencia
+    await this.db.query("update usuarios set telegram_chat_id = null where agencia_id = $1 and telegram_chat_id = $2 and id <> $3", [agenciaId, chatId, f.id]);
+    return filaAUsuario(f);
+  }
+
+  async porTelegram(agenciaId: string, chatId: string): Promise<Usuario | undefined> {
+    const [f] = await this.db.query("select * from usuarios where agencia_id = $1 and telegram_chat_id = $2", [agenciaId, chatId]);
+    return f ? filaAUsuario(f) : undefined;
+  }
+
+  async desvincularTelegram(id: string) {
+    await this.db.query("update usuarios set telegram_chat_id = null, telegram_codigo = null, telegram_codigo_hasta = null where id = $1", [id]);
+  }
+
+  /** Chats de Telegram a los que avisar: los usuarios de ese comercial; sin comercial, los administradores. */
+  async chatsParaAviso(agenciaId: string, comercialId?: string | null): Promise<string[]> {
+    if (comercialId) {
+      const filas = await this.db.query("select telegram_chat_id from usuarios where agencia_id = $1 and comercial_id = $2 and telegram_chat_id is not null", [agenciaId, comercialId]);
+      return filas.map((f) => f.telegram_chat_id);
+    }
+    const filas = await this.db.query("select telegram_chat_id from usuarios where agencia_id = $1 and rol = 'admin' and telegram_chat_id is not null", [agenciaId]);
+    return filas.map((f) => f.telegram_chat_id);
   }
 
   async hayAlgunSuperadmin() {

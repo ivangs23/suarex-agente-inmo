@@ -38,6 +38,15 @@ Sirve para probar el asistente con clientes reales sin esperar a Meta, o como ca
 
 Diferencias con WhatsApp: no hay ventana de 24 h ni plantillas, y el contacto no comparte su teléfono salvo que lo pida el asistente. «BAJA» o `/stop` lo dan de baja.
 
+## 3b-bis. Telegram del equipo (avisos y asistente interno)
+
+Con el bot conectado, cada persona del equipo pulsa su nombre arriba a la derecha → **Mi Telegram** → «Vincular mi Telegram» y abre el enlace en el móvil (caduca en 15 minutos). Desde ese momento:
+
+- le llegan al instante los avisos de sus contactos (a los administradores, los que no tienen comercial);
+- puede preguntarle al bot por sus visitas, un cliente o un piso, cambiar el estado de un piso (solo administradores), quedarse o devolver una conversación, y preparar respuestas a clientes, que solo se envían cuando confirma en el mensaje siguiente.
+
+Comandos: `/olvidar` empieza la conversación de cero y `/desvincular` quita el chat.
+
 ## 3c. Resumen diario
 
 En **Configuración → Resumen diario por email**, la agencia recibe cada mañana (a las 8 por defecto) los contactos nuevos de las últimas 24 h, las visitas del día, quién está esperando a una persona y los pisos disponibles sin ningún contacto en 30 días. Sin emails puestos, va a los administradores. «Enviarme uno ahora» sirve para probarlo. Las agencias en modo demo no lo reciben.

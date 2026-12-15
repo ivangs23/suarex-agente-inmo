@@ -18,7 +18,7 @@
     <button id="btn-reset">Reiniciar demo</button>
   </div>
   <div class="metricas" id="metricas"></div>
-  <div class="usuario"><button id="quien" class="enlace" title="Cambiar mi contraseña"></button><a href="/admin" id="enlace-admin" hidden>Agencias</a><button id="salir">Salir</button></div>
+  <div class="usuario"><button id="quien" class="enlace" title="Cambiar mi contraseña"></button><button id="mi-telegram" class="enlace" hidden>Mi Telegram</button><a href="/admin" id="enlace-admin" hidden>Agencias</a><button id="salir">Salir</button></div>
 </header>
 <nav class="pestanas" id="pestanas">
   <button data-vista="conversaciones" class="activa">Conversaciones</button>
@@ -241,6 +241,21 @@
     <div class="copiar" id="cal-url"></div>
     <p class="ayuda"><b>Google Calendar:</b> Otros calendarios → + → Desde URL. <b>Outlook:</b> Agregar calendario → Suscribirse desde la web. <b>iPhone:</b> Ajustes → Calendario → Cuentas → Añadir calendario suscrito. Google tarda unas horas en refrescar.</p>
     <div class="botones"><button value="nuevo" id="cal-nuevo">Cambiar la dirección</button><button class="primario" value="ok">Cerrar</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-telegram">
+  <form method="dialog">
+    <b>Mi Telegram</b>
+    <p class="ayuda">Vincula tu Telegram con el bot de la agencia y te llegarán al momento los contactos y visitas nuevos. Además puedes preguntarle cosas como «¿qué visitas tengo mañana?», «resúmeme a Ana», «marca el ALM-03 como reservado» o «prepárale una respuesta». Nunca escribe a un cliente sin que se lo confirmes.</p>
+    <p id="tg-yo-estado"></p>
+    <div id="tg-yo-enlace" hidden>
+      <p>Abre este enlace en el móvil y pulsa <b>Iniciar</b> (caduca en 15 minutos):</p>
+      <div class="copiar"><a id="tg-yo-url" target="_blank" rel="noopener"></a></div>
+      <p class="ayuda">O escribe al bot: <span class="copiar" id="tg-yo-codigo"></span></p>
+    </div>
+    <p class="error" id="error-tg-yo"></p>
+    <div class="botones"><button type="button" id="tg-yo-quitar" hidden>Desvincular</button><button type="button" id="tg-yo-vincular">Vincular mi Telegram</button><button class="primario" value="ok">Cerrar</button></div>
   </form>
 </dialog>
 

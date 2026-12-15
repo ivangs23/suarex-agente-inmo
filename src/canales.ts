@@ -195,6 +195,8 @@ export interface MensajeEntranteTG {
   texto: string;
   /** Si el contacto comparte su número con el botón de Telegram. */
   telefono?: string;
+  /** El texto tal cual llegó (para los comandos del equipo, como /start equipo-CODIGO). */
+  crudo?: string;
 }
 
 /** Extrae el mensaje de un update de Telegram. Solo chats privados: el bot no atiende grupos. */
@@ -202,11 +204,12 @@ export function mensajeTelegram(update: any): MensajeEntranteTG | null {
   const m = update?.message;
   if (!m?.chat || m.chat.type !== "private") return null;
   const nombre = [m.from?.first_name, m.from?.last_name].filter(Boolean).join(" ") || undefined;
-  const base = { chatId: String(m.chat.id), nombre };
+  const base: { chatId: string; nombre?: string; crudo?: string } = { chatId: String(m.chat.id), nombre };
   if (m.contact?.phone_number) {
     return { ...base, telefono: String(m.contact.phone_number), texto: `[El contacto ha compartido su teléfono: ${m.contact.phone_number}]` };
   }
   if (typeof m.text === "string") {
+    base.crudo = m.text;
     // /start es lo primero que manda Telegram al abrir el bot (a veces con un parámetro, p. ej. la referencia de un piso)
     const inicio = m.text.match(/^\/start(?:\s+(\S+))?/);
     if (inicio) return { ...base, texto: inicio[1] ? `Hola, me interesa el inmueble ${inicio[1]}` : "Hola" };
