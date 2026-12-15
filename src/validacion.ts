@@ -27,6 +27,7 @@ export const esquemaConfig = z.object({
   }),
   pasarAHumanoSi: z.array(z.string().max(300)).max(15),
   recordatorios: z.object({ horasAntes: z.number().min(0).max(72), plantilla: z.string() }).optional(),
+  trasVisita: z.object({ horasDespues: z.number().min(0).max(72) }).optional(),
   legal: z
     .object({ titular: z.string().max(200), nif: z.string().max(20), direccion: z.string().max(300), email: z.string().email().or(z.literal("")) })
     .optional(),

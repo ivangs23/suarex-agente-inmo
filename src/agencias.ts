@@ -47,10 +47,12 @@ export function configPorDefecto(nombre: string): AgenciaConfig {
         primer_contacto_lead: `Hola {{1}}, soy Lucía, el asistente automático de ${nombre}. Te acabo de responder por email sobre {{2}}. Si te va mejor, seguimos por aquí. Para dejar de recibir mensajes, responde BAJA.`,
         seguimiento_visita: `Hola {{1}}, soy Lucía, de ${nombre}. ¿Sigues interesado en {{2}}? Si quieres, te propongo un par de horarios para verlo esta semana.`,
         recordatorio_visita: `Hola {{1}}, te recuerdo tu visita a {{2}} el {{3}}. Si no puedes venir, contesta a este mensaje y buscamos otro hueco.`,
+        opinion_visita: `Hola {{1}}, soy Lucía, de ${nombre}. ¿Qué te pareció {{2}}? Cuéntame y te ayudo con el siguiente paso.`,
         novedad_inmueble: `Hola {{1}}, soy Lucía, de ${nombre}. Tenemos un inmueble que encaja con lo que buscabas: {{2}} ({{3}}). ¿Quieres que te pase fotos o te busco un hueco para verlo? Para dejar de recibir mensajes, responde BAJA.`,
       },
     },
     recordatorios: { horasAntes: 24, plantilla: "recordatorio_visita" },
+    trasVisita: { horasDespues: 3 },
     resumen: { activo: true, hora: 8, para: "" },
     asignacion: { cliente: "primero", reparto: "turnos" },
     pasarAHumanoSi: [

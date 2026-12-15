@@ -88,6 +88,8 @@ export interface MensajeEntranteWA {
   nombre?: string;
   texto: string;
   idMeta: string;
+  /** Foto o documento adjunto: se descarga de Meta con su id. */
+  archivo?: { id: string; mime: string; nombre?: string };
 }
 
 export function mensajesWhatsApp(payload: any): MensajeEntranteWA[] {
@@ -100,15 +102,39 @@ export function mensajesWhatsApp(payload: any): MensajeEntranteWA[] {
       const nombres = new Map<string, string>((v?.contacts ?? []).map((c: any) => [c.wa_id, c.profile?.name]));
       for (const m of v?.messages ?? []) {
         let texto: string | undefined;
-        if (m.type === "text") texto = m.text?.body;
+        let archivo: MensajeEntranteWA["archivo"];
+        if (m.type === "image" && m.image?.id) {
+          archivo = { id: String(m.image.id), mime: String(m.image.mime_type ?? "image/jpeg") };
+          texto = m.image.caption?.trim() || "[El contacto ha enviado una foto]";
+        } else if (m.type === "document" && m.document?.id) {
+          archivo = { id: String(m.document.id), mime: String(m.document.mime_type ?? "application/octet-stream"), nombre: m.document.filename };
+          texto = m.document.caption?.trim() || `[El contacto ha enviado un documento${m.document.filename ? `: ${m.document.filename}` : ""}]`;
+        } else if (m.type === "text") texto = m.text?.body;
         else if (m.type === "button") texto = m.button?.text;
         else if (m.type === "interactive") texto = m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title;
         else texto = `[El contacto ha enviado un mensaje de tipo ${m.type} que no se puede leer automáticamente]`;
-        if (texto) res.push({ phoneNumberId, telefono: m.from, nombre: nombres.get(m.from), texto, idMeta: m.id });
+        if (texto) res.push({ phoneNumberId, telefono: m.from, nombre: nombres.get(m.from), texto, idMeta: m.id, ...(archivo ? { archivo } : {}) });
       }
     }
   }
   return res;
+}
+
+/** Tamaño máximo que se descarga de un archivo del cliente. */
+export const MAX_ARCHIVO = 10 * 1024 * 1024;
+
+/** Descarga una foto o documento que ha llegado por WhatsApp (dos pasos: url temporal y bytes). */
+export async function descargarMediaWhatsApp(cred: CredWhatsApp, id: string): Promise<{ datos: Buffer; mime: string }> {
+  const auth = { Authorization: `Bearer ${cred.token}` };
+  const r = await fetch(`https://graph.facebook.com/${entorno.whatsapp.apiVersion}/${id}`, { headers: auth });
+  const j: any = await r.json().catch(() => ({}));
+  if (!r.ok || !j.url) throw new Error(`WhatsApp media ${r.status}: ${j?.error?.message ?? "sin url"}`);
+  if (Number(j.file_size) > MAX_ARCHIVO) throw new Error("El archivo es demasiado grande");
+  const b = await fetch(j.url, { headers: auth });
+  if (!b.ok) throw new Error(`WhatsApp media ${b.status}`);
+  const datos = Buffer.from(await b.arrayBuffer());
+  if (datos.length > MAX_ARCHIVO) throw new Error("El archivo es demasiado grande");
+  return { datos, mime: String(j.mime_type ?? b.headers.get("content-type") ?? "application/octet-stream").split(";")[0] };
 }
 
 /** Id que Meta asigna al mensaje enviado (no lo hay si el envío es simulado). */
@@ -197,6 +223,17 @@ async function telegramApi(token: string, metodo: string, cuerpo?: unknown): Pro
   return j.result;
 }
 
+/** Descarga una foto o documento que ha llegado al bot. */
+export async function descargarArchivoTelegram(token: string, fileId: string): Promise<{ datos: Buffer }> {
+  const f = await telegramApi(token, "getFile", { file_id: fileId });
+  if (Number(f.file_size) > MAX_ARCHIVO) throw new Error("El archivo es demasiado grande");
+  const r = await fetch(`https://api.telegram.org/file/bot${token}/${f.file_path}`);
+  if (!r.ok) throw new Error(`Telegram archivo ${r.status}`);
+  const datos = Buffer.from(await r.arrayBuffer());
+  if (datos.length > MAX_ARCHIVO) throw new Error("El archivo es demasiado grande");
+  return { datos };
+}
+
 /** Comprueba el token con getMe. Devuelve el usuario del bot (sin @). */
 export async function comprobarTelegram(token: string): Promise<{ bot: string; nombre: string }> {
   try {
@@ -247,6 +284,8 @@ export interface MensajeEntranteTG {
   telefono?: string;
   /** El texto tal cual llegó (para los comandos del equipo, como /start equipo-CODIGO). */
   crudo?: string;
+  /** Foto o documento adjunto (file_id de Telegram). */
+  archivo?: { id: string; mime: string; nombre?: string };
 }
 
 /** Extrae el mensaje de un update de Telegram. Solo chats privados: el bot no atiende grupos. */
@@ -264,6 +303,15 @@ export function mensajeTelegram(update: any): MensajeEntranteTG | null {
     const inicio = m.text.match(/^\/start(?:\s+(\S+))?/);
     if (inicio) return { ...base, texto: inicio[1] ? `Hola, me interesa el inmueble ${inicio[1]}` : "Hola" };
     return { ...base, texto: m.text };
+  }
+  if (Array.isArray(m.photo) && m.photo.length) {
+    // Telegram manda varias resoluciones: la última es la mayor
+    const mayor = m.photo.at(-1);
+    return { ...base, texto: m.caption?.trim() || "[El contacto ha enviado una foto]", archivo: { id: String(mayor.file_id), mime: "image/jpeg" } };
+  }
+  if (m.document?.file_id) {
+    const nombre = m.document.file_name as string | undefined;
+    return { ...base, texto: m.caption?.trim() || `[El contacto ha enviado un documento${nombre ? `: ${nombre}` : ""}]`, archivo: { id: String(m.document.file_id), mime: String(m.document.mime_type ?? "application/octet-stream"), nombre } };
   }
   const tipo = ["photo", "voice", "audio", "video", "document", "sticker", "location"].find((k) => k in m) ?? "desconocido";
   return { ...base, texto: `[El contacto ha enviado un mensaje de tipo ${tipo} que no se puede leer automáticamente]` };

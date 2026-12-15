@@ -245,7 +245,7 @@ function pintar() {
   const proximas = visitas.filter((v) => v.estado !== "cancelada" && Date.parse(v.fin) > ahora).sort((a, b) => a.inicio.localeCompare(b.inicio));
   $("#agenda").innerHTML = proximas.length ? proximas.map((v) => {
     const l = leads.find((x) => x.id === v.leadId);
-    return `<div class="visita"><b>${fmtHora(v.inicio)}</b> · ${esc(v.ref)}<br>${esc(l?.nombre ?? "")} · ${esc(l?.telefono ?? "")}<br><span class="modo">con ${esc(nombreComercial(v.comercialId))}</span>
+    return `<div class="visita"><b>${fmtHora(v.inicio)}</b> · ${esc(refVisita(v.ref))}<br>${esc(l?.nombre ?? "")} · ${esc(l?.telefono ?? "")}<br><span class="modo">con ${esc(nombreComercial(v.comercialId))}</span>
       <div class="visita-acciones"><button data-cambiar="${v.id}">Cambiar hora</button> <button data-cancelar="${v.id}" title="Cancelar la visita y liberar el hueco">Cancelar</button></div></div>`;
   }).join("") : `<div class="vacio">Sin visitas agendadas.</div>`;
 
@@ -324,7 +324,13 @@ function pintarChat(lead) {
     const quien = { lead: lead.nombre ?? "Cliente", agente: "Asistente", comercial: "Comercial", sistema: "Sistema" }[m.de];
     const cab = m.canal === "email" ? `<div class="meta">✉ ${esc(quien)}${m.asunto ? " · " + esc(m.asunto) : ""}</div>` : m.de === "comercial" ? `<div class="meta">Comercial</div>` : "";
     const pl = m.plantilla ? `<div class="plantilla">Plantilla de WhatsApp aprobada: ${esc(m.plantilla)}</div>` : "";
-    const fotos = m.adjuntos?.length ? `<div class="adjuntos">${m.adjuntos.map((a) => `<a href="${urlFoto(a.id)}" target="_blank" rel="noopener"><img src="${urlFoto(a.id)}" alt="" loading="lazy" /></a>`).join("")}</div>` : "";
+    const fotos = m.adjuntos?.length ? `<div class="adjuntos">${m.adjuntos.map((a) => {
+      if (a.tipo !== "archivo") return `<a href="${urlFoto(a.id)}" target="_blank" rel="noopener"><img src="${urlFoto(a.id)}" alt="" loading="lazy" /></a>`;
+      const url = `/api/agencias/${agenciaId}/archivos/${a.id}`;
+      return /^image\//.test(a.mime)
+        ? `<a href="${url}" target="_blank" rel="noopener"><img src="${url}" alt="Foto del cliente" loading="lazy" /></a>`
+        : `<a class="archivo" href="${url}" target="_blank" rel="noopener">📄 ${esc(a.nombre || (a.mime === "application/pdf" ? "Documento PDF" : "Archivo"))}</a>`;
+    }).join("")}</div>` : "";
     const fallo = m.error ? `<div class="no-entregado">⚠ No entregado: ${esc(m.error)}</div>` : "";
     return `<div class="${clases}">${pl}${cab}${fotos}${formato(m.texto)}${fallo}<span class="hora">${new Date(m.en).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}</span></div>`;
   });
@@ -373,6 +379,13 @@ function pintarFicha(lead) {
   cargarEncajan(lead);
 }
 
+// Las visitas de valoración a la vivienda de un propietario se guardan con esta referencia
+const refVisita = (ref) => (ref === "VALORACION" ? "Valoración de su vivienda" : ref);
+Object.assign(etiquetas, {
+  propietario_operacion: "Propietario: quiere", propietario_direccion: "Dirección de su vivienda", propietario_barrio: "Barrio de su vivienda",
+  propietario_m2: "Metros de su vivienda", propietario_habitaciones: "Habitaciones de su vivienda", propietario_estado: "Estado de su vivienda",
+  propietario_plazo: "Plazo para vender o alquilar", propietario_precio: "Precio que espera",
+});
 const etiquetaPregunta = (k) => etiquetas[k] ?? (k.charAt(0).toUpperCase() + k.slice(1).replace(/_/g, " "));
 
 function pintarVisitasLead(lead) {
@@ -383,7 +396,8 @@ function pintarVisitasLead(lead) {
     const acciones = empezada
       ? `<span class="resultado" role="group" aria-label="¿Cómo fue?"><button data-resultado="hecha" data-visita="${v.id}" class="${v.resultado === "hecha" ? "activo" : ""}">Hecha</button><button data-resultado="no_vino" data-visita="${v.id}" class="${v.resultado === "no_vino" ? "activo" : ""}">No vino</button></span>`
       : `<button data-cambiar="${v.id}">Cambiar hora</button> <button data-cancelar="${v.id}">Cancelar</button>`;
-    return `<div class="visita ${v.resultado ?? ""}"><b>${fmtHora(v.inicio)}</b> · ${esc(v.ref)}<br><span class="modo">con ${esc(nombreComercial(v.comercialId))}${empezada && !v.resultado ? " · ¿cómo fue?" : ""}</span><div class="visita-acciones">${acciones}</div></div>`;
+    const opinion = v.opinion ? `<div class="opinion-visita"><b>Le pareció</b> (interés ${esc(v.interes ?? "")}): ${esc(v.opinion)}</div>` : "";
+    return `<div class="visita ${v.resultado ?? ""}"><b>${fmtHora(v.inicio)}</b> · ${esc(refVisita(v.ref))}<br><span class="modo">con ${esc(nombreComercial(v.comercialId))}${empezada && !v.resultado ? " · ¿cómo fue?" : ""}</span>${opinion}<div class="visita-acciones">${acciones}</div></div>`;
   }).join("") : `<div class="vacio">Sin visitas. Cuando el asistente agende una, aparece aquí.</div>`;
 }
 
@@ -1123,6 +1137,7 @@ const cargarConfig = seguro(async () => {
   f["seguimientos.plantillaFueraDeVentana"].value = c.seguimientos.plantillaFueraDeVentana;
   f["recordatorios.horasAntes"].value = c.recordatorios?.horasAntes ?? 24;
   f["recordatorios.plantilla"].value = c.recordatorios?.plantilla ?? "recordatorio_visita";
+  f["trasVisita.horasDespues"].value = c.trasVisita?.horasDespues ?? 3;
   f["whatsapp.plantillaPrimerContacto"].value = c.whatsapp.plantillaPrimerContacto;
   f["whatsapp.primerContactoTrasLeadDePortal"].checked = c.whatsapp.primerContactoTrasLeadDePortal;
   f.plantillas.value = Object.entries(c.whatsapp.plantillas).map(([k, v]) => `${k}: ${v}`).join("\n");
@@ -1179,6 +1194,7 @@ $("#form-config").addEventListener("submit", async (e) => {
     resumen: { activo: f["resumen.activo"].checked, hora: Number(v("resumen.hora") || 0), para: v("resumen.para") },
     asignacion: { cliente: f["asignacion.cliente"].value, reparto: f["asignacion.reparto"].value },
     recordatorios: { horasAntes: Number(v("recordatorios.horasAntes") || 0), plantilla: v("recordatorios.plantilla") },
+    trasVisita: { horasDespues: Number(v("trasVisita.horasDespues") || 0) },
   };
   const s = $("#estado-config");
   try {

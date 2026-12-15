@@ -17,7 +17,7 @@ test("F1: pasadas 24 h el comercial no puede escribir libre, pero sí con una pl
   let estado = (await t.pedir("GET", t.A + "/estado")).json;
   assert.equal(estado.leads[0].fueraDeVentana, false);
   const nombres = estado.agencia.plantillas.map((p: any) => p.nombre).sort();
-  assert.deepEqual(nombres, ["primer_contacto_lead", "seguimiento_visita"], "las que llevan día o precio no se envían a mano");
+  assert.deepEqual(nombres, ["opinion_visita", "primer_contacto_lead", "seguimiento_visita"], "las que llevan día o precio no se envían a mano");
 
   t.mover(25 * 3_600_000);
   estado = (await t.pedir("GET", t.A + "/estado")).json;

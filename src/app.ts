@@ -530,6 +530,27 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       res.json({ ok: true });
     }),
   );
+  // Fotos y documentos que ha mandado un cliente: solo con sesión de la agencia
+  ag.get(
+    "/archivos/:archivoId",
+    lectura,
+    a(async (req, res) => {
+      const id = String(req.params.archivoId);
+      if (!/^[0-9a-f-]{36}$/i.test(id)) return res.sendStatus(404);
+      const f = await motor.repo(idAg(req)).archivo(id);
+      if (!f) return res.sendStatus(404);
+      const enLinea = /^image\/(jpeg|png|gif|webp)$|^application\/pdf$/.test(f.tipo);
+      const nombre = (f.nombre ?? `archivo-${id.slice(0, 8)}`).replace(/[^\w.\- ]/g, "_");
+      res.set({
+        "Content-Type": enLinea ? f.tipo : "application/octet-stream",
+        "Content-Disposition": `${enLinea ? "inline" : "attachment"}; filename="${nombre}"`,
+        "Cache-Control": "private, max-age=86400",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+      });
+      res.send(f.datos);
+    }),
+  );
   // Borrador de respuesta para revisar: no envía nada
   ag.post(
     "/leads/:leadId/sugerir",
