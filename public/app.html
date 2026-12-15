@@ -107,6 +107,23 @@
         <div id="ficha-extra" hidden>
           <h2>Visitas de este contacto</h2>
           <div class="bloque" id="visitas-lead"></div>
+          <h2>Lo que busca <small class="modo">búsquedas guardadas: se cruzan con la cartera</small></h2>
+          <div class="bloque">
+            <div id="busquedas-lead"></div>
+            <details id="nueva-busqueda"><summary>Añadir una búsqueda</summary>
+              <form id="form-busqueda" class="form-busqueda">
+                <label>Operación<select name="operacion"><option value="venta">Compra</option><option value="alquiler">Alquiler</option></select></label>
+                <label>Tipo<input name="tipo" list="tipos-busqueda" maxlength="40" placeholder="Cualquiera"></label>
+                <label>Precio máximo (€)<input name="precioMax" type="number" min="1" step="1" required></label>
+                <label>Dormitorios mín.<input name="habitacionesMin" type="number" min="0" max="20" step="1"></label>
+                <label class="ancha">Zonas <small class="modo">separadas por comas; vacío = cualquiera</small><input name="zonas" list="zonas-busqueda" maxlength="400"></label>
+                <label class="ancha">Notas<input name="notas" maxlength="300" placeholder="Ej.: con ascensor"></label>
+                <button class="primario">Guardar búsqueda</button>
+              </form>
+            </details>
+            <datalist id="tipos-busqueda"><option value="Piso"><option value="Casa"><option value="Chalet"><option value="Ático"><option value="Dúplex"><option value="Apartamento"><option value="Estudio"><option value="Local"><option value="Garaje"><option value="Terreno"></datalist>
+            <datalist id="zonas-busqueda"></datalist>
+          </div>
           <h2>Le pueden encajar <small class="modo">de vuestra cartera</small></h2>
           <div class="bloque" id="encajan-lead"></div>
           <h2>Notas del equipo <small class="modo">no las ve el cliente</small></h2>

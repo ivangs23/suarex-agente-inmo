@@ -113,3 +113,19 @@ export const esquemaEdicionLead = z
   })
   .partial()
   .strict();
+
+/** Búsquedas guardadas de un contacto (se mandan todas juntas: la lista completa sustituye a la anterior). */
+export const esquemaBusquedas = z
+  .array(
+    z.object({
+      id: z.string().max(60).optional(),
+      operacion: z.enum(["venta", "alquiler"]),
+      tipo: z.string().trim().max(40).optional().transform((s) => s || undefined),
+      precioMax: z.number().positive().max(100_000_000).optional(),
+      habitacionesMin: z.number().int().min(0).max(20).optional(),
+      zonas: z.array(z.string().trim().min(1).max(80)).max(10).default([]),
+      notas: z.string().trim().max(300).optional().transform((s) => s || undefined),
+      creada: z.string().max(40).optional(),
+    }),
+  )
+  .max(10);

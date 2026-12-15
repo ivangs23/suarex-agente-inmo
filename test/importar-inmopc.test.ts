@@ -45,15 +45,16 @@ test("InmoPC: convierte la cartera activa sin la dirección exacta y con la fich
   assert.deepEqual(r.errores.map((e) => e.ref), ["902", "903"]);
 });
 
-test("InmoPC: una demanda por teléfono, la más reciente, con lo que busca", () => {
+test("InmoPC: un contacto por teléfono, con lo que busca en su demanda más reciente", () => {
   const r = convertirInmopc(exportacion, comerciales);
-  assert.equal(r.descartadas, 2);
+  assert.equal(r.descartadas, 1, "solo la que no tiene teléfono: las repetidas pasan a ser búsquedas");
   assert.deepEqual(r.contactos.map((c) => [c.nombre, c.telefono]), [["Pedro", "924000111"], ["Lucía", "600111222"]]);
   assert.deepEqual(r.contactos[0].cualificacion, { operacion: "alquiler", presupuesto: "hasta 600 €/mes", preferencias: "piso" });
   assert.match(r.contactos[0].notas, /código 12[\s\S]*Con mascota/);
   assert.equal(r.contactos[0].inmuebleRef, "901");
   assert.equal(r.contactos[1].inmuebleRef, undefined);
   assert.deepEqual(r.contactos[1].cualificacion, { operacion: "compra", presupuesto: "hasta 130.000 €", preferencias: "piso, 3 dormitorios" });
+  assert.deepEqual(r.contactos[1].busquedas.map((b) => b.precioMax), [130000, 120000]);
 });
 
 test("InmoPC: solo se descargan fotos de su almacén", () => {
@@ -81,6 +82,7 @@ test("API InmoPC: vista previa, importación de pisos, contactos y fotos", async
   assert.equal(lucia.estado, "cualificado");
   assert.equal(lucia.origen, "inmopc");
   assert.equal(lucia.cualificacion.presupuesto, "hasta 130.000 €");
+  assert.equal(lucia.busquedas?.length, 2);
 
   // Las fotos llegan en segundo plano
   for (let k = 0; k < 50 && ((await t.repo.inmuebles()).find((i) => i.ref === "900")!.fotos?.length ?? 0) < 3; k++) await new Promise((r) => setTimeout(r, 20));
@@ -89,7 +91,7 @@ test("API InmoPC: vista previa, importación de pisos, contactos y fotos", async
 
   // Repetirlo no duplica contactos ni fotos
   const otra = await t.post(`${t.A}/importar/inmopc`, { datos: exportacion, aplicar: false });
-  assert.deepEqual([otra.contactos, otra.contactosYaExistentes, otra.fotos, otra.actualizados], [0, 2, 0, 2]);
+  assert.deepEqual([otra.contactos, otra.contactosYaExistentes, otra.fotos, otra.actualizados, otra.busquedas], [0, 2, 0, 2, 0]);
 
   assert.equal((await t.pedir("POST", `${t.A}/importar/inmopc`, { datos: "x" })).status, 400);
 });
