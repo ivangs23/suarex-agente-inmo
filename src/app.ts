@@ -16,6 +16,8 @@ import { tokenAleatorio } from "./cifrado.js";
 import { paginaPrivacidad } from "./legal.js";
 import { filaAComercial } from "./repo.js";
 import { filasAInmuebles, inmueblesACsv } from "./importar.js";
+import { esquemaOperacion, informeACsv, informeMensual } from "./informe.js";
+import { fechaLocal } from "./tiempo.js";
 import type { Lead, Rol } from "./tipos.js";
 
 type Async = (req: Request, res: Response) => Promise<unknown>;
@@ -24,6 +26,7 @@ const a = (f: Async) => (req: Request, res: Response, next: NextFunction) => f(r
 export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () => Date; agruparMs?: number; correo?: typeof canales.enviarEmail } = {}) {
   const agencias = new Agencias(db);
   const usuarios = new Usuarios(db);
+  const reloj = opciones.ahora ?? (() => new Date());
   const motor = new Motor(db, opciones.llamar ?? llamadaReal(), {
     agruparMs: opciones.agruparMs ?? entorno.agruparMs,
     ahora: opciones.ahora ?? (() => new Date()),
@@ -428,6 +431,60 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       });
     }),
   );
+  // ---------- Operaciones e informe por comercial ----------
+
+  const mesDe = (req: Request, zona: string) => {
+    const m = String(req.query.mes ?? "");
+    return /^\d{4}-(0[1-9]|1[0-2])$/.test(m) ? m : fechaLocal(reloj(), zona).slice(0, 7);
+  };
+  ag.get(
+    "/informe",
+    admin,
+    a(async (req, res) => {
+      const ag2 = (await agencias.porId(idAg(req)))!;
+      const repo = motor.repo(ag2.id);
+      const inf = await informeMensual({ agencia: ag2, repo, comerciales: await repo.comerciales(), mes: mesDe(req, ag2.config.horarioVisitas.zonaHoraria), ahora: reloj() });
+      if (req.query.formato === "csv") {
+        res.setHeader("Content-Type", "text/csv; charset=utf-8");
+        res.setHeader("Content-Disposition", `attachment; filename="informe-${inf.mes}.csv"`);
+        return res.send("\ufeff" + informeACsv(inf));
+      }
+      res.json(inf);
+    }),
+  );
+  ag.post(
+    "/operaciones",
+    admin,
+    a(async (req, res) => {
+      const r = esquemaOperacion.safeParse(req.body);
+      if (!r.success) return res.status(400).json({ error: r.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
+      const d = r.data;
+      const repo = motor.repo(idAg(req));
+      const [inmuebles, comerciales] = await Promise.all([repo.inmuebles(), repo.comerciales()]);
+      const inm = inmuebles.find((i) => i.ref.toLowerCase() === d.ref.toLowerCase());
+      if (!inm) return res.status(400).json({ error: `No existe el piso ${d.ref}` });
+      const lead = d.leadId ? await repo.lead(d.leadId) : undefined;
+      if (d.leadId && !lead) return res.status(400).json({ error: "Ese cliente no existe" });
+      const deLaAgencia = (id: string | null | undefined) => (id && comerciales.some((c) => c.id === id) ? id : null);
+      // Por defecto: captador = comercial del piso; vendedor = comercial del cliente
+      const captadorId = d.captadorId !== undefined ? deLaAgencia(d.captadorId) : deLaAgencia(inm.comercial);
+      const vendedorId = d.vendedorId !== undefined ? deLaAgencia(d.vendedorId) : deLaAgencia(lead?.comercialId);
+      const tipo = d.tipo ?? inm.operacion;
+      const op = await repo.crearOperacion({ ref: inm.ref, tipo, leadId: lead?.id ?? null, captadorId, vendedorId, precio: d.precio ?? null, fecha: d.fecha, notas: d.notas ?? null });
+      if (d.marcarInmueble !== false) await repo.guardarInmueble({ ...inm, estado: tipo === "venta" ? "vendido" : "alquilado" });
+      res.json(op);
+    }),
+  );
+  ag.delete(
+    "/operaciones/:opId",
+    admin,
+    a(async (req, res) => {
+      const ok = await motor.repo(idAg(req)).quitarOperacion(String(req.params.opId));
+      if (!ok) return res.sendStatus(404);
+      res.json({ ok: true });
+    }),
+  );
+
   ag.put(
     "/config",
     admin,

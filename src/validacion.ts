@@ -31,6 +31,7 @@ export const esquemaConfig = z.object({
     .object({ titular: z.string().max(200), nif: z.string().max(20), direccion: z.string().max(300), email: z.string().email().or(z.literal("")) })
     .optional(),
   conservacionMeses: z.number().int().min(1).max(60).optional(),
+  asignacion: z.object({ cliente: z.enum(["primero", "piso"]), reparto: z.enum(["turnos", "zona"]) }).optional(),
   resumen: z
     .object({
       activo: z.boolean(),

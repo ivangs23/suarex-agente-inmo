@@ -473,7 +473,65 @@ async function pintarEquipo() {
   const lista = await A("/usuarios").catch(() => []);
   $("#tabla-usuarios").innerHTML = lista.map((u) => `<tr><td>${esc(u.nombre)}</td><td>${esc(u.email)}</td><td>${u.rol === "admin" ? "Administrador" : "Comercial"}</td>
     <td>${u.id === yo.usuario.id ? "(tú)" : `<button data-borrar-usuario="${u.id}">Quitar acceso</button>`}</td></tr>`).join("");
+  await pintarInforme();
 }
+
+// ---------- Informe mensual y operaciones ----------
+
+const euros = (n) => (n ? Number(n).toLocaleString("es-ES", { maximumFractionDigits: 0 }) + " €" : "");
+async function pintarInforme() {
+  const sel = $("#mes-informe");
+  if (!sel.value) sel.value = new Date().toISOString().slice(0, 7);
+  const inf = await A(`/informe?mes=${sel.value}`).catch((e) => (aviso(e.message, true), null));
+  if (!inf) return;
+  $("#tabla-informe").innerHTML = inf.filas.length ? inf.filas.map((f) => `<tr>
+    <td>${esc(f.nombre)}${f.activo ? "" : " (inactivo)"}</td><td>${f.contactos}</td><td>${f.visitas}</td><td>${f.visitasHechas}</td>
+    <td>${f.captadas}</td><td>${euros(f.importeCaptado)}</td><td>${f.vendidas}</td><td>${euros(f.importeVendido)}</td></tr>`).join("")
+    : `<tr><td colspan="8" class="vacio">Sin comerciales.</td></tr>`;
+  $("#tabla-operaciones").innerHTML = inf.operaciones.length ? inf.operaciones.map((o) => `<tr>
+    <td>${esc(o.fecha)}</td><td>${esc(o.ref)}</td><td>${o.tipo === "venta" ? "Venta" : "Alquiler"}</td><td>${esc(o.cliente ?? "")}</td>
+    <td>${esc(o.captador ?? "")}</td><td>${esc(o.vendedor ?? "")}</td><td>${euros(o.precio)}</td>
+    <td><button data-borrar-op="${o.id}">Borrar</button></td></tr>`).join("")
+    : `<tr><td colspan="8" class="vacio">Ninguna operación registrada este mes.</td></tr>`;
+}
+$("#mes-informe").addEventListener("change", seguro(pintarInforme));
+$("#csv-informe").addEventListener("click", (e) => {
+  e.currentTarget.href = `/api/agencias/${agenciaId}/informe?formato=csv&mes=${$("#mes-informe").value}`;
+});
+$("#tabla-operaciones").addEventListener("click", seguro(async (e) => {
+  const id = e.target.dataset.borrarOp;
+  if (!id || !confirm("¿Borrar esta operación? El piso no cambia de estado.")) return;
+  await A(`/operaciones/${id}`, "DELETE");
+  aviso("Operación borrada");
+  await pintarInforme();
+}));
+$("#nueva-operacion").addEventListener("click", seguro(async () => {
+  if (!estado.inmuebles.length) return aviso("Primero añade algún inmueble", true);
+  const f = $("#form-operacion");
+  f.reset();
+  $("#op-ref").innerHTML = estado.inmuebles.map((i) => `<option value="${esc(i.ref)}">${esc(i.ref)} · ${esc(i.titulo)}${i.estado !== "disponible" ? " (" + i.estado + ")" : ""}</option>`).join("");
+  $("#op-lead").innerHTML = `<option value="">(ninguno)</option>` + estado.leads.map((l) => `<option value="${l.id}">${esc(l.nombre || l.telefono || l.email || "Sin nombre")}</option>`).join("");
+  const opciones = `<option value="auto">(automático)</option><option value="">(nadie)</option>` + estado.comerciales.map((c) => `<option value="${c.id}">${esc(c.nombre)}</option>`).join("");
+  $("#op-captador").innerHTML = opciones.replace("(automático)", "(el comercial del piso)");
+  $("#op-vendedor").innerHTML = opciones.replace("(automático)", "(el comercial del cliente)");
+  f.elements.fecha.value = new Date().toISOString().slice(0, 10);
+  $("#dlg-operacion").showModal();
+}));
+$("#dlg-operacion").addEventListener("close", seguro(async () => {
+  if ($("#dlg-operacion").returnValue !== "ok") return;
+  const f = $("#form-operacion").elements;
+  const datos = { ref: f.ref.value, fecha: f.fecha.value, marcarInmueble: f.marcar.checked };
+  if (f.tipo.value) datos.tipo = f.tipo.value;
+  if (f.leadId.value) datos.leadId = f.leadId.value;
+  if (f.captadorId.value !== "auto") datos.captadorId = f.captadorId.value || null;
+  if (f.vendedorId.value !== "auto") datos.vendedorId = f.vendedorId.value || null;
+  if (f.precio.value) datos.precio = Number(f.precio.value);
+  if (f.notas.value.trim()) datos.notas = f.notas.value.trim();
+  await A("/operaciones", "POST", datos);
+  aviso("Operación registrada");
+  $("#mes-informe").value = datos.fecha.slice(0, 7);
+  await cargar();
+}));
 
 function abrirComercial(c) {
   const f = $("#form-comercial");
@@ -556,6 +614,8 @@ const cargarConfig = seguro(async () => {
   f["resumen.activo"].checked = c.resumen?.activo ?? true;
   f["resumen.hora"].value = c.resumen?.hora ?? 8;
   f["resumen.para"].value = c.resumen?.para ?? "";
+  f["asignacion.cliente"].value = c.asignacion?.cliente ?? "primero";
+  f["asignacion.reparto"].value = c.asignacion?.reparto ?? "turnos";
   const urlPriv = c.politicaPrivacidadUrl || `${location.origin}/privacidad/${estado?.agencia?.slug ?? ""}`;
   $("#enlace-privacidad").href = urlPriv;
   $("#enlace-privacidad").textContent = urlPriv;
@@ -619,6 +679,7 @@ $("#form-config").addEventListener("submit", async (e) => {
     legal: { titular: v("legal.titular"), nif: v("legal.nif"), direccion: v("legal.direccion"), email: v("legal.email") },
     conservacionMeses: Number(v("conservacionMeses") || 12),
     resumen: { activo: f["resumen.activo"].checked, hora: Number(v("resumen.hora") || 0), para: v("resumen.para") },
+    asignacion: { cliente: f["asignacion.cliente"].value, reparto: f["asignacion.reparto"].value },
     recordatorios: { horasAntes: Number(v("recordatorios.horasAntes") || 0), plantilla: v("recordatorios.plantilla") },
   };
   const s = $("#estado-config");

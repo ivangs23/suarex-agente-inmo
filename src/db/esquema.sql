@@ -145,3 +145,21 @@ create table if not exists chat_interno (
   borradores jsonb not null default '[]',
   actualizado_en timestamptz not null default now()
 );
+
+-- Reparto entre comerciales: cuándo se asignó el contacto (para repartir por turnos)
+alter table leads add column if not exists asignado_en timestamptz;
+-- Operaciones cerradas, con quién captó el piso y quién lo vendió o alquiló (comisiones)
+create table if not exists operaciones (
+  id uuid primary key,
+  agencia_id uuid not null references agencias(id) on delete cascade,
+  ref text not null,
+  tipo text not null check (tipo in ('venta', 'alquiler')),
+  lead_id uuid references leads(id) on delete set null,
+  captador_id uuid references comerciales(id) on delete set null,
+  vendedor_id uuid references comerciales(id) on delete set null,
+  precio numeric,
+  fecha date not null,
+  notas text,
+  creada_en timestamptz not null default now()
+);
+create index if not exists operaciones_agencia_fecha on operaciones(agencia_id, fecha);

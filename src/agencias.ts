@@ -50,6 +50,7 @@ export function configPorDefecto(nombre: string): AgenciaConfig {
     },
     recordatorios: { horasAntes: 24, plantilla: "recordatorio_visita" },
     resumen: { activo: true, hora: 8, para: "" },
+    asignacion: { cliente: "primero", reparto: "turnos" },
     pasarAHumanoSi: [
       "el cliente pide hablar con una persona",
       "quiere negociar el precio o hacer una oferta",
