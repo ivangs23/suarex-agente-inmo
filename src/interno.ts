@@ -135,8 +135,19 @@ function promptInterno(c: ContextoInterno): string {
     "- Cambia el estado de un piso solo si te lo pide expresamente.",
     "- Cuando hables de un contacto, di su nombre y el piso, no el id.",
     `- Panel completo: ${c.urlPanel}`,
-    `Hoy es ${legible(c.ahora(), zona)} (${zona}).`,
+    `Hoy es ${legible(c.ahora(), zona)}, fecha ${fechaLocal(c.ahora(), zona)} (${zona}). Usa siempre fechas AAAA-MM-DD de este calendario:`,
+    proximosDias(c.ahora(), zona),
   ].join("\n");
+}
+
+/** Los próximos 8 días con su fecha, para que «mañana» o «el jueves» se traduzcan sin equivocarse de año. */
+function proximosDias(ahora: Date, zona: string): string {
+  const hoy = fechaLocal(ahora, zona);
+  const nombre = (ymd: string) => new Intl.DateTimeFormat("es-ES", { weekday: "long", timeZone: "UTC" }).format(new Date(`${ymd}T12:00:00Z`));
+  return Array.from({ length: 8 }, (_, i) => {
+    const d = sumarDias(hoy, i);
+    return `- ${i === 0 ? "hoy" : i === 1 ? "mañana" : nombre(d)}: ${d}`;
+  }).join("\n");
 }
 
 const quien = (l: Lead) => l.nombre || l.telefono || l.email || "sin nombre";
