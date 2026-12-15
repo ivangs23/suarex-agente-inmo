@@ -27,7 +27,7 @@ let agenciaId = null;
 let estado = null;
 let actual = null;
 let fuente = null;
-let vista = "conversaciones";
+let vista = "crm";
 
 function aviso(texto, error = false) {
   const t = document.createElement("div");
@@ -90,6 +90,7 @@ function elegirAgencia(id) {
   localStorage.setItem("agencia", id);
   $("#agencia").value = id;
   actual = new URLSearchParams(location.search).get("lead");
+  if (actual) vista = "conversaciones";
   fuente?.close();
   let pendiente = null;
   fuente = new EventSource(`/api/agencias/${id}/eventos`);
@@ -104,6 +105,7 @@ $("#agencia").addEventListener("change", (e) => elegirAgencia(e.target.value));
 const cargar = seguro(async () => {
   estado = await A("/estado");
   pintar();
+  if (vista === "crm") pintarCrm();
   if (vista === "inmuebles") pintarInmuebles();
   if (vista === "equipo") pintarEquipo();
   if (vista === "quejas") pintarQuejas();
@@ -174,6 +176,7 @@ function mostrarVista(v) {
   vista = v;
   $$("#pestanas button").forEach((b) => b.classList.toggle("activa", b.dataset.vista === v));
   $$(".vista").forEach((el) => (el.hidden = el.id !== `v-${v}`));
+  if (v === "crm") pintarCrm();
   if (v === "inmuebles") pintarInmuebles();
   if (v === "equipo") pintarEquipo();
   if (v === "quejas") pintarQuejas();
@@ -210,6 +213,7 @@ function pintar() {
       <div class="fila"><span class="nombre">${esc(l.nombre ?? l.telefono ?? l.email ?? "Contacto de Telegram")}</span><span class="chip">${nombreCanal[l.canal] ?? l.canal}</span></div>
       <div class="prev">${esc(ult?.texto ?? "")}</div>
       <div class="fila" style="margin-top:4px"><span class="chip ${l.estado}">${nombreEstado[l.estado]}</span>${l.temperatura ? `<span class="chip ${l.temperatura}">${l.temperatura}</span>` : ""}<span class="chip">${esc(l.origen)}</span></div>
+      ${l.crm && l.estado !== "descartado" ? `<div class="ct-nota" title="${NIVEL[l.crm.nivel]}">${barra(l)}<em>${l.crm.puntos} %</em></div>` : ""}
     </div>`;
   }).join("") : `<div class="vacio">Sin contactos todavía.${agencia.modoDemo ? "<br>Pulsa «Llega un lead de portal»." : "<br>Aparecerán aquí en cuanto escriba alguien."}</div>`;
 
@@ -279,6 +283,8 @@ function pintarFicha(lead) {
   const i = estado.inmuebles.find((x) => x.ref === lead.inmuebleRef);
   const cual = Object.entries(lead.cualificacion ?? {});
   $("#ficha").innerHTML = `<dl class="ficha">
+    ${lead.crm ? `<dt>Intención</dt><dd><span class="nivel ${lead.crm.nivel}">${NIVEL[lead.crm.nivel]}</span><div class="ct-nota">${barra(lead)}<em>${lead.crm.puntos} %</em></div></dd>
+    <dt>Siguiente paso</dt><dd>${esc(lead.crm.siguientePaso)}</dd>` : ""}
     <dt>Contacto</dt><dd><b>${esc(lead.nombre ?? "–")}</b> ${lead.temperatura ? `<span class="chip ${lead.temperatura}">${lead.temperatura}</span>` : ""}<br>${esc(lead.telefono ?? "")} ${esc(lead.email ?? "")}</dd>
     <dt>Inmueble</dt><dd>${i ? `${esc(i.ref)} · ${esc(i.titulo)}` : "–"}</dd>
     <dt>Comercial</dt><dd>${esc(nombreComercial(lead.comercialId) || "–")}</dd>
@@ -924,3 +930,181 @@ $("#tabla-quejas").addEventListener("click", seguro(async (e) => {
   if (ab) await A(`/solicitudes/${ab}`, "PUT", { estado: "abierta" });
   if (r || ab) await pintarQuejas();
 }));
+
+// ---------- CRM: lo que está pasando, de un vistazo ----------
+// La nota de intención, la etapa y el siguiente paso de cada contacto vienen
+// calculados del servidor (src/crm.ts) a partir de lo que ya hace el asistente.
+
+const NIVEL = { listo: "Listo para visitar", interesado: "Interesado", seguimiento: "En seguimiento", porConocer: "Por conocer", frio: "Frío", descartado: "Baja" };
+const COLUMNAS = [
+  ["nuevo", "Nuevos", "Acaban de escribir. El asistente ya les contesta."],
+  ["conversando", "Conversando", "El asistente les hace las preguntas."],
+  ["cualificado", "Cualificados", "Sabemos qué buscan. Toca proponer visita."],
+  ["visita", "Visita agendada", "Tienen día y hora con un comercial."],
+  ["persona", "Te necesitan", "Los lleva una persona del equipo."],
+];
+const nombreLead = (l) => l.nombre ?? l.telefono ?? l.email ?? "Contacto de Telegram";
+const iniciales = (n) => String(n ?? "").split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0].toUpperCase()).join("") || "·";
+function haceCuanto(iso) {
+  const min = Math.round((Date.now() - Date.parse(iso)) / 60000);
+  if (min < 1) return "ahora";
+  if (min < 60) return `hace ${min} min`;
+  const h = Math.round(min / 60);
+  if (h < 24) return `hace ${h} h`;
+  const d = Math.round(h / 24);
+  return d === 1 ? "ayer" : `hace ${d} días`;
+}
+// Esperando de verdad: el cliente escribió lo último hace más de 10 minutos y nadie contestó.
+const esperaLarga = (l) => l.crm?.esperandoDesde && Date.now() - Date.parse(l.crm.esperandoDesde) > 10 * 60000;
+const pct = (a, b) => (b ? Math.round((100 * a) / b) : 0);
+const barra = (l) => `<div class="intencion ${l.crm.nivel}" title="Intención ${l.crm.puntos} %"><i style="width:${l.crm.puntos}%"></i></div>`;
+
+function filtrarCrm(leads) {
+  const q = $("#crm-buscar").value.trim().toLowerCase();
+  const c = $("#crm-comercial").value;
+  return leads.filter((l) => {
+    if (c === "_sin" ? l.comercialId : c && l.comercialId !== c) return false;
+    if (!q) return true;
+    return [l.nombre, l.telefono, l.email, l.inmuebleRef].some((x) => String(x ?? "").toLowerCase().includes(q));
+  });
+}
+
+function pintarCrm() {
+  if (!estado) return;
+  const { leads, visitas, metricas } = estado;
+  const ahora = Date.now();
+  const activos = leads.filter((l) => l.crm && l.estado !== "descartado");
+  const teNecesitan = activos.filter((l) => l.estado === "humano");
+  const esperando = activos.filter(esperaLarga);
+  const listos = activos.filter((l) => l.crm.nivel === "listo");
+  const hoy = new Date().toDateString();
+  const nuevosHoy = leads.filter((l) => new Date(l.creadoEn).toDateString() === hoy);
+  const proximas = visitas.filter((v) => v.estado !== "cancelada" && Date.parse(v.fin) > ahora);
+  const visitasHoy = proximas.filter((v) => new Date(v.inicio).toDateString() === hoy);
+
+  // Titular en lenguaje normal: lo más urgente primero.
+  const titular = esperando.length
+    ? `${esperando.length === 1 ? "Un cliente te está" : `${esperando.length} clientes te están`} esperando`
+    : teNecesitan.length
+      ? `${teNecesitan.length === 1 ? "Un contacto necesita" : `${teNecesitan.length} contactos necesitan`} a una persona`
+      : listos.length
+        ? `${listos.length === 1 ? "Hay un contacto listo" : `Hay ${listos.length} contactos listos`} para visitar`
+        : leads.length ? "Todo en orden: el asistente lo lleva al día" : "Aún no ha escrito nadie";
+  $("#crm-titular").textContent = titular;
+  const t = metricas.respuestaMediaSegundos;
+  const frases = [
+    nuevosHoy.length ? `Hoy han entrado <b>${nuevosHoy.length}</b> ${nuevosHoy.length === 1 ? "contacto nuevo" : "contactos nuevos"}.` : "Hoy no ha entrado ningún contacto nuevo todavía.",
+    t !== null ? `El asistente contesta en <b>${t < 120 ? `${t} segundos` : `${Math.round(t / 60)} minutos`}</b> de media, a cualquier hora.` : "",
+    visitasHoy.length ? `Hoy hay <b>${visitasHoy.length}</b> ${visitasHoy.length === 1 ? "visita" : "visitas"}; en total quedan <b>${proximas.length}</b> por hacer.` : proximas.length ? `Quedan <b>${proximas.length}</b> ${proximas.length === 1 ? "visita agendada" : "visitas agendadas"}.` : "",
+    listos.length && (esperando.length || teNecesitan.length) ? `<b>${listos.length}</b> ${listos.length === 1 ? "está listo" : "están listos"} para visitar.` : "",
+  ].filter(Boolean);
+  $("#crm-frases").innerHTML = frases.map((f) => `<li>${f}</li>`).join("");
+  $(".crm-hoy").classList.toggle("alerta", esperando.length > 0);
+
+  // Cifras clave
+  const cualificados = metricas.cualificados;
+  const respondidos = leads.reduce((s, l) => s + l.mensajes.filter((m) => m.de === "agente").length, 0);
+  $("#crm-kpis").innerHTML = [
+    [leads.length, "contactos", `${nuevosHoy.length} hoy`],
+    [t === null ? "–" : t < 120 ? `${t} s` : `${Math.round(t / 60)} min`, "en contestar", "de media"],
+    [cualificados, "cualificados", `${pct(cualificados, leads.length)} % del total`],
+    [proximas.length, "visitas por hacer", visitasHoy.length ? `${visitasHoy.length} hoy` : "ninguna hoy"],
+    [teNecesitan.length, "te necesitan", esperando.length ? `${esperando.length} esperando respuesta` : "nadie esperando", teNecesitan.length ? "aviso" : ""],
+    [respondidos, "mensajes del asistente", "que no has escrito tú"],
+  ].map(([v, l, s, c]) => `<div class="crm-kpi ${c ?? ""}"><b>${v}</b><span>${l}</span><small>${s}</small></div>`).join("");
+
+  // Prioridad: quién merece atención antes (primero los que esperan, luego por intención).
+  const orden = [...activos].sort((a, b) => (esperaLarga(b) - esperaLarga(a)) || b.crm.puntos - a.crm.puntos);
+  $("#crm-prioridad").innerHTML = orden.length ? orden.slice(0, 7).map((l, i) => `
+    <button type="button" class="crm-fila" data-lead="${l.id}">
+      <span class="crm-pos">${i + 1}</span>
+      <span class="crm-quien"><b>${esc(nombreLead(l))}</b><small>${esc(l.crm.siguientePaso)}</small></span>
+      <span class="crm-nota"><span class="nivel ${l.crm.nivel}">${NIVEL[l.crm.nivel]}</span>${barra(l)}<em>${l.crm.puntos} %</em></span>
+    </button>`).join("") : `<div class="vacio">Cuando entren contactos verás aquí a quién atender primero.</div>`;
+
+  // Embudo: de todos los que entran, cuántos llegan a cada paso.
+  const conVisita = new Set(visitas.filter((v) => v.estado !== "cancelada").map((v) => v.leadId));
+  const visitaron = new Set(visitas.filter((v) => v.estado !== "cancelada" && Date.parse(v.fin) <= ahora).map((v) => v.leadId));
+  const pasos = [
+    ["Entran", leads.length],
+    ["Contestados", leads.filter((l) => l.primeraRespuestaEn || l.mensajes.some((m) => m.de !== "lead")).length],
+    ["Cualificados", cualificados],
+    ["Con visita", conVisita.size],
+    ["Ya visitaron", visitaron.size],
+  ];
+  $("#crm-embudo").innerHTML = pasos.map(([n, v], i) => `
+    <div class="paso"><span class="paso-n">${n}</span>
+      <div class="paso-barra"><i style="width:${Math.max(pct(v, pasos[0][1]), v ? 4 : 0)}%"></i></div>
+      <b>${v}</b><small>${i ? `${pct(v, pasos[0][1])} %` : ""}</small></div>`).join("") + consejoEmbudo(pasos);
+
+  // Selector de comercial (se rellena una vez por agencia)
+  const sel = $("#crm-comercial");
+  const opciones = `<option value="">Todos los comerciales</option>${estado.comerciales.map((c) => `<option value="${c.id}">${esc(c.nombre)}</option>`).join("")}<option value="_sin">Sin comercial</option>`;
+  if (sel.dataset.agencia !== agenciaId) { sel.innerHTML = opciones; sel.dataset.agencia = agenciaId; }
+
+  // Tablero por etapas
+  const visibles = filtrarCrm(leads.filter((l) => l.crm));
+  const bajas = visibles.filter((l) => l.crm.etapa === "descartado").length;
+  $("#crm-tablero").innerHTML = COLUMNAS.map(([etapa, titulo, ayuda]) => {
+    const tarjetas = visibles.filter((l) => l.crm.etapa === etapa).sort((a, b) => (esperaLarga(b) - esperaLarga(a)) || b.crm.puntos - a.crm.puntos);
+    return `<div class="col ${etapa}">
+      <div class="col-cab"><b>${titulo}</b><span class="cuenta">${tarjetas.length}</span></div>
+      <p class="col-ayuda">${ayuda}</p>
+      ${tarjetas.map((l) => {
+        const i = estado.inmuebles.find((x) => x.ref === l.inmuebleRef);
+        const com = nombreComercial(l.comercialId);
+        const d = l.crm.datos;
+        return `<button type="button" class="ctarjeta ${esperaLarga(l) ? "espera" : ""}" data-lead="${l.id}">
+          <div class="ct-fila"><b>${esc(nombreLead(l))}</b>${l.temperatura ? `<span class="chip ${l.temperatura}">${l.temperatura}</span>` : ""}</div>
+          ${i ? `<div class="ct-piso">${esc(i.ref)} · ${esc(i.titulo)}</div>` : ""}
+          <div class="ct-nota">${barra(l)}<em>${l.crm.puntos} %</em></div>
+          <div class="ct-paso">${esc(l.crm.siguientePaso)}</div>
+          <div class="ct-pie">
+            <span title="${d.faltan.length ? "Falta: " + esc(d.faltan.join(", ")) : "Ficha completa"}" class="ct-datos ${d.tiene === d.total ? "ok" : ""}">Ficha ${d.tiene}/${d.total}</span>
+            <span>${esperaLarga(l) ? `<b class="ct-espera">Esperando ${haceCuanto(l.crm.esperandoDesde).replace("hace ", "")}</b>` : haceCuanto(l.crm.ultimaActividad)}</span>
+            ${com ? `<span class="avatar mini" title="${esc(com)}">${esc(iniciales(com))}</span>` : ""}
+          </div>
+        </button>`;
+      }).join("") || `<div class="col-vacia">Nadie aquí</div>`}
+    </div>`;
+  }).join("") + (bajas ? `<p class="crm-bajas">${bajas} ${bajas === 1 ? "contacto dado" : "contactos dados"} de baja no se muestran.</p>` : "");
+}
+
+// Dónde se pierde más gente entre un paso y el siguiente, y qué hacer.
+const CONSEJOS = {
+  Contestados: "Revisa que los canales estén conectados: hay contactos sin respuesta.",
+  Cualificados: "Muchos no terminan las preguntas. El asistente les insiste solo; si no, llámales.",
+  "Con visita": "Proponer visita a los cualificados es lo que más mueve las ventas.",
+  "Ya visitaron": "Confirma las visitas la víspera para que no fallen.",
+};
+function consejoEmbudo(pasos) {
+  if (pasos[0][1] < 3) return "";
+  let peor = null;
+  for (let i = 1; i < pasos.length - 1; i++) {
+    const perdidos = pasos[i - 1][1] - pasos[i][1];
+    if (perdidos > 0 && (!peor || perdidos > peor.perdidos)) peor = { perdidos, de: pasos[i - 1], a: pasos[i] };
+  }
+  if (!peor) return "";
+  return `<p class="crm-consejo">Donde más se pierden: entre <b>${peor.de[0].toLowerCase()}</b> y <b>${peor.a[0].toLowerCase()}</b> (de ${peor.de[1]} a ${peor.a[1]}). ${CONSEJOS[peor.a[0]] ?? ""}</p>`;
+}
+
+function abrirLeadDesdeCrm(e) {
+  const b = e.target.closest("[data-lead]");
+  if (!b) return;
+  actual = b.dataset.lead;
+  mostrarVista("conversaciones");
+  pintar();
+}
+$("#crm-tablero").addEventListener("click", abrirLeadDesdeCrm);
+$("#crm-prioridad").addEventListener("click", abrirLeadDesdeCrm);
+$("#crm-buscar").addEventListener("input", pintarCrm);
+$("#crm-comercial").addEventListener("change", pintarCrm);
+$("#crm-guia-ok").addEventListener("click", () => $("#crm-guia-btn").click());
+$("#crm-guia-btn").addEventListener("click", () => {
+  const g = $("#crm-guia");
+  g.hidden = !g.hidden;
+  $("#crm-guia-btn").setAttribute("aria-expanded", String(!g.hidden));
+  localStorage.setItem("crm-guia-vista", "1");
+});
+// La primera vez que alguien entra, la guía se enseña abierta.
+if (!localStorage.getItem("crm-guia-vista")) { $("#crm-guia").hidden = false; $("#crm-guia-btn").setAttribute("aria-expanded", "true"); }
