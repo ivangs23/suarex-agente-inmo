@@ -96,7 +96,16 @@
         <div class="campo"><label>Ciudad</label><input name="ciudad" /></div>
         <div class="campo"><label>Teléfono</label><input name="telefono" /></div>
         <div class="campo"><label>Web</label><input name="web" /></div>
-        <div class="campo"><label>URL de la política de privacidad</label><input name="politicaPrivacidadUrl" /></div>
+      </div></div>
+      <div class="tarjeta"><h3>Datos legales y privacidad</h3>
+        <p class="ayuda">La agencia es la responsable de los datos de quien escribe. Con estos datos la app genera su política de privacidad, que el asistente enlaza en su primer mensaje: <a id="enlace-privacidad" target="_blank" rel="noopener"></a></p>
+        <div class="rejilla">
+        <div class="campo"><label>Titular (razón social o nombre)</label><input name="legal.titular" /></div>
+        <div class="campo"><label>NIF / CIF</label><input name="legal.nif" /></div>
+        <div class="campo"><label>Dirección</label><input name="legal.direccion" /></div>
+        <div class="campo"><label>Email para privacidad</label><input name="legal.email" type="email" /></div>
+        <div class="campo"><label>Borrar contactos tras (meses sin actividad)</label><input name="conservacionMeses" type="number" min="1" max="60" /></div>
+        <div class="campo"><label>Política propia (URL, opcional)</label><input name="politicaPrivacidadUrl" placeholder="Vacío = usar la generada" /></div>
       </div></div>
       <div class="tarjeta"><h3>Asistente</h3><div class="rejilla">
         <div class="campo"><label>Nombre</label><input name="asistente.nombre" required /></div>

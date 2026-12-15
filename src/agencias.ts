@@ -10,6 +10,8 @@ export function configPorDefecto(nombre: string): AgenciaConfig {
     telefono: "",
     web: "",
     politicaPrivacidadUrl: "",
+    legal: { titular: "", nif: "", direccion: "", email: "" },
+    conservacionMeses: 12,
     asistente: {
       nombre: "Lucía",
       tono: "cercano y profesional, tuteando salvo que el cliente use usted; mensajes cortos, como en WhatsApp",
@@ -97,6 +99,11 @@ export class Agencias {
 
   async porId(id: string) {
     const [f] = await this.db.query("select * from agencias where id = $1", [id]);
+    return f ? filaAAgencia(f) : undefined;
+  }
+
+  async porSlug(slug: string) {
+    const [f] = await this.db.query("select * from agencias where slug = $1 and activa", [slug]);
     return f ? filaAAgencia(f) : undefined;
   }
 

@@ -8,6 +8,7 @@ import { entorno } from "./config.js";
 import * as canales from "./canales.js";
 import type { LeadPortal } from "./portal.js";
 import { diaYHora } from "./tiempo.js";
+import { CONSERVACION_MESES_POR_DEFECTO } from "./legal.js";
 
 const VENTANA_WHATSAPP_MS = 24 * 3_600_000;
 
@@ -344,7 +345,27 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
     for (const t of this.temporizadores.values()) clearTimeout(t);
   }
 
+  private ultimaPurga = 0;
+
+  /** Borra los contactos que han superado el plazo de conservación de cada agencia (como mucho una vez por hora). */
+  async purgarAntiguos(forzar = false) {
+    const ahora = this.opciones.ahora();
+    if (!forzar && ahora.getTime() - this.ultimaPurga < 3_600_000) return 0;
+    this.ultimaPurga = ahora.getTime();
+    let total = 0;
+    for (const a of await this.agencias.listar()) {
+      const meses = a.config.conservacionMeses ?? CONSERVACION_MESES_POR_DEFECTO;
+      const limite = new Date(ahora);
+      limite.setMonth(limite.getMonth() - meses);
+      const n = await this.repo(a.id).purgarAntiguos(limite, ahora);
+      if (n) console.log(`[conservación ${a.slug}] ${n} contacto(s) borrados por superar ${meses} meses sin actividad`);
+      total += n;
+    }
+    return total;
+  }
+
   async seguimientosTodas() {
+    await this.purgarAntiguos().catch((e) => console.error("[conservación]", e));
     for (const a of await this.agencias.listar()) {
       if (!a.activa) continue;
       await this.seguimientos(a.id);

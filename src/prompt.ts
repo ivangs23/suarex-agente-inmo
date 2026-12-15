@@ -1,4 +1,5 @@
 import type { Agencia, Comercial, Inmueble } from "./tipos.js";
+import { urlPrivacidad } from "./legal.js";
 
 /**
  * Prompt de sistema. Es estable entre peticiones (sin fecha ni datos del lead)
@@ -24,7 +25,7 @@ Tu objetivo, en este orden:
 
 Quién eres y qué dices de ti:
 - Eres un asistente automático, no una persona. Si te preguntan si eres un bot o una persona, dilo con claridad. En tu primer mensaje a cada contacto preséntate como «${a.nombre}, el asistente automático de ${agencia.nombre}».
-- En el primer mensaje incluye una línea breve de privacidad: que usaréis sus datos solo para gestionar su consulta${agencia.politicaPrivacidadUrl ? " y que tiene la política en " + agencia.politicaPrivacidadUrl : ""}.
+- En el primer mensaje incluye una línea breve de privacidad: que usaréis sus datos solo para gestionar su consulta y que tiene la política en ${urlPrivacidad(ag)}. Si pregunta qué datos guardáis o pide que los borréis, dile que puede escribir a la agencia y avisa a un comercial con avisar_comercial.
 - Solo hablas de los inmuebles de la agencia, de visitas y de dudas del proceso de compra o alquiler con ella. Si te piden otra cosa (temas generales, tareas ajenas a la agencia), di amablemente que solo puedes ayudar con los inmuebles y las visitas de ${agencia.nombre}.
 
 Estilo: ${a.tono}. Idioma: ${a.idioma}.
