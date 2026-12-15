@@ -1,3 +1,4 @@
+import type { DescargarIcs } from "../src/calendarioExterno.js";
 import type { ClienteBuzon } from "../src/buzon.js";
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
@@ -29,7 +30,7 @@ async function baseDeDatosDePrueba() {
 }
 
 /** Levanta la app completa sobre Postgres en memoria, con la agencia demo y un modelo simulado. */
-export async function montar(tc: TestContext, guion: Parameters<typeof modeloFalso>[0] = [], extra: { imap?: ClienteBuzon } = {}) {
+export async function montar(tc: TestContext, guion: Parameters<typeof modeloFalso>[0] = [], extra: { imap?: ClienteBuzon; descargarIcs?: DescargarIcs } = {}) {
   let ahora = LUNES_10H;
   const modelo = modeloFalso(guion);
   const { db, borrar } = await baseDeDatosDePrueba();
@@ -40,7 +41,7 @@ export async function montar(tc: TestContext, guion: Parameters<typeof modeloFal
     correos.push(d);
     return { simulado: true } as const;
   };
-  const { app, motor, agencias, usuarios } = crearApp(db, { llamar: modelo.llamar, ahora: () => ahora, agruparMs: 30, correo: correo as any, imap: extra.imap });
+  const { app, motor, agencias, usuarios } = crearApp(db, { llamar: modelo.llamar, ahora: () => ahora, agruparMs: 30, correo: correo as any, imap: extra.imap, descargarIcs: extra.descargarIcs });
   await usuarios.crear({ email: "yo@suarex.es", nombre: "SuarEx", contrasena: CLAVE, rol: "superadmin", agenciaId: null });
   await usuarios.crear({ email: "admin@brisa.es", nombre: "Admin Brisa", contrasena: CLAVE, rol: "admin", agenciaId: demo.id });
   const server = app.listen(0);

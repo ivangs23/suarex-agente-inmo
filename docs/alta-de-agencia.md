@@ -58,6 +58,18 @@ Con el bot conectado, cada persona del equipo pulsa su nombre arriba a la derech
 
 Comandos: `/olvidar` empieza la conversación de cero y `/desvincular` quita el chat.
 
+## 3b-ter. Calendario de cada comercial (Google, Outlook, iCloud)
+
+Para que el asistente no ofrezca visitas cuando el comercial tiene otra cita:
+
+1. **(comercial)** En Google Calendar, desde el ordenador: ⚙ Configuración → su calendario → «Integrar el calendario» → copiar la **Dirección secreta en formato iCal** (`…/private-…/basic.ics`). En Outlook o iCloud, la dirección de publicación ICS equivalente.
+2. **(admin)** En Equipo, botón «Su calendario» del comercial: pegar la dirección y «Conectar». La app comprueba que se descarga antes de guardarla, cifrada.
+3. La app lo relee cada 10 minutos y, antes de agendar una visita, otra vez si hace más de 2 minutos. Solo guarda las horas ocupadas: ni títulos ni descripciones.
+4. No bloquean los eventos marcados como «Disponible» ni los cancelados. Los de todo el día bloquean el día entero. Se respetan los eventos repetidos y sus excepciones.
+5. Si la dirección deja de funcionar (por ejemplo, porque se ha restablecido), en Equipo sale «Error» y se siguen usando las últimas horas conocidas hasta que se pegue la nueva.
+
+Es solo lectura: las visitas llegan a su Google con la suscripción de «Visitas en su calendario» (apartado anterior). Escribirlas directamente en Google, con invitación, necesitaría registrar una aplicación en Google y queda para más adelante.
+
 ## 3c. Resumen diario
 
 En **Configuración → Resumen diario por email**, la agencia recibe cada mañana (a las 8 por defecto) los contactos nuevos de las últimas 24 h, las visitas del día, quién está esperando a una persona y los pisos disponibles sin ningún contacto en 30 días. Sin emails puestos, va a los administradores. «Enviarme uno ahora» sirve para probarlo. Las agencias en modo demo no lo reciben.

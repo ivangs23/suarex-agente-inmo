@@ -1,3 +1,4 @@
+import { cifrar, descifrar } from "./cifrado.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type { Db } from "./db/index.js";
@@ -74,7 +75,15 @@ const filaAOperacion = (f: any): Operacion => ({
 const filaAMensaje = (f: any): MensajeVisible => ({ id: f.id, de: f.de, canal: f.canal, texto: f.texto, en: f.en, asunto: f.asunto, plantilla: f.plantilla });
 export const filaAVisita = (f: any): Visita => ({ id: f.id, leadId: f.lead_id, ref: f.ref, comercialId: f.comercial_id, inicio: f.inicio, fin: f.fin, estado: f.estado, creadaEn: f.creada_en });
 const filaAAviso = (f: any): Aviso => ({ id: f.id, leadId: f.lead_id, comercialId: f.comercial_id, tipo: f.tipo, urgencia: f.urgencia, texto: f.texto, en: f.en });
-export const filaAComercial = (f: any): Comercial => ({ id: f.id, nombre: f.nombre, email: f.email, telefono: f.telefono, zonas: f.zonas ?? [], activo: f.activo });
+export const filaAComercial = (f: any): Comercial => ({
+  id: f.id,
+  nombre: f.nombre,
+  email: f.email,
+  telefono: f.telefono,
+  zonas: f.zonas ?? [],
+  activo: f.activo,
+  calendario: f.calendario_url ? { revisado: f.calendario_revisado ? new Date(f.calendario_revisado).toISOString() : null, error: f.calendario_error ?? null } : null,
+});
 
 /**
  * Acceso a los datos de UNA agencia. Todas las consultas filtran por agencia_id:
@@ -137,6 +146,39 @@ export class Repo {
     );
     this.avisar("comercial");
     return id;
+  }
+
+  /** Conecta (o quita, con null) el calendario externo de un comercial. La URL va cifrada. */
+  async guardarCalendarioExterno(comercialId: string, url: string | null) {
+    const r = await this.db.query(
+      "update comerciales set calendario_url = $3, calendario_ocupado = null, calendario_revisado = null, calendario_error = null where agencia_id = $1 and id = $2 returning id",
+      [this.agenciaId, comercialId, url ? cifrar(url) : null],
+    );
+    this.avisar("comercial");
+    return r.length > 0;
+  }
+
+  async calendariosExternos(): Promise<{ comercialId: string; url: string; revisado: Date | null }[]> {
+    const filas = await this.db.query("select id, calendario_url, calendario_revisado from comerciales where agencia_id = $1 and calendario_url is not null", [this.agenciaId]);
+    return filas.map((f) => ({ comercialId: f.id, url: descifrar(f.calendario_url), revisado: f.calendario_revisado ? new Date(f.calendario_revisado) : null }));
+  }
+
+  async anotarCalendarioExterno(comercialId: string, d: { franjas?: { inicio: string; fin: string }[]; error: string | null }) {
+    await this.db.query(
+      "update comerciales set calendario_ocupado = coalesce($3::jsonb, calendario_ocupado), calendario_revisado = $4, calendario_error = $5 where agencia_id = $1 and id = $2 and calendario_url is not null",
+      [this.agenciaId, comercialId, d.franjas ? JSON.stringify(d.franjas) : null, this.ahora(), d.error],
+    );
+  }
+
+  /** Todo lo que ocupa la agenda de los comerciales: visitas agendadas y su calendario externo. */
+  async ocupados(): Promise<{ comercialId: string; inicio: string; fin: string }[]> {
+    const [visitas, externos] = await Promise.all([
+      this.visitas(),
+      this.db.query("select id, calendario_ocupado from comerciales where agencia_id = $1 and calendario_url is not null and calendario_ocupado is not null", [this.agenciaId]),
+    ]);
+    const res = visitas.map((v) => ({ comercialId: v.comercialId, inicio: v.inicio, fin: v.fin }));
+    for (const f of externos) for (const o of f.calendario_ocupado as { inicio: string; fin: string }[]) res.push({ comercialId: f.id, inicio: o.inicio, fin: o.fin });
+    return res;
   }
 
   // ----- Leads -----

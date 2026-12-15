@@ -19,12 +19,13 @@ import { filasAInmuebles, inmueblesACsv } from "./importar.js";
 import { esquemaOperacion, informeACsv, informeMensual } from "./informe.js";
 import { fechaLocal } from "./tiempo.js";
 import { imapReal, servidorPorDefecto, type ClienteBuzon } from "./buzon.js";
+import { descargarReal, franjasOcupadas, normalizarUrlCalendario, type DescargarIcs } from "./calendarioExterno.js";
 import type { Lead, Rol } from "./tipos.js";
 
 type Async = (req: Request, res: Response) => Promise<unknown>;
 const a = (f: Async) => (req: Request, res: Response, next: NextFunction) => f(req, res).catch(next);
 
-export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () => Date; agruparMs?: number; correo?: typeof canales.enviarEmail; imap?: ClienteBuzon } = {}) {
+export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () => Date; agruparMs?: number; correo?: typeof canales.enviarEmail; imap?: ClienteBuzon; descargarIcs?: DescargarIcs } = {}) {
   const agencias = new Agencias(db);
   const usuarios = new Usuarios(db);
   const reloj = opciones.ahora ?? (() => new Date());
@@ -33,6 +34,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     ahora: opciones.ahora ?? (() => new Date()),
     correo: opciones.correo,
     imap: opciones.imap,
+    descargarIcs: opciones.descargarIcs,
   });
 
   const app = express();
@@ -492,6 +494,37 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       if (!r.success) return res.status(400).json({ error: r.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
       const nombre = String(req.body?.nombre ?? "").trim() || undefined;
       await agencias.actualizar(idAg(req), { nombre, config: r.data as any });
+      res.json({ ok: true });
+    }),
+  );
+  ag.put(
+    "/comerciales/:comercialId/calendario-externo",
+    admin,
+    a(async (req, res) => {
+      const repo = motor.repo(idAg(req));
+      const c = (await repo.comerciales()).find((x) => x.id === String(req.params.comercialId));
+      if (!c) return res.sendStatus(404);
+      let url: string;
+      try {
+        url = normalizarUrlCalendario(String(req.body?.url ?? ""));
+        // Se prueba antes de guardar: que se descargue y sea un calendario
+        const ics = await (opciones.descargarIcs ?? descargarReal)(url);
+        franjasOcupadas(ics, reloj(), new Date(reloj().getTime() + 86_400_000), "Europe/Madrid");
+      } catch (e) {
+        return res.status(400).json({ error: (e as Error).message });
+      }
+      await repo.guardarCalendarioExterno(c.id, url);
+      const ag2 = (await agencias.porId(idAg(req)))!;
+      const [r] = await motor.refrescarCalendarios(ag2, { soloComercial: c.id, forzar: true });
+      res.json({ ok: true, franjas: r?.franjas ?? 0 });
+    }),
+  );
+  ag.delete(
+    "/comerciales/:comercialId/calendario-externo",
+    admin,
+    a(async (req, res) => {
+      const ok = await motor.repo(idAg(req)).guardarCalendarioExterno(String(req.params.comercialId), null);
+      if (!ok) return res.sendStatus(404);
       res.json({ ok: true });
     }),
   );
