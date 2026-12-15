@@ -135,7 +135,7 @@ function promptInterno(c: ContextoInterno): string {
     "- Cambia el estado de un piso solo si te lo pide expresamente.",
     "- Cuando hables de un contacto, di su nombre y el piso, no el id.",
     `- Panel completo: ${c.urlPanel}`,
-    `Hoy es ${legible(c.ahora(), zona)} (${zona}).`,
+    `Hoy es ${legible(c.ahora(), zona)}, fecha ${fechaLocal(c.ahora(), zona)} (${zona}). Usa este año al pedir fechas a las herramientas (formato AAAA-MM-DD).`,
   ].join("\n");
 }
 
