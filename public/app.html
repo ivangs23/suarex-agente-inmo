@@ -442,6 +442,18 @@
     <label>IBI (€/año)</label><input name="ibi" type="number" />
     <label>Condiciones (alquiler)</label><input name="condiciones" />
     <label>Descripción del anuncio</label><textarea name="descripcion" rows="4" maxlength="4000"></textarea>
+    <details class="ficha-inmueble"><summary>Ficha del inmueble <small class="modo">lo que el asistente puede contar</small></summary>
+      <label>Estado de conservación</label><input name="f_conservacion" maxlength="60" list="lista-conservacion" placeholder="Ej.: buen estado" />
+      <label>Obra nueva o segunda mano</label><input name="f_situacion" maxlength="60" />
+      <label>Antigüedad o año</label><input name="f_antiguedad" maxlength="40" placeholder="Ej.: 1998" />
+      <label>Orientación</label><input name="f_orientacion" maxlength="40" placeholder="Ej.: sur" />
+      <label>Vistas</label><input name="f_vistas" maxlength="80" />
+      <label>m² construidos</label><input name="f_m2Construidos" type="number" min="0" />
+      <label>Parcela (m²)</label><input name="f_parcela" type="number" min="0" />
+      <label>Calidades <small class="modo">una por línea, «apartado: cómo es»</small></label><textarea name="f_calidades" rows="4" placeholder="Calefacción: gas natural con radiadores&#10;Ventanas: PVC con climalit&#10;Suelo: tarima"></textarea>
+      <label>Cerca hay (separado por comas)</label><input name="f_cerca" placeholder="Colegios, parque, supermercado" />
+      <datalist id="lista-conservacion"><option value="A estrenar"><option value="Buen estado"><option value="Reformado"><option value="Para reformar"></datalist>
+    </details>
     <label>Estado</label><select name="estado"><option>disponible</option><option>reservado</option><option>vendido</option><option>alquilado</option><option value="retirado">retirado (el propietario lo ha sacado)</option></select>
     <label>Comercial</label><select name="comercial" id="sel-comercial-inmueble"></select>
     <p class="ayuda" id="historial-precio" hidden></p>
@@ -451,7 +463,7 @@
       <div id="fotos-inmueble" class="fotos-inm"></div>
       <p class="ayuda" id="fotos-nuevo" hidden>Guarda el inmueble y vuelve a abrirlo para añadir fotos.</p>
       <label class="boton" id="boton-fotos">Añadir fotos<input type="file" id="archivo-fotos" accept="image/jpeg,image/png,image/webp" multiple hidden /></label>
-      <p class="ayuda">Hasta 12. La primera es la portada. Se reducen solas antes de subirlas y se guardan al momento.</p>
+      <p class="ayuda">Hasta 24. La primera es la portada. Se reducen solas antes de subirlas y se guardan al momento.</p>
     </div>
     <p class="error" id="error-inmueble"></p>
     <div class="botones"><button value="cancel" formnovalidate>Cancelar</button><button class="primario" value="ok">Guardar</button></div>

@@ -65,6 +65,28 @@ export const esquemaNuevoLead = z
   })
   .refine((d) => d.telefono || d.email, "Pon al menos un teléfono o un email");
 
+const textoFicha = (max: number) => z.string().trim().max(max).optional().transform((s) => s || undefined);
+export const esquemaFicha = z
+  .object({
+    conservacion: textoFicha(60),
+    situacion: textoFicha(60),
+    antiguedad: textoFicha(40),
+    orientacion: textoFicha(40),
+    vistas: textoFicha(80),
+    m2Construidos: z.number().nonnegative().max(1_000_000).optional(),
+    parcela: z.number().nonnegative().max(100_000_000).optional(),
+    calidades: z.record(z.string().trim().min(1).max(40), z.string().trim().min(1).max(150)).optional(),
+    cerca: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
+  })
+  .strict()
+  // Lo vacío no se guarda: así una ficha sin datos no ocupa ni confunde al asistente
+  .transform((f) => {
+    const limpia = Object.fromEntries(
+      Object.entries(f).filter(([, v]) => v !== undefined && v !== 0 && !(Array.isArray(v) && !v.length) && !(typeof v === "object" && !Array.isArray(v) && !Object.keys(v).length)),
+    );
+    return limpia as typeof f;
+  });
+
 export const esquemaInmueble = z.object({
   ref: z.string().min(1).max(30).regex(/^[A-Za-z0-9._-]+$/),
   titulo: z.string().min(1).max(200),
@@ -81,6 +103,7 @@ export const esquemaInmueble = z.object({
   ibi: z.number().nonnegative().optional(),
   condiciones: z.string().max(500).optional(),
   descripcion: z.string().max(4000).optional(),
+  ficha: esquemaFicha.optional(),
   estado: z.enum(ESTADOS_INMUEBLE),
   comercial: z.string(),
   url: z.string().max(500).url().startsWith("http").optional().or(z.literal("").transform(() => undefined)),

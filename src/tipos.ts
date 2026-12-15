@@ -81,6 +81,24 @@ export interface Comercial {
 export const ESTADOS_INMUEBLE = ["disponible", "reservado", "vendido", "alquilado", "retirado"] as const;
 export type EstadoInmueble = (typeof ESTADOS_INMUEBLE)[number];
 
+/** Datos de la ficha que el asistente puede consultar («¿tiene calefacción?», «¿hay colegios cerca?»). Todo opcional. */
+export interface FichaInmueble {
+  /** Estado de conservación: a estrenar, buen estado, para reformar… */
+  conservacion?: string;
+  /** Obra nueva, segunda mano… */
+  situacion?: string;
+  /** Año de construcción o antigüedad, como se diga («1998», «10 a 20 años») */
+  antiguedad?: string;
+  orientacion?: string;
+  vistas?: string;
+  m2Construidos?: number;
+  parcela?: number;
+  /** Calidades por apartado: suelo, ventanas, calefacción, climatización, cocina, amueblado… */
+  calidades?: Record<string, string>;
+  /** Lo que hay cerca: colegios, parques, supermercados, transporte… */
+  cerca?: string[];
+}
+
 export interface Inmueble {
   ref: string;
   titulo: string;
@@ -98,6 +116,7 @@ export interface Inmueble {
   condiciones?: string;
   /** Texto del anuncio: lo que contaría el comercial del inmueble */
   descripcion?: string;
+  ficha?: FichaInmueble;
   estado: EstadoInmueble;
   /** Cambios de precio, del más antiguo al último (lo lleva el servidor al guardar) */
   historialPrecios?: { precio: number; fecha: string }[];

@@ -1,4 +1,4 @@
-import type { BusquedaGuardada, Comercial, EstadoInmueble } from "./tipos.js";
+import type { BusquedaGuardada, Comercial, EstadoInmueble, FichaInmueble } from "./tipos.js";
 import { esquemaInmueble } from "./validacion.js";
 import { numeroEs } from "./importar.js";
 
@@ -84,26 +84,60 @@ function extrasDe(i: InmuebleInmopc): string[] {
     vistos.add(v.toLowerCase());
     lista.push(v);
   }
-  const alrededores = limpio(i.alr);
-  if (alrededores) lista.push(`Cerca: ${alrededores}`.slice(0, 100));
   return lista.map((x) => x.slice(0, 100)).slice(0, 30);
 }
 
-/** Texto del anuncio más los datos de la ficha que no tienen campo propio (estado, antigüedad, calidades…). */
+/** Apartados de calidades que usa InmoPC («Tipo de Suelo:Cerámica Ventanas:Climalit…», todo en una línea). */
+const APARTADOS_CALIDADES: [string, string][] = [
+  ["Tipo de Suelo", "Suelo"], ["Tipo de Techo", "Techo"], ["Ventanas", "Ventanas"], ["Puertas", "Puertas"],
+  ["Amueblado", "Amueblado"], ["Climatización", "Climatización"], ["Calefacción", "Calefacción"],
+  ["Agua Caliente", "Agua caliente"], ["Cocina", "Cocina"], ["Carpintería", "Carpintería"],
+];
+
+/** «Tipo de Suelo:Cerámica Ventanas:PVC/ Climalit» → { Suelo: "Cerámica", Ventanas: "PVC/ Climalit" } */
+export function calidadesDe(cal?: string): Record<string, string> {
+  const texto = limpio(cal);
+  const posiciones: { i: number; clave: string; nombre: string }[] = [];
+  for (const [clave, nombre] of APARTADOS_CALIDADES) {
+    const i = texto.indexOf(`${clave}:`);
+    if (i >= 0) posiciones.push({ i, clave, nombre });
+  }
+  posiciones.sort((a, b) => a.i - b.i);
+  const r: Record<string, string> = {};
+  posiciones.forEach((p, k) => {
+    const valor = limpio(texto.slice(p.i + p.clave.length + 1, posiciones[k + 1]?.i ?? texto.length)).replace(/[.,]+$/, "");
+    if (valor) r[p.nombre] = valor.slice(0, 150);
+  });
+  return r;
+}
+
+function fichaDe(i: InmuebleInmopc): FichaInmueble {
+  const sit = i.sit ?? {};
+  const t = (k: string, max: number) => limpio(sit[k]).slice(0, max) || undefined;
+  const util = n(i.util), construidos = n(i.const);
+  const cerca = (i.alr ?? "").split(",").map(limpio).filter(Boolean).map((x) => x.slice(0, 60)).slice(0, 20);
+  const calidades = calidadesDe(i.cal);
+  const ficha: FichaInmueble = {
+    conservacion: t("Estado General", 60),
+    situacion: t("Situación", 60),
+    antiguedad: t("Antigüedad", 40),
+    orientacion: t("Orientación", 40),
+    vistas: t("Vistas", 80),
+    ...(construidos && construidos !== util ? { m2Construidos: construidos } : {}),
+    ...(n(i.parc) ? { parcela: n(i.parc) } : {}),
+    ...(Object.keys(calidades).length ? { calidades } : {}),
+    ...(cerca.length ? { cerca } : {}),
+  };
+  return Object.fromEntries(Object.entries(ficha).filter(([, v]) => v !== undefined)) as FichaInmueble;
+}
+
+/** Texto del anuncio, más lo que no tiene sitio en la ficha (ubicación, calificación y aseos). */
 function descripcionDe(i: InmuebleInmopc): string | undefined {
   const partes: string[] = [];
   if (limpio(i.desc)) partes.push((i.desc ?? "").trim());
   const sit = i.sit ?? {};
-  const datos = ["Estado General", "Situación", "Antigüedad", "Orientación", "Vistas", "Ubicación", "Calif.Oficial"]
-    .filter((k) => sit[k])
-    .map((k) => `${k === "Estado General" ? "Estado" : k === "Calif.Oficial" ? "Calificación" : k}: ${sit[k]}`);
-  const sup: string[] = [];
-  if (n(i.const)) sup.push(`${n(i.const)} m² construidos`);
-  if (n(i.util) && n(i.const) && n(i.util) !== n(i.const)) sup.push(`${n(i.util)} m² útiles`);
-  if (n(i.parc)) sup.push(`parcela de ${n(i.parc)} m²`);
-  if (n(i.aseo)) sup.push(`${n(i.aseo)} aseo${n(i.aseo) > 1 ? "s" : ""}`);
-  if (sup.length) datos.push(`Superficie: ${sup.join(", ")}`);
-  if (limpio(i.cal)) datos.push(`Calidades: ${limpio(i.cal)}`);
+  const datos = ["Ubicación", "Calif.Oficial"].filter((k) => sit[k]).map((k) => `${k === "Calif.Oficial" ? "Calificación" : k}: ${sit[k]}`);
+  if (n(i.aseo)) datos.push(`${n(i.aseo)} aseo${n(i.aseo) > 1 ? "s" : ""}`);
   if (datos.length) partes.push(datos.map((x) => x.replace(/[.\s]+$/, "")).join(". ") + ".");
   const t = partes.join("\n\n").trim();
   return t ? t.slice(0, 4000) : undefined;
@@ -207,6 +241,7 @@ export function convertirInmopc(datos: ExportacionInmopc, comerciales: Comercial
       extras: extrasDe(i),
       comunidad: numeroEs(i.sit?.["G.Comunidad"] ?? "") || undefined,
       descripcion: descripcionDe(i),
+      ficha: fichaDe(i),
       estado: estadoDe(i.estado),
       comercial,
     };
