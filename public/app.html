@@ -191,7 +191,7 @@
       <div class="tarjeta">
         <h3>Quejas y peticiones de privacidad de los clientes</h3>
         <p class="ayuda">Las registra el asistente cuando un cliente se queja o pide ver, corregir o borrar sus datos. Llegan a la administración, no al comercial, y la conversación queda parada hasta que alguien la coja. Las peticiones de privacidad tienen <b>un mes</b> de plazo legal para responder.</p>
-        <table><thead><tr><th>Fecha</th><th>Tipo</th><th>Cliente</th><th>Qué pasa</th><th>Plazo</th><th>Estado</th><th></th></tr></thead><tbody id="tabla-quejas"></tbody></table>
+        <div class="tabla-scroll"><table><thead><tr><th>Fecha</th><th>Tipo</th><th>Cliente</th><th>Qué pasa</th><th>Plazo</th><th>Estado</th><th></th></tr></thead><tbody id="tabla-quejas"></tbody></table></div>
       </div>
     </div>
   </div>
@@ -200,23 +200,23 @@
     <div class="contenedor">
       <div class="tarjeta">
         <div class="fila-botones" style="justify-content:space-between;margin:0 0 8px"><h3>Comerciales</h3><button id="nuevo-comercial">Añadir comercial</button></div>
-        <table><thead><tr><th>Nombre</th><th>Email</th><th>Teléfono</th><th>Zonas</th><th>Activo</th><th>Su calendario</th><th></th></tr></thead><tbody id="tabla-comerciales"></tbody></table>
+        <div class="tabla-scroll"><table><thead><tr><th>Nombre</th><th>Email</th><th>Teléfono</th><th>Zonas</th><th>Activo</th><th>Su calendario</th><th></th></tr></thead><tbody id="tabla-comerciales"></tbody></table></div>
         <p class="ayuda">Cómo se reparten los clientes entre comerciales: en Configuración, «Reparto entre comerciales».</p>
       </div>
       <div class="tarjeta">
         <div class="fila-botones" style="justify-content:space-between;margin:0 0 8px"><h3>Informe del mes</h3>
           <span><input type="month" id="mes-informe" style="width:auto" /> <a id="csv-informe" href="#">Descargar CSV</a></span></div>
-        <table><thead><tr><th>Comercial</th><th>Contactos nuevos</th><th>Visitas</th><th>Hechas</th><th>Captadas</th><th>Importe captado</th><th>Cerradas</th><th>Importe cerrado</th></tr></thead><tbody id="tabla-informe"></tbody></table>
+        <div class="tabla-scroll"><table><thead><tr><th>Comercial</th><th>Contactos nuevos</th><th>Visitas</th><th>Hechas</th><th>Captadas</th><th>Importe captado</th><th>Cerradas</th><th>Importe cerrado</th></tr></thead><tbody id="tabla-informe"></tbody></table></div>
         <p class="ayuda">Contactos: clientes asignados ese mes. Visitas: agendadas para ese mes (hechas = ya pasadas, sin contar las canceladas ni las marcadas «No vino»). Captadas y cerradas salen de las operaciones de abajo.</p>
       </div>
       <div class="tarjeta">
         <div class="fila-botones" style="justify-content:space-between;margin:0 0 8px"><h3>Operaciones del mes</h3><button id="nueva-operacion">Registrar operación</button></div>
-        <table><thead><tr><th>Fecha</th><th>Piso</th><th>Tipo</th><th>Cliente</th><th>Captador</th><th>Vendedor</th><th>Precio</th><th></th></tr></thead><tbody id="tabla-operaciones"></tbody></table>
+        <div class="tabla-scroll"><table><thead><tr><th>Fecha</th><th>Piso</th><th>Tipo</th><th>Cliente</th><th>Captador</th><th>Vendedor</th><th>Precio</th><th></th></tr></thead><tbody id="tabla-operaciones"></tbody></table></div>
         <p class="ayuda">El captador es quien consiguió el piso y el vendedor quien lo cerró con el cliente. Pueden ser personas distintas.</p>
       </div>
       <div class="tarjeta">
         <h3>Usuarios del panel</h3>
-        <table><thead><tr><th>Nombre</th><th>Email</th><th>Rol</th><th></th></tr></thead><tbody id="tabla-usuarios"></tbody></table>
+        <div class="tabla-scroll"><table><thead><tr><th>Nombre</th><th>Email</th><th>Rol</th><th></th></tr></thead><tbody id="tabla-usuarios"></tbody></table></div>
         <form id="form-usuario" class="rejilla" style="margin-top:12px">
           <div class="campo"><label>Nombre</label><input name="nombre" required /></div>
           <div class="campo"><label>Email</label><input name="email" type="email" required /></div>
@@ -460,7 +460,7 @@
   <div id="ayuda-lista">
     <div class="fila-botones" style="justify-content:space-between;margin:0 0 8px"><b>Ayuda de SuarEx</b><span><button type="button" id="ayuda-nueva" class="primario">Contar un problema o pedir algo</button> <button type="button" class="cerrar-ayuda">Cerrar</button></span></div>
     <p class="ayuda">Aquí ves lo que has consultado a SuarEx y sus respuestas. También te avisamos por email. Desde el Telegram del equipo puedes escribir <b>/incidencia</b> y lo que pasa.</p>
-    <table><thead><tr><th>Asunto</th><th>Tipo</th><th>Estado</th><th>Última novedad</th></tr></thead><tbody id="tabla-incidencias"></tbody></table>
+    <div class="tabla-scroll"><table><thead><tr><th>Asunto</th><th>Tipo</th><th>Estado</th><th>Última novedad</th></tr></thead><tbody id="tabla-incidencias"></tbody></table></div>
   </div>
   <form id="ayuda-form" hidden>
     <b>Contar un problema o pedir algo</b>

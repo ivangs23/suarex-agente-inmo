@@ -1031,15 +1031,15 @@ $("#exportar-inmuebles").addEventListener("click", (e) => {
 async function pintarEquipo() {
   if (!estado || !esAdmin()) return;
   $("#tabla-comerciales").innerHTML = estado.comerciales.length ? estado.comerciales.map((c) => `<tr>
-    <td>${esc(c.nombre)}</td><td>${esc(c.email)}</td><td>${esc(c.telefono)}</td><td>${esc((c.zonas ?? []).join(", "))}</td>
+    <td>${esc(c.nombre)}</td><td>${esc(c.email)}</td><td style="white-space:nowrap">${esc(c.telefono)}</td><td>${esc((c.zonas ?? []).join(", "))}</td>
     <td>${c.activo ? "Sí" : "No"}</td>
     <td>${!c.calendario ? "—" : c.calendario.error ? `<span class="error" title="${esc(c.calendario.error)}">Error</span>` : `<span class="ok">Conectado</span>`}</td>
-    <td style="white-space:nowrap"><button data-comercial="${c.id}">Editar</button> <button data-cal-externo="${c.id}">Su calendario</button> <button data-calendario="${c.id}">Visitas en su calendario</button></td></tr>`).join("")
+    <td><div class="botones-celda"><button data-comercial="${c.id}">Editar</button><button data-cal-externo="${c.id}">Su calendario</button><button data-calendario="${c.id}">Visitas en su calendario</button></div></td></tr>`).join("")
     : `<tr><td colspan="7" class="vacio">Añade al menos un comercial: las visitas se agendan en su agenda.</td></tr>`;
   $("#sel-comercial-usuario").innerHTML = `<option value="">(ninguno)</option>` + estado.comerciales.map((c) => `<option value="${c.id}">${esc(c.nombre)}</option>`).join("");
   const lista = await A("/usuarios").catch(() => []);
   $("#tabla-usuarios").innerHTML = lista.map((u) => `<tr><td>${esc(u.nombre)}</td><td>${esc(u.email)}</td><td>${u.rol === "admin" ? "Administrador" : "Comercial"}</td>
-    <td style="white-space:nowrap">${u.id === yo.usuario.id ? "(tú)" : `<button data-enlace-usuario="${u.id}" title="Le llega un email para poner una contraseña nueva">Enviar enlace de contraseña</button> <button data-borrar-usuario="${u.id}">Quitar acceso</button>`}</td></tr>`).join("");
+    <td><div class="botones-celda">${u.id === yo.usuario.id ? "(tú)" : `<button data-enlace-usuario="${u.id}" title="Le llega un email para poner una contraseña nueva">Enviar enlace de contraseña</button><button data-borrar-usuario="${u.id}">Quitar acceso</button>`}</div></td></tr>`).join("");
   await pintarInforme();
 }
 
@@ -1669,12 +1669,14 @@ function pintarCrm() {
   // Tablero por etapas
   const visibles = filtrarCrm(leads.filter((l) => l.crm));
   const bajas = visibles.filter((l) => l.crm.etapa === "descartado").length;
+  // Cada columna tiene su propio scroll: se guarda dónde estaba para no saltar arriba al repintar.
+  const scrolls = Object.fromEntries($$("#crm-tablero .col").map((c) => [c.dataset.etapa, c.querySelector(".col-lista")?.scrollTop || 0]));
   $("#crm-tablero").innerHTML = COLUMNAS.map(([etapa, titulo, ayuda]) => {
     const tarjetas = visibles.filter((l) => l.crm.etapa === etapa).sort((a, b) => (esperaLarga(b) - esperaLarga(a)) || b.crm.puntos - a.crm.puntos);
     return `<div class="col ${etapa}" data-etapa="${etapa}">
       <div class="col-cab"><b>${titulo}</b><span class="cuenta">${tarjetas.length}</span></div>
       <p class="col-ayuda">${ayuda}</p>
-      ${tarjetas.map((l) => {
+      <div class="col-lista">${tarjetas.map((l) => {
         const i = estado.inmuebles.find((x) => x.ref === l.inmuebleRef);
         const com = nombreComercial(l.comercialId);
         const d = l.crm.datos;
@@ -1689,9 +1691,14 @@ function pintarCrm() {
             ${com ? `<span class="avatar mini" title="${esc(com)}">${esc(iniciales(com))}</span>` : ""}
           </div>
         </button>`;
-      }).join("") || `<div class="col-vacia">Nadie aquí</div>`}
+      }).join("") || `<div class="col-vacia">Nadie aquí</div>`}</div>
     </div>`;
   }).join("") + (bajas ? `<p class="crm-bajas">${bajas} ${bajas === 1 ? "contacto dado" : "contactos dados"} de baja no se muestran.</p>` : "");
+  $$("#crm-tablero .col").forEach((c) => {
+    const lista = c.querySelector(".col-lista");
+    lista.scrollTop = scrolls[c.dataset.etapa] || 0;
+    marcarDesborde(lista);
+  });
 }
 
 // ---------- Cruce de la cartera con los contactos ----------
@@ -1845,6 +1852,15 @@ function abrirLeadDesdeCrm(e) {
   abrirLead(b.dataset.lead);
 }
 $("#crm-tablero").addEventListener("click", abrirLeadDesdeCrm);
+
+// Sombra arriba/abajo en las columnas largas para que se note que hay más tarjetas
+function marcarDesborde(lista) {
+  lista.classList.toggle("hay-arriba", lista.scrollTop > 2);
+  lista.classList.toggle("hay-abajo", lista.scrollTop + lista.clientHeight < lista.scrollHeight - 2);
+}
+$("#crm-tablero").addEventListener("scroll", (e) => {
+  if (e.target.classList?.contains("col-lista")) marcarDesborde(e.target);
+}, true);
 
 // Arrastrar tarjetas entre columnas para cambiar la etapa a mano
 let arrastrando = null;
