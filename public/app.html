@@ -137,6 +137,15 @@
         <div class="campo" style="margin-top:10px"><label>Plantillas aprobadas en Meta (una por línea: nombre: texto con {{1}}, {{2}})</label><textarea name="plantillas"></textarea></div>
         <p class="ayuda">{{1}} es el nombre del contacto y {{2}} el inmueble. El texto debe ser idéntico al aprobado en Meta.</p>
       </div>
+      <div class="tarjeta"><h3>Resumen diario por email</h3>
+        <p class="ayuda">Cada mañana: contactos nuevos, visitas del día, quién te necesita y pisos sin interés.</p>
+        <div class="rejilla">
+          <div class="campo"><label><input type="checkbox" name="resumen.activo" style="width:auto" /> Enviar el resumen cada día</label></div>
+          <div class="campo"><label>Hora (0 a 23)</label><input name="resumen.hora" type="number" min="0" max="23" /></div>
+          <div class="campo"><label>Para (emails separados por comas; vacío = los administradores)</label><input name="resumen.para" /></div>
+        </div>
+        <div class="fila-botones"><span id="estado-resumen"></span><button type="button" id="probar-resumen">Enviarme uno ahora</button></div>
+      </div>
       <div class="tarjeta"><h3>CRM</h3>
         <div class="campo"><label>Webhook del CRM, Zapier, Make o n8n (https://…, opcional)</label><input name="crmWebhookUrl" /></div>
       </div>

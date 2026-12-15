@@ -49,6 +49,7 @@ export function configPorDefecto(nombre: string): AgenciaConfig {
       },
     },
     recordatorios: { horasAntes: 24, plantilla: "recordatorio_visita" },
+    resumen: { activo: true, hora: 8, para: "" },
     pasarAHumanoSi: [
       "el cliente pide hablar con una persona",
       "quiere negociar el precio o hacer una oferta",
@@ -159,6 +160,18 @@ export class Agencias {
     const [f] = await this.db.query("select telegram_credenciales, telegram_secreto from agencias where id = $1", [id]);
     if (!f?.telegram_credenciales) return null;
     return { secreto: f.telegram_secreto, ...JSON.parse(descifrar(f.telegram_credenciales)) };
+  }
+
+  /**
+   * Reserva el resumen del día `ymd` para la agencia. Devuelve true solo la primera vez, así que
+   * aunque haya varios procesos o reinicios el resumen sale una sola vez al día.
+   */
+  async reservarResumen(id: string, ymd: string): Promise<boolean> {
+    const filas = await this.db.query(
+      "update agencias set resumen_enviado = $2 where id = $1 and (resumen_enviado is null or resumen_enviado < $2) returning id",
+      [id, ymd],
+    );
+    return filas.length > 0;
   }
 
   async regenerarEmailToken(id: string) {

@@ -7,8 +7,9 @@ import { Agencias } from "./agencias.js";
 import { entorno } from "./config.js";
 import * as canales from "./canales.js";
 import type { LeadPortal } from "./portal.js";
-import { diaYHora } from "./tiempo.js";
+import { diaYHora, fechaLocal } from "./tiempo.js";
 import { CONSERVACION_MESES_POR_DEFECTO } from "./legal.js";
+import { construirResumen } from "./resumen.js";
 
 const VENTANA_WHATSAPP_MS = 24 * 3_600_000;
 
@@ -370,7 +371,40 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
       if (!a.activa) continue;
       await this.seguimientos(a.id);
       await this.recordatorios(a.id);
+      await this.resumenSiToca(a).catch((e) => console.error(`[resumen ${a.slug}]`, (e as Error).message));
     }
+  }
+
+  // ---------- Resumen diario ----------
+
+  /** Envía el resumen del día si ya es la hora configurada y hoy no se ha enviado. Las agencias demo no lo reciben. */
+  async resumenSiToca(a: Agencia) {
+    const conf = a.config.resumen ?? { activo: true, hora: 8, para: "" };
+    if (!conf.activo || a.modoDemo) return false;
+    const ahora = this.opciones.ahora();
+    const zona = a.config.horarioVisitas.zonaHoraria;
+    const horaLocal = Number(new Intl.DateTimeFormat("en-GB", { timeZone: zona, hour: "2-digit", hourCycle: "h23" }).format(ahora));
+    if (horaLocal < conf.hora) return false;
+    if (!(await this.agencias.reservarResumen(a.id, fechaLocal(ahora, zona)))) return false;
+    await this.enviarResumen(a.id);
+    return true;
+  }
+
+  /** Construye el resumen y lo manda por email. Devuelve a quién se envió (vacío si no hay destinatarios). */
+  async enviarResumen(agenciaId: string): Promise<string[]> {
+    const agencia = await this.agencias.porId(agenciaId);
+    if (!agencia) return [];
+    const repo = this.repo(agenciaId);
+    const [leads, visitas, inmuebles, comerciales] = await Promise.all([repo.leads(500), repo.visitas(), repo.inmuebles(), repo.comerciales()]);
+    let para = (agencia.config.resumen?.para ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+    if (!para.length) {
+      const admins = await this.db.query("select email from usuarios where agencia_id = $1 and rol = 'admin'", [agenciaId]);
+      para = admins.map((f) => f.email);
+    }
+    if (!para.length) return [];
+    const r = construirResumen({ agencia, leads, visitas, inmuebles, comerciales, ahora: this.opciones.ahora(), urlPanel: `${entorno.urlBase}/app?agencia=${agenciaId}` });
+    await this.correo({ para: para.join(", "), asunto: r.asunto, texto: r.texto, nombreRemitente: `Asistente de ${agencia.nombre}` });
+    return para;
   }
 
   /**
