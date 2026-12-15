@@ -19,6 +19,7 @@ import { filasAInmuebles, inmueblesACsv } from "./importar.js";
 import { esquemaOperacion, informeACsv, informeMensual } from "./informe.js";
 import { fechaLocal, legible } from "./tiempo.js";
 import { esquemaIncidencia, esquemaRespuesta } from "./incidencias.js";
+import { usoDelMes } from "./consumo.js";
 import { imapReal, servidorPorDefecto, type ClienteBuzon } from "./buzon.js";
 import { descargarReal, franjasOcupadas, normalizarUrlCalendario, type DescargarIcs } from "./calendarioExterno.js";
 import type { Lead, Rol } from "./tipos.js";
@@ -351,6 +352,18 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
   const soloSuperadmin = (req: Request, res: Response, next: NextFunction) => (req.usuario?.rol === "superadmin" ? next() : res.sendStatus(403));
 
   app.get("/api/admin/agencias", sesion, soloSuperadmin, a(async (_req, res) => res.json(await agencias.listar())));
+  // Uso y gasto por agencia en un mes, para el panel de SuarEx
+  app.get(
+    "/api/admin/uso",
+    sesion,
+    soloSuperadmin,
+    a(async (req, res) => {
+      const q = String(req.query.mes ?? "");
+      const mes = /^\d{4}-(0[1-9]|1[0-2])$/.test(q) ? q : (opciones.ahora?.() ?? new Date()).toISOString().slice(0, 7);
+      const [uso, incidencias] = await Promise.all([usoDelMes(db, mes), motor.incidencias.listar({ estado: "pendientes" })]);
+      res.json({ mes, agencias: uso.map((u) => ({ ...u, incidenciasAbiertas: incidencias.filter((i) => i.agenciaId === u.agenciaId).length })) });
+    }),
+  );
 
   app.post(
     "/api/admin/agencias",
@@ -456,6 +469,18 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       .catch(next);
 
   const sinHistorial = (l: Lead) => l;
+  const resumenLead = (l: Lead) => {
+    const ult = l.mensajes.at(-1);
+    return {
+      ...sinHistorial(l),
+      mensajes: ult ? [ult] : [],
+      nMensajes: l.mensajes.length,
+      mensajesAgente: l.mensajes.filter((m) => m.de === "agente").length,
+      contestado: l.mensajes.some((m) => m.de !== "lead"),
+      // Cambia cuando hay mensajes nuevos o alguno no se ha entregado: el panel vuelve a pedir la conversación
+      version: `${l.mensajes.length}-${ult?.id ?? ""}-${l.mensajes.filter((m) => m.error).length}`,
+    };
+  };
 
   ag.get(
     "/estado",
@@ -469,8 +494,10 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       ]);
       res.json({
         agencia: { id: agencia.id, slug: agencia.slug, nombre: agencia.nombre, asistente: agencia.config.asistente.nombre, zonaHoraria: agencia.config.horarioVisitas.zonaHoraria, modoDemo: agencia.modoDemo, preguntas: agencia.config.cualificacion ?? [], plantillas: plantillasParaEquipo(agencia.config), respuestasRapidas: agencia.config.respuestasRapidas ?? [] },
+        // La lista lleva solo el último mensaje de cada contacto: la conversación entera se pide al
+        // abrirla (GET /leads/:id). Así el panel no se hace lento con cientos de contactos.
         leads: leads.map((l) => ({
-          ...sinHistorial(l),
+          ...resumenLead(l),
           // Pasadas 24 h desde su último WhatsApp, Meta solo deja escribirle con plantilla
           fueraDeVentana: l.canal === "whatsapp" && motor.fueraDeVentana(l),
           notasEquipo: notas.get(l.id) ?? 0,
@@ -551,6 +578,26 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       res.send(f.datos);
     }),
   );
+  // Chat de prueba del asistente (Configuración): no envía nada a nadie
+  ag.get("/prueba", lectura, a(async (req, res) => res.json({ mensajes: await motor.chatDePrueba(idAg(req), req.usuario!.id) })));
+  ag.post(
+    "/prueba",
+    lectura,
+    a(async (req, res) => {
+      const texto = typeof req.body?.texto === "string" ? req.body.texto.trim().slice(0, 2000) : "";
+      if (!texto) return res.status(400).json({ error: "Escribe un mensaje" });
+      try {
+        const respuesta = await motor.probar(idAg(req), req.usuario!.id, texto);
+        res.json({ respuesta, mensajes: await motor.chatDePrueba(idAg(req), req.usuario!.id) });
+      } catch (e) {
+        res.status(502).json({ error: `El asistente ha fallado: ${(e as Error).message}` });
+      }
+    }),
+  );
+  ag.delete("/prueba", lectura, a(async (req, res) => {
+    await motor.reiniciarPrueba(idAg(req), req.usuario!.id);
+    res.json({ ok: true });
+  }));
   // Borrador de respuesta para revisar: no envía nada
   ag.post(
     "/leads/:leadId/sugerir",
@@ -601,6 +648,26 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
         }
       }
       res.status(201).json({ leadId: lead.id });
+    }),
+  );
+  // Buscador de Conversaciones: llega también a los contactos que no están entre los 200 recientes
+  ag.get(
+    "/buscar",
+    lectura,
+    a(async (req, res) => {
+      const q = String(req.query.q ?? "").trim().slice(0, 80);
+      if (q.length < 2) return res.json([]);
+      res.json((await motor.repo(idAg(req)).buscarLeads(q)).map(resumenLead));
+    }),
+  );
+  // La conversación completa de un contacto (la lista de /estado solo lleva el último mensaje)
+  ag.get(
+    "/leads/:leadId",
+    lectura,
+    a(async (req, res) => {
+      const lead = await motor.repo(idAg(req)).lead(String(req.params.leadId));
+      if (!lead) return res.sendStatus(404);
+      res.json({ ...sinHistorial(lead), fueraDeVentana: lead.canal === "whatsapp" && motor.fueraDeVentana(lead), version: resumenLead(lead).version });
     }),
   );
   ag.delete(

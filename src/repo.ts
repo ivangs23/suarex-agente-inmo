@@ -1,3 +1,4 @@
+import type { UsoModelo } from "./consumo.js";
 import { cifrar, descifrar } from "./cifrado.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
@@ -48,6 +49,7 @@ function filaALead(f: any, mensajes: MensajeVisible[] = []): Lead {
     cualificacion: f.cualificacion ?? {},
     notas: f.notas,
     comercialId: f.comercial_id,
+    ...(f.prueba ? { prueba: true } : {}),
     asuntoEmail: f.asunto_email,
     seguimientosEnviados: f.seguimientos_enviados,
     creadoEn: f.creado_en,
@@ -136,6 +138,22 @@ export class Repo {
 
   private ahora() {
     return this.reloj().toISOString();
+  }
+
+  /** Suma una llamada al modelo al consumo del mes de esta agencia. */
+  async registrarConsumo(modelo: string, u: UsoModelo | null | undefined) {
+    if (!u) return;
+    await this.db.query(
+      `insert into consumo_ia (agencia_id, mes, modelo, llamadas, entrada, salida, cache_lectura, cache_escritura)
+       values ($1, $2, $3, 1, $4, $5, $6, $7)
+       on conflict (agencia_id, mes, modelo) do update set
+         llamadas = consumo_ia.llamadas + 1,
+         entrada = consumo_ia.entrada + excluded.entrada,
+         salida = consumo_ia.salida + excluded.salida,
+         cache_lectura = consumo_ia.cache_lectura + excluded.cache_lectura,
+         cache_escritura = consumo_ia.cache_escritura + excluded.cache_escritura`,
+      [this.agenciaId, this.ahora().slice(0, 7), modelo, u.input_tokens ?? 0, u.output_tokens ?? 0, u.cache_read_input_tokens ?? 0, u.cache_creation_input_tokens ?? 0],
+    );
   }
 
   private avisar(evento: string) {
@@ -307,7 +325,7 @@ export class Repo {
 
   async leads(limite = 200): Promise<Lead[]> {
     const filas = await this.db.query(
-      `select ${Object.values(COLUMNAS_LEAD).join(", ")}, id, creado_en from leads where agencia_id = $1 order by greatest(creado_en, ultimo_mensaje_lead_en, ultimo_mensaje_agente_en) desc nulls last limit $2`,
+      `select ${Object.values(COLUMNAS_LEAD).join(", ")}, id, creado_en, prueba from leads where agencia_id = $1 and not prueba order by greatest(creado_en, ultimo_mensaje_lead_en, ultimo_mensaje_agente_en) desc nulls last limit $2`,
       [this.agenciaId, limite],
     );
     if (!filas.length) return [];
@@ -318,6 +336,31 @@ export class Repo {
     const porLead = new Map<string, MensajeVisible[]>();
     for (const m of msgs) porLead.set(m.lead_id, [...(porLead.get(m.lead_id) ?? []), filaAMensaje(m)]);
     return filas.map((f) => filaALead(f, porLead.get(f.id) ?? []));
+  }
+
+  /** Busca por nombre, teléfono, email o piso entre todos los contactos (no solo los recientes). */
+  async buscarLeads(q: string, limite = 30): Promise<Lead[]> {
+    const texto = `%${q.toLowerCase().replace(/[%_\\]/g, "\\$&")}%`;
+    const digitos = q.replace(/\D/g, "");
+    const filas = await this.db.query(
+      `select id from leads where agencia_id = $1 and not prueba
+         and (lower(coalesce(nombre, '')) like $2 or lower(coalesce(email, '')) like $2 or lower(coalesce(inmueble_ref, '')) like $2
+              or ($3::text <> '' and telefono_norm like '%' || $3 || '%'))
+       order by greatest(creado_en, ultimo_mensaje_lead_en, ultimo_mensaje_agente_en) desc nulls last limit $4`,
+      [this.agenciaId, texto, digitos.length >= 3 ? digitos : "", limite],
+    );
+    const res: Lead[] = [];
+    for (const f of filas) {
+      const l = await this.lead(f.id);
+      if (l) res.push(l);
+    }
+    return res;
+  }
+
+  /** El contacto del chat de prueba de este usuario (Configuración → Prueba el asistente). */
+  async leadDePrueba(usuarioId: string): Promise<Lead | undefined> {
+    const [f] = await this.db.query("select id from leads where agencia_id = $1 and prueba and origen = $2", [this.agenciaId, `prueba:${usuarioId}`]);
+    return f ? this.lead(f.id) : undefined;
   }
 
   async lead(id: string): Promise<Lead | undefined> {
@@ -341,7 +384,7 @@ export class Repo {
     por: { telefono?: string | null; email?: string | null; telegramChatId?: string | null },
     opciones: { incluirDescartados?: boolean } = {},
   ): Promise<Lead | undefined> {
-    const filtro = opciones.incluirDescartados ? "" : "and estado <> 'descartado'";
+    const filtro = (opciones.incluirDescartados ? "" : "and estado <> 'descartado'") + " and not prueba";
     const orden = "order by (estado = 'descartado'), creado_en desc limit 1";
     if (por.telegramChatId) {
       const [t] = await this.db.query(`select id from leads where agencia_id = $1 and telegram_chat_id = $2 ${filtro} ${orden}`, [this.agenciaId, por.telegramChatId]);
@@ -362,9 +405,9 @@ export class Repo {
   async crearLead(d: Partial<Lead> & Pick<Lead, "canal" | "origen">): Promise<Lead> {
     const id = randomUUID();
     await this.db.query(
-      `insert into leads (id, agencia_id, nombre, telefono, telefono_norm, email, canal, origen, inmueble_ref, comercial_id, asunto_email, creado_en, telegram_chat_id, asignado_en)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
-      [id, this.agenciaId, d.nombre ?? null, d.telefono ?? null, d.telefono ? normalizarTelefono(d.telefono) : null, d.email ?? null, d.canal, d.origen, d.inmuebleRef ?? null, d.comercialId ?? null, d.asuntoEmail ?? null, this.ahora(), d.telegramChatId ?? null, d.comercialId ? this.ahora() : null],
+      `insert into leads (id, agencia_id, nombre, telefono, telefono_norm, email, canal, origen, inmueble_ref, comercial_id, asunto_email, creado_en, telegram_chat_id, asignado_en, prueba)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+      [id, this.agenciaId, d.nombre ?? null, d.telefono ?? null, d.telefono ? normalizarTelefono(d.telefono) : null, d.email ?? null, d.canal, d.origen, d.inmuebleRef ?? null, d.comercialId ?? null, d.asuntoEmail ?? null, this.ahora(), d.telegramChatId ?? null, d.comercialId ? this.ahora() : null, d.prueba ?? false],
     );
     this.avisar("lead");
     return (await this.lead(id))!;
@@ -398,7 +441,7 @@ export class Repo {
   /** Contactos asignados a cada comercial desde una fecha, y la última asignación (para repartir por turnos). */
   async asignaciones(desde: Date): Promise<Map<string, { n: number; ultima: string }>> {
     const filas = await this.db.query(
-      "select comercial_id, count(*)::int as n, max(asignado_en) as ultima from leads where agencia_id = $1 and comercial_id is not null and asignado_en >= $2 group by comercial_id",
+      "select comercial_id, count(*)::int as n, max(asignado_en) as ultima from leads where agencia_id = $1 and not prueba and comercial_id is not null and asignado_en >= $2 group by comercial_id",
       [this.agenciaId, desde.toISOString()],
     );
     return new Map(filas.map((f) => [f.comercial_id, { n: Number(f.n), ultima: new Date(f.ultima).toISOString() }]));
@@ -407,7 +450,7 @@ export class Repo {
   /** Contactos asignados entre dos instantes, por comercial (informe mensual). */
   async asignadosEntre(desde: Date, hasta: Date): Promise<Map<string, number>> {
     const filas = await this.db.query(
-      "select comercial_id, count(*)::int as n from leads where agencia_id = $1 and comercial_id is not null and asignado_en >= $2 and asignado_en < $3 group by comercial_id",
+      "select comercial_id, count(*)::int as n from leads where agencia_id = $1 and not prueba and comercial_id is not null and asignado_en >= $2 and asignado_en < $3 group by comercial_id",
       [this.agenciaId, desde.toISOString(), hasta.toISOString()],
     );
     return new Map(filas.map((f) => [f.comercial_id, Number(f.n)]));
@@ -743,7 +786,7 @@ export class Repo {
   async candidatosSeguimiento(): Promise<string[]> {
     const filas = await this.db.query(
       `select l.id from leads l
-       where l.agencia_id = $1 and l.estado in ('nuevo', 'conversando', 'cualificado') and l.ultimo_mensaje_agente_en is not null
+       where l.agencia_id = $1 and not l.prueba and l.estado in ('nuevo', 'conversando', 'cualificado') and l.ultimo_mensaje_agente_en is not null
          and (l.ultimo_mensaje_lead_en is null or l.ultimo_mensaje_agente_en >= l.ultimo_mensaje_lead_en)`,
       [this.agenciaId],
     );

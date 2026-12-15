@@ -140,6 +140,8 @@ export interface Lead {
   ultimoMensajeAgenteEn?: string | null;
   seguimientosEnviados: number;
   asuntoEmail?: string | null;
+  /** Contacto del chat de prueba del asistente: no sale en listas y no se le envía nada. */
+  prueba?: boolean;
   mensajes: MensajeVisible[];
 }
 

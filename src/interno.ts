@@ -5,7 +5,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { LlamadaModelo } from "./agente.js";
+import { conConsumo, type LlamadaModelo } from "./agente.js";
 import type { Db } from "./db/index.js";
 import type { Repo } from "./repo.js";
 import type { Agencia, Comercial, Inmueble, Lead, Usuario } from "./tipos.js";
@@ -197,7 +197,7 @@ export class AsistenteInterno {
     const sistema = promptInterno(c);
 
     for (let vuelta = 0; vuelta < MAX_VUELTAS; vuelta++) {
-      const resp = await this.llamar({
+      const resp = await conConsumo(this.llamar, c.repo)({
         model: entorno.modelo,
         max_tokens: 8000,
         system: [{ type: "text", text: sistema }],

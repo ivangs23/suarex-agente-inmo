@@ -202,7 +202,10 @@ function mostrarVista(v) {
   if (v === "inmuebles") pintarInmuebles();
   if (v === "equipo") pintarEquipo();
   if (v === "quejas") pintarQuejas();
-  if (v === "configuracion") cargarConfig();
+  if (v === "configuracion") {
+    cargarConfig();
+    cargarPrueba();
+  }
   if (v === "integraciones") cargarIntegraciones();
 }
 $("#pestanas").addEventListener("click", (e) => {
@@ -224,7 +227,7 @@ function pintar() {
   $("#solo-mios").checked = soloMios();
 
   const nombreCanal = { whatsapp: "WhatsApp", telegram: "Telegram", email: "Email" };
-  $("#leads").innerHTML = leads.length ? leads.map((l) => {
+  const tarjetaLead = (l) => {
     const ult = l.mensajes.at(-1);
     return `<div class="lead ${l.id === actual ? "activo" : ""}" data-id="${l.id}">
       <div class="fila"><span class="nombre">${esc(l.nombre ?? l.telefono ?? l.email ?? "Contacto de Telegram")}</span><span class="chip">${nombreCanal[l.canal] ?? l.canal}</span></div>
@@ -232,14 +235,26 @@ function pintar() {
       <div class="fila" style="margin-top:4px"><span class="chip ${l.estado}">${nombreEstado[l.estado]}</span>${l.temperatura ? `<span class="chip ${l.temperatura}">${l.temperatura}</span>` : ""}<span class="chip">${esc(l.origen)}</span>${l.notasEquipo ? `<span class="notas-n" title="Notas del equipo">✎ ${l.notasEquipo}</span>` : ""}</div>
       ${l.crm && l.estado !== "descartado" ? `<div class="ct-nota" title="${NIVEL[l.crm.nivel]}">${barra(l)}<em>${l.crm.puntos} %</em></div>` : ""}
     </div>`;
-  }).join("") : soloMios() && estado.leads.length
+  };
+  const filtrados = filtrarLista(leads);
+  // Coincidencias de la búsqueda que no están entre los contactos recientes cargados
+  const q = $("#buscar-leads").value.trim();
+  const cargados = new Set(estado.leads.map((l) => l.id));
+  const antiguos = q && busquedaServidor.q === q ? filtrarLista(busquedaServidor.leads.filter((l) => !cargados.has(l.id)), true) : [];
+  const hayFiltro = q || $("#filtro-leads").value;
+  $("#leads").innerHTML = filtrados.length || antiguos.length
+    ? filtrados.map(tarjetaLead).join("") + (antiguos.length ? `<div class="lista-separador">Más antiguos</div>${antiguos.map(tarjetaLead).join("")}` : "")
+    : hayFiltro
+    ? `<div class="vacio">Ningún contacto coincide.${$("#filtro-leads").value ? "<br>Prueba con «Todos»." : ""}</div>`
+    : soloMios() && estado.leads.length
     ? `<div class="vacio">No tienes contactos asignados.<br>Desmarca «Solo mis contactos» para ver los de toda la agencia.</div>`
     : `<div class="vacio">Sin contactos todavía.${agencia.modoDemo ? "<br>Pulsa «Simular» → «Llega un lead de portal»." : "<br>Aparecerán aquí en cuanto escriba alguien, o apunta uno con «+ Nuevo»."}</div>`;
 
   // El contacto abierto se sigue viendo aunque no sea tuyo (p. ej. desde un aviso)
-  const lead = estado.leads.find((l) => l.id === actual);
+  const lead = leadAbierto();
   pintarChat(lead);
   pintarFicha(lead);
+  asegurarDetalle();
 
   const ahora = Date.now();
   const proximas = visitas.filter((v) => v.estado !== "cancelada" && Date.parse(v.fin) > ahora).sort((a, b) => a.inicio.localeCompare(b.inicio));
@@ -300,6 +315,75 @@ function pintarRapidas() {
   }
 }
 
+// Buscador y filtros de Conversaciones. La búsqueda mira primero lo cargado y, desde 2 letras,
+// pregunta también al servidor por contactos más antiguos.
+let busquedaServidor = { q: "", leads: [] };
+function filtrarLista(leads, sinTexto = false) {
+  const q = sinTexto ? "" : $("#buscar-leads").value.trim().toLowerCase();
+  const digitos = q.replace(/\D/g, "");
+  const f = $("#filtro-leads").value;
+  return leads.filter((l) => {
+    if (q) {
+      const texto = [l.nombre, l.email, l.inmuebleRef].filter(Boolean).join(" ").toLowerCase();
+      const tel = String(l.telefono ?? "").replace(/\D/g, "");
+      if (!texto.includes(q) && !(digitos.length >= 3 && tel.includes(digitos))) return false;
+    }
+    if (f === "esperando") return l.estado !== "descartado" && l.mensajes.at(-1)?.de === "lead";
+    if (f === "humano") return l.estado === "humano";
+    if (f === "caliente") return l.temperatura === "caliente";
+    if (f === "visita") return l.estado === "visita_agendada";
+    if (f === "baja") return l.estado === "descartado";
+    return true;
+  });
+}
+let temporizadorBusqueda = null;
+$("#buscar-leads").addEventListener("input", () => {
+  pintar();
+  clearTimeout(temporizadorBusqueda);
+  const q = $("#buscar-leads").value.trim();
+  if (q.length < 2) return;
+  temporizadorBusqueda = setTimeout(async () => {
+    const leads = await A(`/buscar?q=${encodeURIComponent(q)}`).catch(() => []);
+    if ($("#buscar-leads").value.trim() !== q) return;
+    busquedaServidor = { q, leads };
+    pintar();
+  }, 300);
+});
+$("#filtro-leads").addEventListener("change", () => pintar());
+
+// La lista solo trae el último mensaje de cada contacto. La conversación abierta se pide entera
+// al abrirla y otra vez cuando cambia su versión (mensaje nuevo o no entregado).
+let detalle = null; // { id, version, lead }
+let pidiendoDetalle = null;
+function leadAbierto() {
+  if (!actual) return undefined;
+  const r = estado.leads.find((l) => l.id === actual);
+  if (!r) return detalle?.id === actual ? detalle.lead : undefined;
+  if (detalle?.id === r.id) return { ...r, mensajes: detalle.lead.mensajes };
+  return { ...r, cargando: true };
+}
+async function asegurarDetalle() {
+  const id = actual;
+  if (!id) return;
+  const r = estado.leads.find((l) => l.id === id);
+  if (detalle?.id === id && (!r || detalle.version === r.version)) return;
+  const clave = `${id}:${r?.version ?? ""}`;
+  if (pidiendoDetalle === clave) return;
+  pidiendoDetalle = clave;
+  try {
+    const l = await A(`/leads/${id}`);
+    if (actual !== id) return;
+    detalle = { id, version: l.version, lead: l };
+    const abierto = leadAbierto();
+    pintarChat(abierto);
+    if (!estado.leads.some((x) => x.id === id)) pintarFicha(abierto);
+  } catch {
+    // Contacto borrado o sin acceso: se queda como estaba
+  } finally {
+    if (pidiendoDetalle === clave) pidiendoDetalle = null;
+  }
+}
+
 function pintarChat(lead) {
   if (!lead) {
     $("#chat-nombre").textContent = "Elige un contacto";
@@ -319,7 +403,7 @@ function pintarChat(lead) {
     ? `<button id="devolver">Devolver al asistente</button>`
     : lead.estado !== "descartado" ? `<button id="tomar" title="El asistente deja de contestar y respondes tú">Tomar la conversación</button>` : "";
 
-  const msgs = lead.mensajes.map((m) => {
+  const msgs = lead.cargando ? [`<div class="vacio">Cargando conversación…</div>`] : lead.mensajes.map((m) => {
     const clases = ["msg", m.de, m.canal === "email" ? "email" : ""].join(" ");
     const quien = { lead: lead.nombre ?? "Cliente", agente: "Asistente", comercial: "Comercial", sistema: "Sistema" }[m.de];
     const cab = m.canal === "email" ? `<div class="meta">✉ ${esc(quien)}${m.asunto ? " · " + esc(m.asunto) : ""}</div>` : m.de === "comercial" ? `<div class="meta">Comercial</div>` : "";
@@ -334,7 +418,7 @@ function pintarChat(lead) {
     const fallo = m.error ? `<div class="no-entregado">⚠ No entregado: ${esc(m.error)}</div>` : "";
     return `<div class="${clases}">${pl}${cab}${fotos}${formato(m.texto)}${fallo}<span class="hora">${new Date(m.en).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}</span></div>`;
   });
-  const ult = lead.mensajes.at(-1);
+  const ult = lead.cargando ? null : lead.mensajes.at(-1);
   if (ult?.de === "lead" && !["humano", "descartado"].includes(lead.estado)) msgs.push(`<div class="escribiendo">${esc(estado.agencia.asistente)} está escribiendo…</div>`);
   $("#mensajes").innerHTML = msgs.join("");
   const sc = $("#mensajes").parentElement;
@@ -581,7 +665,7 @@ const enviar = seguro(async () => {
 });
 $("#enviar").addEventListener("click", enviar);
 
-$("#sel-plantilla").addEventListener("change", () => pintarComposerPlantilla(estado.leads.find((l) => l.id === actual), true));
+$("#sel-plantilla").addEventListener("change", () => pintarComposerPlantilla(leadAbierto(), true));
 $("#enviar-plantilla").addEventListener("click", seguro(async (e) => {
   const nombre = $("#sel-plantilla").value;
   if (!nombre || !actual) return;
@@ -1111,6 +1195,46 @@ const parDe = (linea) => {
   return i < 0 ? [linea.trim(), ""] : [linea.slice(0, i).trim(), linea.slice(i + 1).trim()];
 };
 
+// ---------- Chat de prueba del asistente ----------
+
+function pintarPrueba(mensajes, pensando) {
+  const caja = $("#prueba-mensajes");
+  caja.innerHTML =
+    mensajes.map((m) => `<div class="msg ${m.de === "lead" ? "lead" : "agente"}">${formato(m.texto)}</div>`).join("") +
+    (pensando ? `<div class="msg agente pensando">Escribiendo…</div>` : "");
+  caja.scrollTop = caja.scrollHeight;
+}
+let mensajesPrueba = [];
+const cargarPrueba = seguro(async () => {
+  mensajesPrueba = (await A("/prueba")).mensajes;
+  pintarPrueba(mensajesPrueba);
+});
+$("#prueba-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const input = $("#prueba-texto");
+  const texto = input.value.trim();
+  if (!texto) return;
+  input.value = "";
+  $("#prueba-enviar").disabled = true;
+  pintarPrueba([...mensajesPrueba, { de: "lead", texto }], true);
+  try {
+    mensajesPrueba = (await A("/prueba", "POST", { texto })).mensajes;
+    pintarPrueba(mensajesPrueba);
+  } catch (err) {
+    pintarPrueba(mensajesPrueba);
+    input.value = texto;
+    aviso(err.message, true);
+  } finally {
+    $("#prueba-enviar").disabled = false;
+    input.focus();
+  }
+});
+$("#prueba-reiniciar").addEventListener("click", seguro(async () => {
+  await A("/prueba", "DELETE", {});
+  mensajesPrueba = [];
+  pintarPrueba(mensajesPrueba);
+}));
+
 const cargarConfig = seguro(async () => {
   const { nombre, config: c } = await A("/config");
   const f = $("#form-config").elements;
@@ -1475,7 +1599,7 @@ function pintarCrm() {
 
   // Cifras clave
   const cualificados = leads.filter(esCualificado).length;
-  const respondidos = leads.reduce((s, l) => s + l.mensajes.filter((m) => m.de === "agente").length, 0);
+  const respondidos = leads.reduce((s, l) => s + (l.mensajesAgente ?? 0), 0);
   $("#crm-kpis").innerHTML = [
     [leads.length, "contactos", `${nuevosHoy.length} hoy`],
     [t === null ? "–" : t < 120 ? `${t} s` : `${Math.round(t / 60)} min`, "en contestar", "de media"],
@@ -1501,7 +1625,7 @@ function pintarCrm() {
   const visitaron = new Set(visitas.filter((v) => v.estado !== "cancelada" && Date.parse(v.fin) <= ahora).map((v) => v.leadId));
   const pasos = [
     ["Entran", leads.length],
-    ["Contestados", leads.filter((l) => l.primeraRespuestaEn || l.mensajes.some((m) => m.de !== "lead")).length],
+    ["Contestados", leads.filter((l) => l.primeraRespuestaEn || l.contestado).length],
     ["Cualificados", cualificados],
     ["Con visita", conVisita.size],
     ["Ya visitaron", visitaron.size],

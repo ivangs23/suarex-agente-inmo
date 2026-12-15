@@ -344,6 +344,33 @@ async function suVisita(ctx: Contexto, lead: Lead, ref?: string) {
   return elegidas[0];
 }
 
+/** Herramientas que en el chat de prueba no deben tocar la agenda, avisar a nadie ni enviar nada. */
+const SIN_EFECTOS_EN_PRUEBA = new Set<NombreHerramienta>([
+  "enviar_fotos", "agendar_visita", "cambiar_visita", "cancelar_visita", "agendar_valoracion",
+  "registrar_opinion_visita", "avisar_comercial", "registrar_queja", "solicitud_privacidad", "pasar_a_humano",
+]);
+
+/** Respuesta de una herramienta en el chat de prueba: valida lo que puede, pero no cambia nada real. */
+async function simularEnPrueba(ctx: Contexto, lead: Lead, n: NombreHerramienta, e: any): Promise<string> {
+  const zona = ctx.agencia.config.horarioVisitas.zonaHoraria;
+  const nota = "Chat de prueba: no se ha guardado ni avisado a nadie. Responde como lo harías con un cliente real.";
+  if (n === "agendar_visita" || n === "agendar_valoracion") {
+    const i = n === "agendar_visita" ? buscarRef(ctx, e.ref) : undefined;
+    if (n === "agendar_visita" && !i) throw new Error(`No existe el inmueble ${e.ref}`);
+    const c = await comercialDe(ctx, lead, i);
+    const hueco = huecoValido(ctx.agencia.config, c.id, await ctx.repo.ocupados(), ctx.ahora(), e.inicio);
+    if (!hueco) throw new Error("Ese hueco ya no está libre o no es válido. Vuelve a consultar los huecos.");
+    return JSON.stringify({ ok: true, confirmacion: `${legible(new Date(hueco.inicio), zona)} con ${c.nombre}`, direccion_para_el_cliente: i?.direccion, nota });
+  }
+  if (n === "enviar_fotos") {
+    const i = buscarRef(ctx, e.ref);
+    if (!i) throw new Error(`No existe el inmueble ${e.ref}`);
+    return JSON.stringify({ ok: true, enviadas: Math.min(i.fotos?.length ?? 0, e.cuantas ?? 4), nota });
+  }
+  if (n === "cambiar_visita") return JSON.stringify({ ok: true, confirmacion: "la nueva hora elegida", nota });
+  return JSON.stringify({ ok: true, nota });
+}
+
 /** Ejecuta una herramienta y devuelve el texto (JSON) para el tool_result. Lanza Error si falla. */
 export async function ejecutar(ctx: Contexto, lead: Lead, nombre: string, entrada: unknown): Promise<string> {
   if (!(nombre in esquemas)) throw new Error(`Herramienta desconocida: ${nombre}`);
@@ -352,6 +379,7 @@ export async function ejecutar(ctx: Contexto, lead: Lead, nombre: string, entrad
   if (!parsed.success) throw new Error(`Entrada no válida: ${parsed.error.message}`);
   const e = parsed.data as any;
   const zona = ctx.agencia.config.horarioVisitas.zonaHoraria;
+  if (lead.prueba && SIN_EFECTOS_EN_PRUEBA.has(n)) return simularEnPrueba(ctx, lead, n, e);
 
   switch (n) {
     case "buscar_inmuebles": {
