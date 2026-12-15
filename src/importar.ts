@@ -59,12 +59,13 @@ const ALIAS: Record<string, string> = {
   comunidad: "comunidad", gastosdecomunidad: "comunidad", comunidadmes: "comunidad",
   ibi: "ibi", ibiano: "ibi",
   condiciones: "condiciones", requisitos: "condiciones",
+  descripcion: "descripcion", description: "descripcion", textoanuncio: "descripcion", observacionespublicas: "descripcion",
   estado: "estado", disponibilidad: "estado",
   comercial: "comercial", agente: "comercial", responsable: "comercial",
   url: "url", enlace: "url", link: "url", enlaceanuncio: "url", urlanuncio: "url", web: "url",
 };
 
-export const CABECERAS_PLANTILLA = ["ref", "titulo", "operacion", "precio", "barrio", "direccion", "m2", "habitaciones", "banos", "planta", "extras", "comunidad", "ibi", "condiciones", "estado", "comercial", "url"];
+export const CABECERAS_PLANTILLA = ["ref", "titulo", "operacion", "precio", "barrio", "direccion", "m2", "habitaciones", "banos", "planta", "extras", "comunidad", "ibi", "condiciones", "descripcion", "estado", "comercial", "url"];
 
 /** «289.000 €» → 289000 · «1.150,50» → 1150.5 · «92 m²» → 92 */
 export function numeroEs(s: string): number | undefined {
@@ -141,6 +142,7 @@ export function filasAInmuebles(csv: string, comerciales: Comercial[]): Resultad
       comunidad: numeroEs(v.comunidad ?? ""),
       ibi: numeroEs(v.ibi ?? ""),
       condiciones: v.condiciones || undefined,
+      descripcion: v.descripcion || undefined,
       estado: estadoDe(v.estado ?? ""),
       comercial,
       url: v.url || undefined,

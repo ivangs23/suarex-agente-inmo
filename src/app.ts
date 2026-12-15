@@ -16,6 +16,8 @@ import { tokenAleatorio } from "./cifrado.js";
 import { paginaPrivacidad } from "./legal.js";
 import { filaAComercial } from "./repo.js";
 import { filasAInmuebles, inmueblesACsv } from "./importar.js";
+import { convertirInmopc, esFotoInmopc } from "./importarInmopc.js";
+import { normalizarTelefono } from "./repo.js";
 import { esquemaOperacion, informeACsv, informeMensual } from "./informe.js";
 import { fechaLocal, legible } from "./tiempo.js";
 import { esquemaIncidencia, esquemaRespuesta } from "./incidencias.js";
@@ -30,7 +32,7 @@ import type { Inmueble, PropuestaCruce } from "./tipos.js";
 type Async = (req: Request, res: Response) => Promise<unknown>;
 const a = (f: Async) => (req: Request, res: Response, next: NextFunction) => f(req, res).catch(next);
 
-export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () => Date; agruparMs?: number; correo?: typeof canales.enviarEmail; imap?: ClienteBuzon; descargarIcs?: DescargarIcs } = {}) {
+export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () => Date; agruparMs?: number; correo?: typeof canales.enviarEmail; imap?: ClienteBuzon; descargarIcs?: DescargarIcs; descargarFoto?: (url: string) => Promise<Buffer> } = {}) {
   const agencias = new Agencias(db);
   const usuarios = new Usuarios(db);
   const reloj = opciones.ahora ?? (() => new Date());
@@ -1108,6 +1110,75 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
         for (const i of r.inmuebles) propuestas += (await motor.cruzarInmueble(idAg(req), antes.get(i.ref), i as Inmueble)).length;
       }
       res.json({ validos: r.inmuebles.length, nuevos, actualizados: r.inmuebles.length - nuevos, errores: r.errores, columnasIgnoradas: r.columnasIgnoradas, aplicado: req.body?.aplicar === true, propuestas });
+    }),
+  );
+  // Importación desde InmoPC: cartera activa (con fotos) y demandas como contactos
+  const descargarFoto = opciones.descargarFoto ?? (async (url: string) => {
+    const r = await fetch(url, { signal: AbortSignal.timeout(20_000), redirect: "error" });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return Buffer.from(await r.arrayBuffer());
+  });
+  ag.post(
+    "/importar/inmopc",
+    admin,
+    a(async (req, res) => {
+      const datos = req.body?.datos;
+      if (!datos || typeof datos !== "object" || (!Array.isArray(datos.inmuebles) && !Array.isArray(datos.demandas))) {
+        return res.status(400).json({ error: "El archivo no es una exportación de InmoPC" });
+      }
+      const agenciaId = idAg(req);
+      const repo = motor.repo(agenciaId);
+      const r = convertirInmopc(datos, await repo.comerciales());
+      const actuales = await repo.inmuebles();
+      const existentes = new Map(actuales.map((i) => [i.ref, i]));
+      const telefonos = new Set((await repo.leads(5000)).map((l) => (l.telefono ? normalizarTelefono(l.telefono) : "")).filter(Boolean));
+      const contactosNuevos = r.contactos.filter((c) => !telefonos.has(normalizarTelefono(c.telefono)));
+      const conFotos = Object.keys(r.fotos).filter((ref) => !(existentes.get(ref)?.fotos?.length));
+      const resumen = {
+        inmuebles: r.inmuebles.length,
+        nuevos: r.inmuebles.filter((i) => !existentes.has(i.ref)).length,
+        actualizados: r.inmuebles.filter((i) => existentes.has(i.ref)).length,
+        contactos: contactosNuevos.length,
+        contactosYaExistentes: r.contactos.length - contactosNuevos.length,
+        demandasDescartadas: r.descartadas,
+        inmueblesConFotos: conFotos.length,
+        fotos: conFotos.reduce((s, ref) => s + r.fotos[ref].length, 0),
+        errores: r.errores,
+        aplicado: req.body?.aplicar === true,
+        propuestas: 0,
+      };
+      if (req.body?.aplicar !== true) return res.json(resumen);
+
+      for (const i of r.inmuebles) await repo.guardarInmueble(i as Inmueble);
+      // Los contactos entran ya cualificados y sin mensajes: el asistente no les escribe solo
+      // (no hay seguimientos sin conversación) y las oportunidades las aprueba una persona.
+      for (const c of contactosNuevos) {
+        const lead = await repo.crearLead({ nombre: c.nombre, telefono: c.telefono, canal: "whatsapp", origen: "inmopc", inmuebleRef: c.inmuebleRef ?? null });
+        await repo.actualizarLead(lead.id, { cualificacion: c.cualificacion, notas: c.notas, estado: "cualificado" });
+      }
+      // Oportunidades: solo para los pisos que entran nuevos o cambian, igual que al importar un CSV
+      for (const i of r.inmuebles) resumen.propuestas += (await motor.cruzarInmueble(agenciaId, existentes.get(i.ref), i as Inmueble)).length;
+      res.json(resumen);
+
+      // Las fotos se descargan después de responder: son cientos y tardan unos minutos
+      void (async () => {
+        let bajadas = 0;
+        for (const ref of conFotos) {
+          for (const url of r.fotos[ref]) {
+            if (!esFotoInmopc(url)) continue;
+            try {
+              const datosFoto = await descargarFoto(url);
+              const foto = leerFoto(`data:image/jpeg;base64,${datosFoto.toString("base64")}`, 1536 * 1024);
+              const id = await repo.anadirFoto(ref, foto);
+              if (typeof id === "string") bajadas++;
+              else break;
+            } catch (e) {
+              console.warn(`[inmopc] foto ${ref}:`, (e as Error).message);
+            }
+          }
+        }
+        console.log(`[inmopc] ${bajadas} fotos importadas en la agencia ${agenciaId}`);
+      })();
     }),
   );
   ag.get(
