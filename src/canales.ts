@@ -111,6 +111,37 @@ export function mensajesWhatsApp(payload: any): MensajeEntranteWA[] {
   return res;
 }
 
+/** Id que Meta asigna al mensaje enviado (no lo hay si el envío es simulado). */
+export function idEnviado(r: unknown): string | undefined {
+  const id = (r as any)?.messages?.[0]?.id;
+  return typeof id === "string" ? id : undefined;
+}
+
+export interface EstadoWA {
+  phoneNumberId: string;
+  idMeta: string;
+  estado: string;
+  error?: string;
+}
+
+/** Avisos de entrega del webhook de WhatsApp (sent, delivered, read, failed). */
+export function estadosWhatsApp(payload: any): EstadoWA[] {
+  const res: EstadoWA[] = [];
+  for (const entry of payload?.entry ?? []) {
+    for (const change of entry?.changes ?? []) {
+      const v = change?.value;
+      const phoneNumberId = String(v?.metadata?.phone_number_id ?? "");
+      for (const st of v?.statuses ?? []) {
+        if (!st?.id || !st?.status) continue;
+        const e = st.errors?.[0];
+        const error = e ? String(e.error_data?.details ?? e.message ?? e.title ?? `código ${e.code}`) : undefined;
+        res.push({ phoneNumberId, idMeta: String(st.id), estado: String(st.status), ...(error ? { error } : {}) });
+      }
+    }
+  }
+  return res;
+}
+
 let transporte: Transporter | null = null;
 
 export async function enviarEmail(d: { para: string; asunto: string; texto: string; nombreRemitente: string; responderA?: string }) {

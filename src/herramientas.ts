@@ -115,6 +115,33 @@ export const definiciones: Tool[] = [
     },
   },
   {
+    name: "cambiar_visita",
+    description:
+      "Cambia el día y la hora de la visita que el contacto ya tiene agendada (no crea otra). Antes consulta ver_huecos_visita y confirma con el contacto la hora nueva. Si tiene varias visitas, indica la referencia del piso.",
+    input_schema: {
+      type: "object",
+      properties: {
+        inicio: { type: "string", description: "El valor «inicio» exacto devuelto por ver_huecos_visita" },
+        ref: { type: "string", description: "Referencia del piso de la visita, si tiene más de una" },
+      },
+      required: ["inicio"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "cancelar_visita",
+    description: "Cancela la visita que el contacto tiene agendada, cuando te dice que no va a ir y no quiere otra hora. Avisa al comercial.",
+    input_schema: {
+      type: "object",
+      properties: {
+        motivo: { type: "string", description: "Por qué la cancela, con sus palabras" },
+        ref: { type: "string", description: "Referencia del piso de la visita, si tiene más de una" },
+      },
+      required: ["motivo"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "avisar_comercial",
     description: "Envía al comercial responsable un resumen del contacto para que haga el seguimiento.",
     input_schema: {
@@ -197,6 +224,8 @@ const esquemas = {
   }),
   ver_huecos_visita: z.object({ ref: z.string(), desde_fecha: z.string().optional() }),
   agendar_visita: z.object({ ref: z.string(), inicio: z.string() }),
+  cambiar_visita: z.object({ inicio: z.string(), ref: z.string().optional() }),
+  cancelar_visita: z.object({ motivo: z.string(), ref: z.string().optional() }),
   avisar_comercial: z.object({ resumen: z.string(), urgencia: z.enum(["normal", "alta"]) }),
   registrar_queja: z.object({ categoria: z.enum(["trato", "visita", "inmueble", "otro"]), resumen: z.string(), sobre_su_comercial: z.boolean().optional() }),
   solicitud_privacidad: z.object({ derecho: z.enum(["acceso", "rectificacion", "supresion", "oposicion", "limitacion", "portabilidad"]), detalle: z.string() }),
@@ -222,6 +251,16 @@ function comercialDe(ctx: Contexto, lead: Lead, i?: Inmueble): Promise<Comercial
 function asignar(ctx: Contexto, lead: Lead, c: Comercial): Partial<Lead> {
   if (!lead.comercialId || asignacionDe(ctx.agencia).cliente === "piso") return { comercialId: c.id };
   return {};
+}
+
+/** La visita pendiente del contacto (la del piso indicado si tiene varias). Lanza un error que el modelo entiende. */
+async function suVisita(ctx: Contexto, lead: Lead, ref?: string) {
+  const ahora = ctx.ahora().getTime();
+  const suyas = (await ctx.repo.visitas()).filter((v) => v.leadId === lead.id && Date.parse(v.fin) > ahora);
+  const elegidas = ref ? suyas.filter((v) => v.ref.toLowerCase() === ref.trim().toLowerCase()) : suyas;
+  if (!elegidas.length) throw new Error(ref ? `El contacto no tiene ninguna visita pendiente a ${ref}.` : "El contacto no tiene ninguna visita pendiente. Si quiere visitar, usa ver_huecos_visita y agendar_visita.");
+  if (elegidas.length > 1) throw new Error(`Tiene varias visitas pendientes (${elegidas.map((v) => v.ref).join(", ")}). Pregúntale cuál y repite con su referencia.`);
+  return elegidas[0];
 }
 
 /** Ejecuta una herramienta y devuelve el texto (JSON) para el tool_result. Lanza Error si falla. */
@@ -305,6 +344,11 @@ export async function ejecutar(ctx: Contexto, lead: Lead, nombre: string, entrad
       if (!lead.nombre || !lead.telefono) {
         throw new Error("Faltan el nombre y el teléfono del contacto. Pídelos y guárdalos antes de agendar.");
       }
+      // Una visita por piso: si ya la tiene, se cambia, no se duplica
+      const yaTiene = (await ctx.repo.visitas()).find((v) => v.leadId === lead.id && v.ref === i.ref && Date.parse(v.fin) > ctx.ahora().getTime());
+      if (yaTiene) {
+        throw new Error(`El contacto ya tiene una visita a ${i.ref} el ${legible(new Date(yaTiene.inicio), zona)}. Si quiere otra hora, usa cambiar_visita; si no va a ir, cancelar_visita.`);
+      }
       const c = await comercialDe(ctx, lead, i);
       await ctx.refrescarCalendario?.(c.id).catch(() => {});
       const hueco = huecoValido(ctx.agencia.config, c.id, await ctx.repo.ocupados(), ctx.ahora(), e.inicio);
@@ -324,6 +368,41 @@ export async function ejecutar(ctx: Contexto, lead: Lead, nombre: string, entrad
         confirmacion: `${legible(new Date(hueco.inicio), zona)} con ${c.nombre}`,
         direccion_para_el_cliente: i.direccion,
       });
+    }
+    case "cambiar_visita": {
+      const v = await suVisita(ctx, lead, e.ref);
+      await ctx.refrescarCalendario?.(v.comercialId).catch(() => {});
+      // Su propia visita no cuenta como ocupada
+      const ocupados = (await ctx.repo.ocupados()).filter((o) => !(o.comercialId === v.comercialId && o.inicio === v.inicio && o.fin === v.fin));
+      const hueco = huecoValido(ctx.agencia.config, v.comercialId, ocupados, ctx.ahora(), e.inicio);
+      if (!hueco) throw new Error("Esa hora ya no está libre o no es válida. Vuelve a consultar ver_huecos_visita.");
+      const r = await ctx.repo.reprogramarVisita(v.id, new Date(hueco.inicio));
+      if (!r) throw new Error("La visita ya no está agendada.");
+      if ("error" in r) throw new Error(`${r.error}. Vuelve a consultar ver_huecos_visita.`);
+      const c = ctx.comerciales.find((x) => x.id === v.comercialId);
+      const i = buscarRef(ctx, v.ref);
+      await ctx.repo.crearAviso({
+        comercialId: v.comercialId,
+        leadId: lead.id,
+        tipo: "visita",
+        urgencia: "normal",
+        texto: `Visita cambiada por el cliente: ${lead.nombre ?? "contacto"} · ${v.ref} · ahora el ${legible(new Date(r.ahora.inicio), zona)} (antes el ${legible(new Date(v.inicio), zona)})`,
+      });
+      ctx.alNotificar?.("visita", { visita: r.ahora, cambio: true, antes: v.inicio, lead, inmueble: i });
+      return JSON.stringify({ ok: true, confirmacion: `${legible(new Date(r.ahora.inicio), zona)}${c ? ` con ${c.nombre}` : ""}`, direccion_para_el_cliente: i?.direccion });
+    }
+    case "cancelar_visita": {
+      const v = await suVisita(ctx, lead, e.ref);
+      await ctx.repo.cancelarVisita(v.id);
+      await ctx.repo.crearAviso({
+        comercialId: v.comercialId,
+        leadId: lead.id,
+        tipo: "visita",
+        urgencia: "normal",
+        texto: `Visita cancelada por el cliente: ${lead.nombre ?? "contacto"} · ${v.ref} · era el ${legible(new Date(v.inicio), zona)}. Motivo: ${e.motivo}`,
+      });
+      ctx.alNotificar?.("visita", { visita: { ...v, estado: "cancelada" }, cancelada: true, motivo: e.motivo, lead });
+      return JSON.stringify({ ok: true, resultado: "Visita cancelada y comercial avisado. Ofrécele otra fecha u otro piso si encaja, sin insistir." });
     }
     case "avisar_comercial": {
       const inm = lead.inmuebleRef ? buscarRef(ctx, lead.inmuebleRef) : undefined;

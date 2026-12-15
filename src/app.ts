@@ -68,7 +68,13 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
           console.warn(`[whatsapp] número ${m.phoneNumberId} sin agencia asignada`);
           continue;
         }
+        if (m.idMeta && !(await motor.primeraVez(`wa:${m.idMeta}`))) continue; // Meta lo ha reenviado
         await motor.recibirWhatsApp(ag.id, m);
+      }
+      for (const e of canales.estadosWhatsApp(payload)) {
+        if (e.estado !== "failed") continue;
+        const ag = await agencias.porNumeroWhatsApp(e.phoneNumberId);
+        if (ag) await motor.estadoWhatsApp(ag.id, e);
       }
     })().catch((e) => console.error("[whatsapp]", e));
   });
@@ -84,6 +90,8 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       if (!ag) return res.sendStatus(404);
       res.sendStatus(200); // Telegram reintenta si no respondemos rápido; el trabajo sigue en segundo plano
       const m = canales.mensajeTelegram(req.body);
+      const idUpdate = req.body?.update_id;
+      if (m && idUpdate != null && !(await motor.primeraVez(`tg:${ag.id}:${idUpdate}`))) return; // Telegram lo ha reenviado
       if (m) await motor.recibirTelegramEntrante(ag.id, m);
     })().catch((e) => {
       console.error("[telegram]", e);
@@ -1130,7 +1138,8 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     a(async (req, res) => {
       const v = await motor.repo(idAg(req)).cancelarVisita(String(req.params.id));
       if (!v) return res.sendStatus(404);
-      await motor.repo(idAg(req)).anadirMensaje(v.leadId, { de: "sistema", canal: "whatsapp", texto: `Visita a ${v.ref} cancelada desde el panel por ${req.usuario!.nombre}. Avisa al contacto si hace falta.` });
+      const canal = (await motor.repo(idAg(req)).lead(v.leadId))?.canal ?? "whatsapp";
+      await motor.repo(idAg(req)).anadirMensaje(v.leadId, { de: "sistema", canal, texto: `Visita a ${v.ref} cancelada desde el panel por ${req.usuario!.nombre}. Avisa al contacto si hace falta.` });
       res.json({ ok: true });
     }),
   );
@@ -1151,7 +1160,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       const cuando = legible(new Date(r.ahora.inicio), zona);
       await repo.anadirMensaje(r.ahora.leadId, {
         de: "sistema",
-        canal: "whatsapp",
+        canal: (await repo.lead(r.ahora.leadId))?.canal ?? "whatsapp",
         texto: `Visita a ${r.ahora.ref} cambiada al ${cuando} por ${req.usuario!.nombre}. Avisa al contacto si aún no lo sabe.`,
       });
       const lead = await repo.lead(r.ahora.leadId);

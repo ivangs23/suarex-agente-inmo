@@ -110,6 +110,10 @@ export interface MensajeVisible {
   plantilla?: string | null;
   /** Fotos que se enviaron con el mensaje */
   adjuntos?: { tipo: "foto"; id: string }[] | null;
+  /** Id del mensaje en WhatsApp (solo salientes), para cruzarlo con los avisos de entrega. */
+  idExterno?: string | null;
+  /** Motivo por el que WhatsApp no lo entregó. */
+  error?: string | null;
 }
 
 export interface Lead {

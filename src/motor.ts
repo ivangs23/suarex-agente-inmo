@@ -231,13 +231,17 @@ export class Motor {
   private async enviarFotos(ctx: Pick<Ctx, "agencia" | "repo" | "cred" | "tg">, lead: Lead, i: Inmueble, ids: string[]): Promise<Record<string, unknown>> {
     const urls = ids.map(urlFoto);
     const pie = `${i.titulo} (${i.ref})`;
+    let idExterno: string | undefined;
     if (lead.canal === "email") {
       return { enviadas: 0, enlaces: urls, instruccion: "Pon estos enlaces en tu respuesta, uno por línea." };
     }
     if (lead.canal === "whatsapp") {
       if (!lead.telefono) throw new Error("El contacto no tiene teléfono");
       if (this.fueraDeVentana(lead)) throw new Error("Han pasado más de 24 h desde su último WhatsApp: ahora no se pueden enviar fotos");
-      for (const [n, u] of urls.entries()) await canales.whatsappImagen(ctx.cred, lead.telefono, u, n === 0 ? pie : undefined);
+      for (const [n, u] of urls.entries()) {
+        const r = await canales.whatsappImagen(ctx.cred, lead.telefono, u, n === 0 ? pie : undefined);
+        idExterno ??= canales.idEnviado(r);
+      }
     } else {
       if (!lead.telegramChatId) throw new Error("El contacto no tiene chat de Telegram");
       await canales.telegramFotos(ctx.tg, lead.telegramChatId, urls, pie);
@@ -247,6 +251,7 @@ export class Motor {
       canal: lead.canal,
       texto: `${ids.length === 1 ? "1 foto" : `${ids.length} fotos`} de ${i.titulo} (${i.ref})`,
       adjuntos: ids.map((id) => ({ tipo: "foto" as const, id })),
+      idExterno,
     });
     return { enviadas: ids.length, resultado: "Fotos enviadas. Coméntalas en una frase, sin repetir enlaces." };
   }
@@ -310,9 +315,9 @@ export class Motor {
           throw new Error(`Han pasado más de 24 h desde su último WhatsApp. Para escribirle hace falta la plantilla «${PLANTILLA_NOVEDAD}» aprobada en Meta.`);
         }
         const parametros = this.parametrosNovedad(lead, i);
-        await canales.whatsappPlantilla(ctx.cred, lead.telefono!, PLANTILLA_NOVEDAD, parametros);
+        const r = await canales.whatsappPlantilla(ctx.cred, lead.telefono!, PLANTILLA_NOVEDAD, parametros);
         enviado = canales.rellenarPlantilla(ctx.agencia.config.whatsapp.plantillas[PLANTILLA_NOVEDAD], parametros);
-        await ctx.repo.anadirMensaje(lead.id, { de: "comercial", canal: "whatsapp", texto: enviado, plantilla: PLANTILLA_NOVEDAD });
+        await ctx.repo.anadirMensaje(lead.id, { de: "comercial", canal: "whatsapp", texto: enviado, plantilla: PLANTILLA_NOVEDAD, idExterno: canales.idEnviado(r) });
       } else {
         if (!texto) throw new Error("Escribe el mensaje");
         if (texto.length > 2000) throw new Error("El mensaje es demasiado largo");
@@ -384,9 +389,32 @@ export class Motor {
 
   // ---------- Entradas ----------
 
+  /** true la primera vez que llega esta clave (id de Meta o de Telegram); false si es un reintento repetido. */
+  async primeraVez(clave: string) {
+    const filas = await this.db.query("insert into entrantes_vistos (clave, en) values ($1, $2) on conflict (clave) do nothing returning clave", [clave, this.opciones.ahora()]);
+    return filas.length > 0;
+  }
+
+  /** WhatsApp avisa de cómo va un mensaje enviado. Si no se entregó, se marca en el chat y se avisa al comercial. */
+  async estadoWhatsApp(agenciaId: string, e: { idMeta: string; estado: string; error?: string }) {
+    if (e.estado !== "failed") return;
+    const repo = this.repo(agenciaId);
+    const motivo = e.error ?? "WhatsApp no ha dado el motivo";
+    const m = await repo.marcarNoEntregado(e.idMeta, motivo);
+    if (!m) return;
+    const lead = await repo.lead(m.leadId);
+    await repo.crearAviso({
+      comercialId: lead?.comercialId,
+      leadId: m.leadId,
+      tipo: "humano",
+      urgencia: "alta",
+      texto: `WhatsApp no ha entregado un mensaje a ${lead?.nombre ?? "un contacto"} (${motivo}). Contacta tú por otra vía.`,
+    });
+  }
+
   async recibirWhatsApp(agenciaId: string, e: { telefono: string; nombre?: string; texto: string }) {
     const repo = this.repo(agenciaId);
-    let lead = await repo.buscarLead({ telefono: e.telefono });
+    let lead = await repo.buscarLead({ telefono: e.telefono }, { incluirDescartados: true });
     if (!lead) lead = await repo.crearLead({ canal: "whatsapp", origen: "whatsapp", telefono: e.telefono, nombre: e.nombre });
     else if (lead.canal !== "whatsapp") lead = await repo.actualizarLead(lead.id, { canal: "whatsapp" });
     await repo.anadirMensaje(lead.id, { de: "lead", canal: "whatsapp", texto: e.texto });
@@ -474,7 +502,7 @@ export class Motor {
 
   async recibirTelegram(agenciaId: string, e: { chatId: string; nombre?: string; texto: string; telefono?: string }) {
     const repo = this.repo(agenciaId);
-    let lead = await repo.buscarLead({ telegramChatId: e.chatId });
+    let lead = await repo.buscarLead({ telegramChatId: e.chatId }, { incluirDescartados: true });
     if (!lead) lead = await repo.crearLead({ canal: "telegram", origen: "telegram", telegramChatId: e.chatId, nombre: e.nombre, telefono: e.telefono });
     else {
       const cambios: Partial<Lead> = {};
@@ -549,7 +577,7 @@ export class Motor {
 
   async recibirEmail(agenciaId: string, e: { de: string; nombre?: string; asunto: string; texto: string }) {
     const repo = this.repo(agenciaId);
-    let lead = await repo.buscarLead({ email: e.de });
+    let lead = await repo.buscarLead({ email: e.de }, { incluirDescartados: true });
     if (!lead) lead = await repo.crearLead({ canal: "email", origen: "email", email: e.de, nombre: e.nombre, asuntoEmail: e.asunto });
     else lead = await repo.actualizarLead(lead.id, { canal: "email", asuntoEmail: lead.asuntoEmail ?? e.asunto });
     await repo.anadirMensaje(lead.id, { de: "lead", canal: "email", texto: e.texto, asunto: e.asunto });
@@ -593,11 +621,27 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
 
   private async trasMensajeDelContacto(agenciaId: string, lead: Lead, texto: string) {
     const repo = this.repo(agenciaId);
-    if (lead.estado === "humano" || lead.estado === "descartado") {
-      if (lead.estado === "humano") {
-        await repo.crearAviso({ comercialId: lead.comercialId, leadId: lead.id, tipo: "humano", urgencia: "alta", texto: `Nuevo mensaje de ${lead.nombre ?? "un contacto"} (lo llevas tú): ${texto.slice(0, 200)}` });
-      }
+    if (lead.estado === "humano") {
+      await repo.crearAviso({ comercialId: lead.comercialId, leadId: lead.id, tipo: "humano", urgencia: "alta", texto: `Nuevo mensaje de ${lead.nombre ?? "un contacto"} (lo llevas tú): ${texto.slice(0, 200)}` });
       return;
+    }
+    if (lead.estado === "descartado") {
+      // Vuelve a escribir quien se dio de baja o se descartó: es él quien retoma el contacto,
+      // así que el asistente le contesta y el equipo se entera.
+      const deBaja = /no recibir más mensajes/i.test(lead.notas ?? "");
+      lead = await repo.actualizarLead(lead.id, { estado: "conversando", notas: deBaja ? null : lead.notas });
+      await repo.crearAviso({
+        comercialId: lead.comercialId,
+        leadId: lead.id,
+        tipo: "humano",
+        urgencia: "normal",
+        texto: `Vuelve a escribir ${lead.nombre ?? "un contacto"}, que estaba ${deBaja ? "dado de baja" : "descartado"}. El asistente le contesta: ${texto.slice(0, 200)}`,
+      });
+      await repo.anadirHistorial(
+        lead.id,
+        { role: "user", content: [{ type: "text", text: `[Evento interno: este contacto ${deBaja ? "pidió no recibir más mensajes" : "estaba descartado"} y ahora vuelve a escribir por su cuenta. Atiéndele con normalidad.]` }] },
+        { role: "assistant", content: [{ type: "text", text: "(Anotado.)" }] },
+      );
     }
     // El contacto ha vuelto a escribir: los seguimientos empiezan de cero
     if (lead.seguimientosEnviados) await repo.actualizarLead(lead.id, { seguimientosEnviados: 0 });
@@ -660,9 +704,9 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
     const lead = (await ctx.repo.lead(leadId))!;
     if (canal === "whatsapp") {
       if (!lead.telefono) throw new Error("El contacto no tiene teléfono");
-      await canales.whatsappTexto(ctx.cred, lead.telefono, texto);
+      const r = await canales.whatsappTexto(ctx.cred, lead.telefono, texto);
       if (ctx.cred) await this.arreglado(ctx.agencia.id, "whatsapp");
-      await ctx.repo.anadirMensaje(leadId, { de, canal, texto });
+      await ctx.repo.anadirMensaje(leadId, { de, canal, texto, idExterno: canales.idEnviado(r) });
     } else if (canal === "telegram") {
       if (!lead.telegramChatId) throw new Error("El contacto no tiene chat de Telegram");
       await canales.telegramTexto(ctx.tg, lead.telegramChatId, texto);
@@ -689,8 +733,8 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
     const inmueble = ctx.inmuebles.find((i) => i.ref === ref);
     const parametros = [lead.nombre?.split(" ")[0] ?? "", inmueble ? inmueble.titulo.replace(/^Alquiler: /, "el ") : "el inmueble", ...extra];
     const plantilla = ctx.agencia.config.whatsapp.plantillas[nombre] ?? "";
-    await canales.whatsappPlantilla(ctx.cred, lead.telefono!, nombre, parametros);
-    await ctx.repo.anadirMensaje(lead.id, { de: "agente", canal: "whatsapp", texto: canales.rellenarPlantilla(plantilla, parametros), plantilla: nombre });
+    const r = await canales.whatsappPlantilla(ctx.cred, lead.telefono!, nombre, parametros);
+    await ctx.repo.anadirMensaje(lead.id, { de: "agente", canal: "whatsapp", texto: canales.rellenarPlantilla(plantilla, parametros), plantilla: nombre, idExterno: canales.idEnviado(r) });
   }
 
   fueraDeVentana(lead: Lead) {
@@ -761,12 +805,14 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
 
   async seguimientosTodas() {
     await this.purgarAntiguos().catch((e) => console.error("[conservación]", e));
+    const semana = new Date(this.opciones.ahora().getTime() - 7 * 86_400_000);
+    await this.db.query("delete from entrantes_vistos where en < $1", [semana]).catch((e) => console.error("[entrantes]", (e as Error).message));
     for (const a of await this.agencias.listar()) {
       if (!a.activa) continue;
       await this.revisarBuzon(a.id).catch((e) => console.error(`[buzón ${a.slug}]`, (e as Error).message));
       await this.refrescarCalendarios(a).catch((e) => console.error(`[calendarios ${a.slug}]`, (e as Error).message));
-      await this.seguimientos(a.id);
-      await this.recordatorios(a.id);
+      await this.seguimientos(a.id).catch((e) => console.error(`[seguimientos ${a.slug}]`, (e as Error).message));
+      await this.recordatorios(a.id).catch((e) => console.error(`[recordatorios ${a.slug}]`, (e as Error).message));
       await this.resumenSiToca(a).catch((e) => console.error(`[resumen ${a.slug}]`, (e as Error).message));
     }
   }
@@ -838,7 +884,9 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
         });
         enviados.push(v.id);
       } catch (e) {
-        console.error(`[recordatorio ${ctx.agencia.slug}]`, (e as Error).message);
+        const motivo = (e as Error).message;
+        console.error(`[recordatorio ${ctx.agencia.slug}]`, motivo);
+        await this.envioFallido(ctx, lead, `No se ha podido enviar el recordatorio de la visita del ${cuando} a ${lead.nombre ?? "un contacto"} (${motivo}). Confírmale tú la visita.`, motivo);
       }
     }
     return enviados;
@@ -857,10 +905,27 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
       if (lead.mensajes.at(-1)?.de === "lead") continue;
       const espera = tiempos[lead.seguimientosEnviados] * 60_000 * entorno.escalaSeguimientos;
       if (!forzar && ahora - Date.parse(lead.ultimoMensajeAgenteEn) < espera) continue;
-      enviados.push(id);
-      await this.encolar(id, () => this.unSeguimiento(ctx, lead, tiempos));
+      try {
+        await this.encolar(id, () => this.unSeguimiento(ctx, lead, tiempos));
+        enviados.push(id);
+      } catch (e) {
+        // Un contacto que falla (p. ej. plantilla rechazada por Meta) no debe frenar a los demás
+        const motivo = (e as Error).message;
+        console.error(`[seguimiento ${ctx.agencia.slug}]`, motivo);
+        await this.envioFallido(ctx, lead, `No se ha podido enviar el seguimiento a ${lead.nombre ?? "un contacto"} (${motivo}). Escríbele tú.`, motivo);
+      }
     }
     return enviados;
+  }
+
+  /** Un envío automático no ha salido: aviso al comercial y una incidencia automática para SuarEx. */
+  private async envioFallido(ctx: Ctx, lead: Lead, texto: string, motivo: string) {
+    await ctx.repo
+      .crearAviso({ comercialId: lead.comercialId, leadId: lead.id, tipo: "humano", urgencia: "alta", texto })
+      .catch((e) => console.error("[avisos]", (e as Error).message));
+    if (/whatsapp/i.test(motivo)) {
+      await this.fallo(ctx.agencia.id, "whatsapp-envio", "WhatsApp rechaza mensajes automáticos", `Último error: ${motivo}. Revisa las plantillas aprobadas y el token en Meta.`);
+    }
   }
 
   private async unSeguimiento(ctx: Ctx, lead: Lead, tiempos: number[]) {

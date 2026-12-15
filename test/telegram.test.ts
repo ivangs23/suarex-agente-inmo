@@ -136,3 +136,19 @@ test("telegram: lectura de updates", () => {
   assert.equal(mensajeTelegram(update(1, { text: "/start R-102" }))!.texto, "Hola, me interesa el inmueble R-102");
   assert.match(mensajeTelegram(update(1, { voice: { file_id: "x" } }))!.texto, /tipo voice/);
 });
+
+test("telegram: un update reenviado por Telegram solo se procesa una vez", async (tc) => {
+  const t = await montar(tc, [[{ texto: "Hola Marta, ¿qué buscas?" }]]);
+  const llamadas = capturarTelegram(tc);
+  const { url, secreto } = await conectar(t, llamadas);
+  const u = update(777, { text: "Hola, busco piso" });
+  for (let i = 0; i < 2; i++) {
+    const r = await fetch(t.base + url.pathname, { method: "POST", headers: { "Content-Type": "application/json", "X-Telegram-Bot-Api-Secret-Token": secreto }, body: JSON.stringify(u) });
+    assert.equal(r.status, 200);
+    await new Promise((res) => setTimeout(res, 50));
+    await t.motor.esperar();
+  }
+  const [lead] = await t.repo.leads();
+  assert.equal(lead.mensajes.filter((m) => m.de === "lead").length, 1);
+  assert.equal(t.modelo.consumidos(), 1);
+});

@@ -270,7 +270,8 @@ function pintarChat(lead) {
     const cab = m.canal === "email" ? `<div class="meta">✉ ${esc(quien)}${m.asunto ? " · " + esc(m.asunto) : ""}</div>` : m.de === "comercial" ? `<div class="meta">Comercial</div>` : "";
     const pl = m.plantilla ? `<div class="plantilla">Plantilla de WhatsApp aprobada: ${esc(m.plantilla)}</div>` : "";
     const fotos = m.adjuntos?.length ? `<div class="adjuntos">${m.adjuntos.map((a) => `<a href="${urlFoto(a.id)}" target="_blank" rel="noopener"><img src="${urlFoto(a.id)}" alt="" loading="lazy" /></a>`).join("")}</div>` : "";
-    return `<div class="${clases}">${pl}${cab}${fotos}${formato(m.texto)}<span class="hora">${new Date(m.en).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}</span></div>`;
+    const fallo = m.error ? `<div class="no-entregado">⚠ No entregado: ${esc(m.error)}</div>` : "";
+    return `<div class="${clases}">${pl}${cab}${fotos}${formato(m.texto)}${fallo}<span class="hora">${new Date(m.en).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}</span></div>`;
   });
   const ult = lead.mensajes.at(-1);
   if (ult?.de === "lead" && !["humano", "descartado"].includes(lead.estado)) msgs.push(`<div class="escribiendo">${esc(estado.agencia.asistente)} está escribiendo…</div>`);
