@@ -711,7 +711,35 @@ const cargarIntegraciones = seguro(async () => {
     ? `<span class="ok">Conectado</span> · <a href="https://t.me/${esc(i.telegramBot)}" target="_blank" rel="noopener">t.me/${esc(i.telegramBot)}</a>`
     : `Sin conectar.`;
   $("#tg-desconectar").hidden = !i.telegramConectado;
+  const bz = i.buzon;
+  $("#buzon-estado").innerHTML = bz
+    ? `<span class="ok">Conectado</span> · <b>${esc(bz.usuario)}</b>` +
+      (bz.revisado ? ` · última revisión ${new Date(bz.revisado).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" })}` : "") +
+      (bz.error ? `<br><span class="error">Error: ${esc(bz.error)}</span>` : "")
+    : "Sin conectar.";
+  $("#buzon-revisar").hidden = !bz;
+  $("#buzon-desconectar").hidden = !bz;
 });
+$("#form-buzon").addEventListener("submit", seguro(async (e) => {
+  e.preventDefault();
+  const d = Object.fromEntries(new FormData(e.target));
+  d.puerto = Number(d.puerto || 993);
+  aviso("Comprobando el buzón…");
+  const r = await A("/buzon", "PUT", d);
+  e.target.elements.contrasena.value = "";
+  aviso(`Buzón conectado: ${r.usuario}`);
+  cargarIntegraciones();
+}));
+$("#buzon-revisar").addEventListener("click", seguro(async () => {
+  const r = await A("/buzon/revisar", "POST", {});
+  aviso(`Revisado: ${r.portal} de portales, ${r.cliente} de clientes, ${r.ignorado} sin contestar`);
+  cargarIntegraciones();
+}));
+$("#buzon-desconectar").addEventListener("click", seguro(async () => {
+  if (!confirm("¿Desconectar el buzón? La app dejará de leer los correos de la agencia.")) return;
+  await A("/buzon", "DELETE", {});
+  cargarIntegraciones();
+}));
 $("#form-tg-conectar").addEventListener("submit", seguro(async (e) => {
   e.preventDefault();
   const r = await A("/telegram", "PUT", Object.fromEntries(new FormData(e.target)));

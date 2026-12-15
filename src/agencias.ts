@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Db } from "./db/index.js";
 import type { Agencia, AgenciaConfig } from "./tipos.js";
+import type { CredencialesBuzon, PosicionBuzon } from "./buzon.js";
 import { cifrar, descifrar, tokenAleatorio } from "./cifrado.js";
 import { bus } from "./repo.js";
 
@@ -73,6 +74,7 @@ const filaAAgencia = (f: any): Agencia => ({
   tieneWhatsapp: Boolean(f.whatsapp_credenciales),
   telegramBot: f.telegram_bot ?? null,
   tieneTelegram: Boolean(f.telegram_credenciales),
+  buzon: f.buzon_credenciales ? { usuario: f.buzon_usuario, revisado: f.buzon_revisado ? new Date(f.buzon_revisado).toISOString() : null, error: f.buzon_error ?? null } : null,
   creadaEn: f.creada_en,
 });
 
@@ -155,6 +157,26 @@ export class Agencias {
       d?.secreto ?? null,
       d?.bot ?? null,
     ]);
+  }
+
+  async guardarBuzon(id: string, cred: CredencialesBuzon | null) {
+    await this.db.query(
+      "update agencias set buzon_credenciales = $2, buzon_usuario = $3, buzon_posicion = null, buzon_revisado = null, buzon_error = null where id = $1",
+      [id, cred ? cifrar(JSON.stringify(cred)) : null, cred?.usuario ?? null],
+    );
+  }
+
+  async buzon(id: string): Promise<{ cred: CredencialesBuzon; posicion: PosicionBuzon | null } | null> {
+    const [f] = await this.db.query("select buzon_credenciales, buzon_posicion from agencias where id = $1", [id]);
+    if (!f?.buzon_credenciales) return null;
+    return { cred: JSON.parse(descifrar(f.buzon_credenciales)), posicion: f.buzon_posicion ?? null };
+  }
+
+  async anotarBuzon(id: string, d: { posicion?: PosicionBuzon; revisado: Date; error: string | null }) {
+    await this.db.query(
+      "update agencias set buzon_posicion = coalesce($2::jsonb, buzon_posicion), buzon_revisado = $3, buzon_error = $4 where id = $1 and buzon_credenciales is not null",
+      [id, d.posicion ? JSON.stringify(d.posicion) : null, d.revisado, d.error],
+    );
   }
 
   async credencialesTelegram(id: string): Promise<{ token: string; secreto: string } | null> {

@@ -57,6 +57,8 @@ export interface Agencia {
   /** Usuario del bot de Telegram conectado (sin @), o null. */
   telegramBot: string | null;
   tieneTelegram: boolean;
+  /** Buzón leído por IMAP: email, última revisión y último error. */
+  buzon: { usuario: string; revisado: string | null; error: string | null } | null;
   creadaEn: string;
 }
 

@@ -163,3 +163,10 @@ create table if not exists operaciones (
   creada_en timestamptz not null default now()
 );
 create index if not exists operaciones_agencia_fecha on operaciones(agencia_id, fecha);
+
+-- Buzón de la agencia por IMAP (credenciales cifradas; la posición evita leer dos veces)
+alter table agencias add column if not exists buzon_credenciales text;
+alter table agencias add column if not exists buzon_usuario text;
+alter table agencias add column if not exists buzon_posicion jsonb;
+alter table agencias add column if not exists buzon_revisado timestamptz;
+alter table agencias add column if not exists buzon_error text;
