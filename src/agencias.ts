@@ -67,6 +67,8 @@ const filaAAgencia = (f: any): Agencia => ({
   emailToken: f.email_token,
   whatsappPhoneNumberId: f.whatsapp_phone_number_id,
   tieneWhatsapp: Boolean(f.whatsapp_credenciales),
+  telegramBot: f.telegram_bot ?? null,
+  tieneTelegram: Boolean(f.telegram_credenciales),
   creadaEn: f.creada_en,
 });
 
@@ -130,6 +132,26 @@ export class Agencias {
     const [f] = await this.db.query("select whatsapp_phone_number_id, whatsapp_credenciales from agencias where id = $1", [id]);
     if (!f?.whatsapp_credenciales || !f.whatsapp_phone_number_id) return null;
     return { phoneNumberId: f.whatsapp_phone_number_id, ...JSON.parse(descifrar(f.whatsapp_credenciales)) };
+  }
+
+  async porSecretoTelegram(secreto: string) {
+    const [f] = await this.db.query("select * from agencias where telegram_secreto = $1 and activa", [secreto]);
+    return f ? filaAAgencia(f) : undefined;
+  }
+
+  async guardarTelegram(id: string, d: { token: string; secreto: string; bot: string } | null) {
+    await this.db.query("update agencias set telegram_credenciales = $2, telegram_secreto = $3, telegram_bot = $4 where id = $1", [
+      id,
+      d ? cifrar(JSON.stringify({ token: d.token })) : null,
+      d?.secreto ?? null,
+      d?.bot ?? null,
+    ]);
+  }
+
+  async credencialesTelegram(id: string): Promise<{ token: string; secreto: string } | null> {
+    const [f] = await this.db.query("select telegram_credenciales, telegram_secreto from agencias where id = $1", [id]);
+    if (!f?.telegram_credenciales) return null;
+    return { secreto: f.telegram_secreto, ...JSON.parse(descifrar(f.telegram_credenciales)) };
   }
 
   async regenerarEmailToken(id: string) {

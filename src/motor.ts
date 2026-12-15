@@ -11,6 +11,8 @@ import { diaYHora } from "./tiempo.js";
 
 const VENTANA_WHATSAPP_MS = 24 * 3_600_000;
 
+type Ctx = Contexto & { cred: canales.CredWhatsApp | null; tg: string | null };
+
 /**
  * Orquesta todas las agencias: entrada de mensajes, cola por contacto, envíos
  * por canal, seguimientos y paso a persona. Cada operación carga el contexto
@@ -82,17 +84,23 @@ export class Motor {
     });
   }
 
-  private async contexto(agenciaId: string): Promise<Contexto & { cred: canales.CredWhatsApp | null }> {
+  private async contexto(agenciaId: string): Promise<Ctx> {
     const agencia = await this.agencias.porId(agenciaId);
     if (!agencia) throw new Error(`Agencia ${agenciaId} no existe`);
     const repo = this.repo(agenciaId);
-    const [comerciales, inmuebles, cred] = await Promise.all([repo.comerciales(), repo.inmuebles(), this.agencias.credencialesWhatsApp(agenciaId)]);
+    const [comerciales, inmuebles, cred, tg] = await Promise.all([
+      repo.comerciales(),
+      repo.inmuebles(),
+      this.agencias.credencialesWhatsApp(agenciaId),
+      this.agencias.credencialesTelegram(agenciaId),
+    ]);
     return {
       agencia,
       comerciales,
       inmuebles,
       repo,
       cred,
+      tg: tg?.token ?? null,
       ahora: this.opciones.ahora,
       alNotificar: (evento, datos) => canales.notificarCrm(agencia.config.crmWebhookUrl, evento, datos),
     };
@@ -128,6 +136,24 @@ export class Motor {
     else if (lead.canal !== "whatsapp") lead = await repo.actualizarLead(lead.id, { canal: "whatsapp" });
     await repo.anadirMensaje(lead.id, { de: "lead", canal: "whatsapp", texto: e.texto });
     if (/^\s*(baja|stop)\s*$/i.test(e.texto)) {
+      return repo.actualizarLead(lead.id, { estado: "descartado", notas: "Pidió no recibir más mensajes" });
+    }
+    await this.trasMensajeDelContacto(agenciaId, lead, e.texto);
+    return lead;
+  }
+
+  async recibirTelegram(agenciaId: string, e: { chatId: string; nombre?: string; texto: string; telefono?: string }) {
+    const repo = this.repo(agenciaId);
+    let lead = await repo.buscarLead({ telegramChatId: e.chatId });
+    if (!lead) lead = await repo.crearLead({ canal: "telegram", origen: "telegram", telegramChatId: e.chatId, nombre: e.nombre, telefono: e.telefono });
+    else {
+      const cambios: Partial<Lead> = {};
+      if (lead.canal !== "telegram") cambios.canal = "telegram";
+      if (e.telefono && !lead.telefono) cambios.telefono = e.telefono;
+      if (Object.keys(cambios).length) lead = await repo.actualizarLead(lead.id, cambios);
+    }
+    await repo.anadirMensaje(lead.id, { de: "lead", canal: "telegram", texto: e.texto });
+    if (/^\s*(baja|stop|\/stop)\s*$/i.test(e.texto)) {
       return repo.actualizarLead(lead.id, { estado: "descartado", notas: "Pidió no recibir más mensajes" });
     }
     await this.trasMensajeDelContacto(agenciaId, lead, e.texto);
@@ -215,7 +241,7 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
     });
   }
 
-  private async turnoYEnviar(ctx: Contexto & { cred: canales.CredWhatsApp | null }, leadId: string, texto: string, canal: Canal) {
+  private async turnoYEnviar(ctx: Ctx, leadId: string, texto: string, canal: Canal) {
     const repo = ctx.repo;
     const comercialId = async () => (await repo.lead(leadId))?.comercialId;
     try {
@@ -236,11 +262,15 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
 
   // ---------- Salidas ----------
 
-  private async enviar(ctx: Contexto & { cred: canales.CredWhatsApp | null }, leadId: string, texto: string, canal: Canal, de: "agente" | "comercial" = "agente") {
+  private async enviar(ctx: Ctx, leadId: string, texto: string, canal: Canal, de: "agente" | "comercial" = "agente") {
     const lead = (await ctx.repo.lead(leadId))!;
     if (canal === "whatsapp") {
       if (!lead.telefono) throw new Error("El contacto no tiene teléfono");
       await canales.whatsappTexto(ctx.cred, lead.telefono, texto);
+      await ctx.repo.anadirMensaje(leadId, { de, canal, texto });
+    } else if (canal === "telegram") {
+      if (!lead.telegramChatId) throw new Error("El contacto no tiene chat de Telegram");
+      await canales.telegramTexto(ctx.tg, lead.telegramChatId, texto);
       await ctx.repo.anadirMensaje(leadId, { de, canal, texto });
     } else {
       if (!lead.email) throw new Error("El contacto no tiene email");
@@ -259,7 +289,7 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
     canales.notificarCrm(ctx.agencia.config.crmWebhookUrl, "mensaje_enviado", { leadId, canal, texto, de });
   }
 
-  private async enviarPlantilla(ctx: Contexto & { cred: canales.CredWhatsApp | null }, lead: Lead, nombre: string, extra: string[] = [], ref = lead.inmuebleRef) {
+  private async enviarPlantilla(ctx: Ctx, lead: Lead, nombre: string, extra: string[] = [], ref = lead.inmuebleRef) {
     const inmueble = ctx.inmuebles.find((i) => i.ref === ref);
     const parametros = [lead.nombre?.split(" ")[0] ?? "", inmueble ? inmueble.titulo.replace(/^Alquiler: /, "el ") : "el inmueble", ...extra];
     const plantilla = ctx.agencia.config.whatsapp.plantillas[nombre] ?? "";
@@ -348,6 +378,7 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
       ].filter(Boolean).join(" ");
       try {
         await this.encolar(lead.id, async () => {
+          if (lead.canal === "telegram" && lead.telegramChatId) return this.enviar(ctx, lead.id, texto, "telegram");
           if (lead.telefono && (lead.canal === "whatsapp" || !lead.email)) {
             if (!this.fueraDeVentana(lead)) return this.enviar(ctx, lead.id, texto, "whatsapp");
             if (ctx.agencia.config.whatsapp.plantillas[conf.plantilla]) return this.enviarPlantilla(ctx, lead, conf.plantilla, [cuando], v.ref);
@@ -381,7 +412,7 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
     return enviados;
   }
 
-  private async unSeguimiento(ctx: Contexto & { cred: canales.CredWhatsApp | null }, lead: Lead, tiempos: number[]) {
+  private async unSeguimiento(ctx: Ctx, lead: Lead, tiempos: number[]) {
     const n = lead.seguimientosEnviados + 1;
     await ctx.repo.actualizarLead(lead.id, { seguimientosEnviados: n });
     if (lead.canal === "whatsapp" && this.fueraDeVentana(lead)) {
