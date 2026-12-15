@@ -57,9 +57,10 @@ async function api(ruta, metodo = "GET", cuerpo) {
     throw new Error("Sesión caducada");
   }
   if (!r.ok) {
-    let msg = `Error ${r.status}`;
-    try { msg = (await r.json()).error ?? msg; } catch {}
-    throw new Error(msg);
+    let cuerpoError = {};
+    try { cuerpoError = (await r.json()) ?? {}; } catch {}
+    // El resto del cuerpo (p. ej. leadId de un contacto que ya existe) viaja con el error
+    throw Object.assign(new Error(cuerpoError.error ?? `Error ${r.status}`), cuerpoError, { status: r.status });
   }
   const texto = await r.text();
   return texto ? JSON.parse(texto) : null;
@@ -69,6 +70,18 @@ const seguro = (fn) => async (...args) => {
   try { return await fn(...args); } catch (e) { aviso(e.message, true); }
 };
 const esAdmin = () => yo.usuario.rol !== "comercial";
+
+// «Solo mis contactos»: lo puede usar quien tiene ficha de comercial. Se recuerda por usuario;
+// a los comerciales les sale marcado de entrada.
+const claveSoloMios = () => `soloMios:${yo.usuario.id}`;
+const puedeFiltrarMios = () => Boolean(yo?.usuario.comercialId);
+function soloMios() {
+  if (!puedeFiltrarMios()) return false;
+  const g = localStorage.getItem(claveSoloMios());
+  return g === null ? yo.usuario.rol === "comercial" : g === "1";
+}
+const leadsVisibles = () => (soloMios() ? estado.leads.filter((l) => l.comercialId === yo.usuario.comercialId) : estado.leads);
+const esCualificado = (l) => Boolean(l.temperatura) || ["cualificado", "visita_agendada"].includes(l.estado);
 
 // ---------- Arranque ----------
 
@@ -202,18 +215,13 @@ $("#pestanas").addEventListener("click", (e) => {
 const nombreComercial = (id) => estado.comerciales.find((c) => c.id === id)?.nombre ?? "";
 
 function pintar() {
-  const { agencia, leads, visitas, avisos, metricas, modo } = estado;
+  const { agencia, visitas, avisos, modo } = estado;
+  const leads = leadsVisibles();
   $("#titulo").innerHTML = `${esc(agencia.nombre)}<small>Asistente «${esc(agencia.asistente)}»${agencia.modoDemo ? " · modo demo" : ""}</small>`;
   $("#acciones-demo").hidden = !agencia.modoDemo;
   $("#btn-reset").hidden = !esAdmin();
-  const t = metricas.respuestaMediaSegundos;
-  $("#metricas").innerHTML = [
-    [metricas.leads, "contactos"],
-    [t === null ? "–" : t < 120 ? `${t} s` : `${Math.round(t / 60)} min`, "1ª respuesta media"],
-    [metricas.cualificados, "cualificados"],
-    [metricas.calientes, "calientes"],
-    [metricas.visitas, "visitas"],
-  ].map(([v, l]) => `<div class="metrica"><b>${v}</b><span>${l}</span></div>`).join("");
+  $("#solo-mios-fila").hidden = !puedeFiltrarMios();
+  $("#solo-mios").checked = soloMios();
 
   const nombreCanal = { whatsapp: "WhatsApp", telegram: "Telegram", email: "Email" };
   $("#leads").innerHTML = leads.length ? leads.map((l) => {
@@ -224,9 +232,12 @@ function pintar() {
       <div class="fila" style="margin-top:4px"><span class="chip ${l.estado}">${nombreEstado[l.estado]}</span>${l.temperatura ? `<span class="chip ${l.temperatura}">${l.temperatura}</span>` : ""}<span class="chip">${esc(l.origen)}</span>${l.notasEquipo ? `<span class="notas-n" title="Notas del equipo">✎ ${l.notasEquipo}</span>` : ""}</div>
       ${l.crm && l.estado !== "descartado" ? `<div class="ct-nota" title="${NIVEL[l.crm.nivel]}">${barra(l)}<em>${l.crm.puntos} %</em></div>` : ""}
     </div>`;
-  }).join("") : `<div class="vacio">Sin contactos todavía.${agencia.modoDemo ? "<br>Pulsa «Llega un lead de portal»." : "<br>Aparecerán aquí en cuanto escriba alguien."}</div>`;
+  }).join("") : soloMios() && estado.leads.length
+    ? `<div class="vacio">No tienes contactos asignados.<br>Desmarca «Solo mis contactos» para ver los de toda la agencia.</div>`
+    : `<div class="vacio">Sin contactos todavía.${agencia.modoDemo ? "<br>Pulsa «Simular» → «Llega un lead de portal»." : "<br>Aparecerán aquí en cuanto escriba alguien, o apunta uno con «+ Nuevo»."}</div>`;
 
-  const lead = leads.find((l) => l.id === actual);
+  // El contacto abierto se sigue viendo aunque no sea tuyo (p. ej. desde un aviso)
+  const lead = estado.leads.find((l) => l.id === actual);
   pintarChat(lead);
   pintarFicha(lead);
 
@@ -247,6 +258,48 @@ function pintar() {
   $("#modo").innerHTML = `Modelo: ${esc(modo.modelo)} · WhatsApp: ${modo.whatsappReal ? "conectado" : "simulado"} · Telegram: ${modo.telegramBot ? "@" + esc(modo.telegramBot) : "sin conectar"} · Email saliente: ${modo.emailReal ? "real" : "simulado"}`;
 }
 
+/** Texto de la plantilla tal como lo recibirá el cliente. */
+function rellenarPlantillaVista(texto, lead) {
+  const i = estado.inmuebles.find((x) => x.ref === lead?.inmuebleRef);
+  const piso = i ? i.titulo.replace(/^Alquiler: /, "el ") : "el inmueble";
+  return texto.replace(/\{\{1\}\}/g, (lead?.nombre ?? "").split(" ")[0]).replace(/\{\{2\}\}/g, piso);
+}
+function opcionesPlantilla(vacia) {
+  const ps = estado.agencia.plantillas ?? [];
+  return (vacia ? `<option value="">${esc(vacia)}</option>` : "") + ps.map((p) => `<option value="${esc(p.nombre)}">${esc(p.nombre.replace(/_/g, " "))}</option>`).join("");
+}
+function pintarComposerPlantilla(lead, visible) {
+  const caja = $("#composer-plantilla");
+  caja.hidden = !visible;
+  if (!visible) return;
+  const ps = estado.agencia.plantillas ?? [];
+  const nunca = !lead.mensajes.some((m) => m.de === "lead" && m.canal === "whatsapp");
+  $("#plantilla-motivo").textContent = ps.length
+    ? `${nunca ? "Este contacto aún no te ha escrito por WhatsApp" : "Han pasado más de 24 h desde su último WhatsApp"}: Meta solo deja escribirle con una plantilla aprobada. Cuando conteste, podrás escribir lo que quieras.`
+    : "Han pasado más de 24 h desde su último WhatsApp y no hay plantillas aprobadas que se puedan enviar a mano. Añádelas en Configuración o llámale.";
+  const sel = $("#sel-plantilla");
+  if (sel.dataset.lead !== lead.id || sel.options.length !== ps.length) {
+    const previa = sel.value;
+    sel.innerHTML = opcionesPlantilla();
+    if (ps.some((p) => p.nombre === previa)) sel.value = previa;
+    else if (ps.some((p) => p.nombre === "seguimiento_visita")) sel.value = "seguimiento_visita";
+    sel.dataset.lead = lead.id;
+  }
+  sel.hidden = $("#enviar-plantilla").hidden = !ps.length;
+  const p = ps.find((x) => x.nombre === sel.value);
+  $("#vista-plantilla").textContent = p ? `Le llegará: «${rellenarPlantillaVista(p.texto, lead)}»` : "";
+}
+function pintarRapidas() {
+  const rs = estado.agencia.respuestasRapidas ?? [];
+  const sel = $("#sel-rapida");
+  sel.hidden = !rs.length;
+  const clave = JSON.stringify(rs.map((r) => r.titulo));
+  if (sel.dataset.clave !== clave) {
+    sel.innerHTML = `<option value="">Respuestas rápidas…</option>` + rs.map((r, i) => `<option value="${i}">${esc(r.titulo)}</option>`).join("");
+    sel.dataset.clave = clave;
+  }
+}
+
 function pintarChat(lead) {
   if (!lead) {
     $("#chat-nombre").textContent = "Elige un contacto";
@@ -254,6 +307,8 @@ function pintarChat(lead) {
     $("#chat-acciones").innerHTML = "";
     $("#mensajes").innerHTML = "";
     $("#composer").hidden = true;
+    $("#composer-plantilla").hidden = true;
+    $("#composer-ayudas").hidden = true;
     return;
   }
   const demo = estado.agencia.modoDemo;
@@ -281,7 +336,12 @@ function pintarChat(lead) {
 
   // Con la conversación en manos de una persona se responde como agencia.
   // En modo demo, si la lleva el asistente, se escribe como si fuera el cliente.
-  $("#composer").hidden = !humano && !demo;
+  // Pasadas 24 h desde su último WhatsApp (o si aún no ha escrito), Meta solo deja enviar plantillas
+  const soloPlantilla = humano && lead.fueraDeVentana;
+  $("#composer").hidden = soloPlantilla || (!humano && !demo);
+  $("#composer-ayudas").hidden = !humano || soloPlantilla;
+  pintarComposerPlantilla(lead, soloPlantilla);
+  pintarRapidas();
   $("#canal").hidden = humano;
   $("#texto").placeholder = humano ? "Responde como agencia…" : "Escribe como el cliente (simulación)…";
   if (!humano) $("#canal").value = lead.canal;
@@ -506,6 +566,111 @@ const enviar = seguro(async () => {
   else await A("/sim/email", "POST", { de: lead.email, nombre: lead.nombre, asunto: "Re: " + (lead.asuntoEmail ?? "Consulta"), texto });
 });
 $("#enviar").addEventListener("click", enviar);
+
+$("#sel-plantilla").addEventListener("change", () => pintarComposerPlantilla(estado.leads.find((l) => l.id === actual), true));
+$("#enviar-plantilla").addEventListener("click", seguro(async (e) => {
+  const nombre = $("#sel-plantilla").value;
+  if (!nombre || !actual) return;
+  e.target.disabled = true;
+  try {
+    await A(`/leads/${actual}/plantilla`, "POST", { nombre });
+    aviso("Plantilla enviada");
+  } finally {
+    e.target.disabled = false;
+  }
+}));
+$("#sel-rapida").addEventListener("change", (e) => {
+  const r = (estado.agencia.respuestasRapidas ?? [])[Number(e.target.value)];
+  e.target.value = "";
+  if (!r) return;
+  const t = $("#texto");
+  const lead = estado.leads.find((l) => l.id === actual);
+  const texto = r.texto.replace(/\{nombre\}/gi, (lead?.nombre ?? "").split(" ")[0]);
+  t.value = t.value.trim() ? `${t.value.trimEnd()}\n${texto}` : texto;
+  t.focus();
+  ajustarTexto();
+});
+$("#btn-sugerir").addEventListener("click", seguro(async (e) => {
+  if (!actual) return;
+  const b = e.currentTarget;
+  const t = $("#texto");
+  if (t.value.trim() && !confirm("¿Sustituir lo que has escrito por la respuesta sugerida?")) return;
+  b.classList.add("cargando");
+  const antes = b.textContent;
+  b.textContent = "Redactando…";
+  try {
+    const { texto } = await A(`/leads/${actual}/sugerir`, "POST", {});
+    t.value = texto;
+    t.focus();
+    ajustarTexto();
+  } finally {
+    b.classList.remove("cargando");
+    b.textContent = antes;
+  }
+}));
+// La caja crece con el texto (las sugerencias y respuestas rápidas pueden ser largas)
+function ajustarTexto() {
+  const t = $("#texto");
+  t.style.height = "42px";
+  if (t.value.includes("\n") || t.scrollHeight > 46) t.style.height = Math.min(t.scrollHeight + 2, 200) + "px";
+}
+$("#texto").addEventListener("input", ajustarTexto);
+
+$("#solo-mios").addEventListener("change", (e) => {
+  localStorage.setItem(claveSoloMios(), e.target.checked ? "1" : "0");
+  pintar();
+  if (vista === "crm") pintarCrm();
+});
+
+// Contacto apuntado a mano
+$("#btn-nuevo-lead").addEventListener("click", () => {
+  const f = $("#form-nuevo-lead");
+  f.reset();
+  $("#nuevo-lead-ref").innerHTML = `<option value="">(ninguno en concreto)</option>` + estado.inmuebles.map((i) => `<option value="${esc(i.ref)}">${esc(i.ref)} · ${esc(i.titulo)}</option>`).join("");
+  const mio = yo.usuario.comercialId;
+  $("#nuevo-lead-comercial").innerHTML = `<option value="">${mio ? "Yo" : "(sin asignar)"}</option>` + estado.comerciales.filter((c) => c.activo !== false && c.id !== mio).map((c) => `<option value="${c.id}">${esc(c.nombre)}</option>`).join("");
+  $("#nuevo-lead-plantilla").innerHTML = opcionesPlantilla("No, solo apuntarlo");
+  $("#nuevo-lead-vista").textContent = "";
+  $("#dlg-nuevo-lead").showModal();
+});
+$("#form-nuevo-lead").addEventListener("input", () => {
+  const f = $("#form-nuevo-lead").elements;
+  const p = (estado.agencia.plantillas ?? []).find((x) => x.nombre === f.plantilla.value);
+  $("#nuevo-lead-vista").textContent = p
+    ? (f.telefono.value.trim() ? `Le llegará: «${rellenarPlantillaVista(p.texto, { nombre: f.nombre.value.trim(), inmuebleRef: f.inmuebleRef.value })}»` : "Para escribirle por WhatsApp pon su teléfono.")
+    : "";
+});
+$("#dlg-nuevo-lead").addEventListener("close", seguro(async () => {
+  if ($("#dlg-nuevo-lead").returnValue !== "ok") return;
+  const datos = Object.fromEntries(new FormData($("#form-nuevo-lead")));
+  try {
+    const r = await A("/leads", "POST", datos);
+    if (r.aviso) aviso(r.aviso, true);
+    else aviso(datos.plantilla ? "Contacto guardado y WhatsApp enviado" : "Contacto guardado");
+    await cargar();
+    mostrarVista("conversaciones");
+    abrirLead(r.leadId);
+  } catch (err) {
+    // Si ya existe, se abre su ficha en lugar de duplicarlo
+    const existente = /Ya existe/.test(err.message) && err.leadId;
+    if (!existente) {
+      aviso(err.message, true);
+      $("#dlg-nuevo-lead").showModal();
+      return;
+    }
+    aviso(err.message);
+    mostrarVista("conversaciones");
+    abrirLead(err.leadId);
+  }
+}));
+
+// Menú «Simular» (modo demo): se cierra al elegir una opción o al pulsar fuera
+$("#acciones-demo").addEventListener("click", (e) => {
+  if (e.target.closest(".menu-simular-lista button")) $("#acciones-demo").open = false;
+});
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("#acciones-demo")) $("#acciones-demo").open = false;
+});
 $("#texto").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); enviar(); }
 });
@@ -961,6 +1126,7 @@ const cargarConfig = seguro(async () => {
   f["whatsapp.plantillaPrimerContacto"].value = c.whatsapp.plantillaPrimerContacto;
   f["whatsapp.primerContactoTrasLeadDePortal"].checked = c.whatsapp.primerContactoTrasLeadDePortal;
   f.plantillas.value = Object.entries(c.whatsapp.plantillas).map(([k, v]) => `${k}: ${v}`).join("\n");
+  f.respuestasRapidas.value = (c.respuestasRapidas ?? []).map((r) => `${r.titulo}\n${r.texto}`).join("\n\n");
   $("#estado-config").textContent = "";
 });
 
@@ -1004,6 +1170,10 @@ $("#form-config").addEventListener("submit", async (e) => {
       plantillas: Object.fromEntries(lineas(f.plantillas.value).map(parDe)),
     },
     crmWebhookUrl: v("crmWebhookUrl"),
+    respuestasRapidas: f.respuestasRapidas.value.split(/\n\s*\n/).map((b) => b.trim()).filter(Boolean).map((b) => {
+      const [titulo, ...resto] = b.split("\n");
+      return { titulo: titulo.trim().slice(0, 60), texto: (resto.join("\n").trim() || titulo.trim()).slice(0, 2000) };
+    }),
     legal: { titular: v("legal.titular"), nif: v("legal.nif"), direccion: v("legal.direccion"), email: v("legal.email") },
     conservacionMeses: Number(v("conservacionMeses") || 12),
     resumen: { activo: f["resumen.activo"].checked, hora: Number(v("resumen.hora") || 0), para: v("resumen.para") },
@@ -1255,7 +1425,9 @@ function filtrarCrm(leads) {
 
 function pintarCrm() {
   if (!estado) return;
-  const { leads, visitas, metricas } = estado;
+  const { metricas } = estado;
+  const leads = leadsVisibles();
+  const visitas = soloMios() ? estado.visitas.filter((v) => v.comercialId === yo.usuario.comercialId) : estado.visitas;
   const ahora = Date.now();
   const activos = leads.filter((l) => l.crm && l.estado !== "descartado");
   const teNecesitan = activos.filter((l) => l.estado === "humano");
@@ -1286,7 +1458,7 @@ function pintarCrm() {
   $(".crm-hoy").classList.toggle("alerta", esperando.length > 0);
 
   // Cifras clave
-  const cualificados = metricas.cualificados;
+  const cualificados = leads.filter(esCualificado).length;
   const respondidos = leads.reduce((s, l) => s + l.mensajes.filter((m) => m.de === "agente").length, 0);
   $("#crm-kpis").innerHTML = [
     [leads.length, "contactos", `${nuevosHoy.length} hoy`],

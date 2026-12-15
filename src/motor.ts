@@ -729,12 +729,12 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
     canales.notificarCrm(ctx.agencia.config.crmWebhookUrl, "mensaje_enviado", { leadId, canal, texto, de });
   }
 
-  private async enviarPlantilla(ctx: Ctx, lead: Lead, nombre: string, extra: string[] = [], ref = lead.inmuebleRef) {
+  private async enviarPlantilla(ctx: Ctx, lead: Lead, nombre: string, extra: string[] = [], ref = lead.inmuebleRef, de: "agente" | "comercial" = "agente") {
     const inmueble = ctx.inmuebles.find((i) => i.ref === ref);
     const parametros = [lead.nombre?.split(" ")[0] ?? "", inmueble ? inmueble.titulo.replace(/^Alquiler: /, "el ") : "el inmueble", ...extra];
     const plantilla = ctx.agencia.config.whatsapp.plantillas[nombre] ?? "";
     const r = await canales.whatsappPlantilla(ctx.cred, lead.telefono!, nombre, parametros);
-    await ctx.repo.anadirMensaje(lead.id, { de: "agente", canal: "whatsapp", texto: canales.rellenarPlantilla(plantilla, parametros), plantilla: nombre, idExterno: canales.idEnviado(r) });
+    await ctx.repo.anadirMensaje(lead.id, { de, canal: "whatsapp", texto: canales.rellenarPlantilla(plantilla, parametros), plantilla: nombre, idExterno: canales.idEnviado(r) });
   }
 
   fueraDeVentana(lead: Lead) {
@@ -758,6 +758,36 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
         leadId,
         { role: "user", content: [{ type: "text", text: `[Evento interno: ${quien}, de la agencia, ha escrito al contacto: «${texto}»]` }] },
         { role: "assistant", content: [{ type: "text", text: "(Anotado. Sigo en pausa mientras lo lleva la agencia.)" }] },
+      );
+    });
+  }
+
+  /** Borrador de respuesta para que el comercial lo revise antes de enviarlo. No envía nada. */
+  async sugerirRespuesta(agenciaId: string, leadId: string, quien: string) {
+    const ctx = await this.contexto(agenciaId);
+    const lead = await ctx.repo.lead(leadId);
+    if (!lead) throw new Error("No existe el contacto");
+    return new Agente(ctx, this.llamar).sugerir(lead, quien);
+  }
+
+  /**
+   * El equipo escribe por WhatsApp con una plantilla aprobada (lo único que Meta deja pasadas 24 h
+   * desde el último mensaje del cliente, o para escribir primero a quien no ha escrito nunca).
+   */
+  async enviarPlantillaComercial(agenciaId: string, leadId: string, nombre: string, quien: string) {
+    const ctx = await this.contexto(agenciaId);
+    const lead = await ctx.repo.lead(leadId);
+    if (!lead) throw new Error("No existe el contacto");
+    if (!lead.telefono) throw new Error("El contacto no tiene teléfono");
+    if (lead.estado === "descartado" && /no recibir más mensajes/i.test(lead.notas ?? "")) throw new Error("Este contacto pidió no recibir más mensajes");
+    if (!plantillasParaEquipo(ctx.agencia.config).some((p) => p.nombre === nombre)) throw new Error(`La plantilla «${nombre}» no está entre las aprobadas que se pueden enviar a mano`);
+    await this.encolar(leadId, async () => {
+      await this.enviarPlantilla(ctx, lead, nombre, [], lead.inmuebleRef, "comercial");
+      if (lead.canal !== "whatsapp") await ctx.repo.actualizarLead(leadId, { canal: "whatsapp" });
+      await ctx.repo.anadirHistorial(
+        leadId,
+        { role: "user", content: [{ type: "text", text: `[Evento interno: ${quien}, de la agencia, ha escrito al contacto por WhatsApp con la plantilla «${nombre}».]` }] },
+        { role: "assistant", content: [{ type: "text", text: "(Anotado.)" }] },
       );
     });
   }
@@ -949,3 +979,13 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
 }
 
 export type { Agencia };
+
+/**
+ * Plantillas que el equipo puede enviar a mano: las que solo usan {{1}} (nombre) y {{2}} (piso).
+ * Las de recordatorio o novedad llevan datos que pone la app en su momento.
+ */
+export function plantillasParaEquipo(config: Agencia["config"]) {
+  return Object.entries(config.whatsapp.plantillas)
+    .filter(([, texto]) => Math.max(0, ...[...texto.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1]))) <= 2)
+    .map(([nombre, texto]) => ({ nombre, texto }));
+}

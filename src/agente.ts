@@ -3,7 +3,7 @@ import type { Contexto } from "./herramientas.js";
 import { definiciones, ejecutar } from "./herramientas.js";
 import { promptSistema } from "./prompt.js";
 import { entorno } from "./config.js";
-import type { Canal } from "./tipos.js";
+import type { Canal, Lead } from "./tipos.js";
 
 type Beta = Anthropic.Beta.Messages.BetaMessage;
 type Params = Anthropic.Beta.Messages.MessageCreateParamsNonStreaming;
@@ -39,6 +39,48 @@ export class Agente {
     const zona = this.ctx.agencia.config.horarioVisitas.zonaHoraria;
     const ahora = new Intl.DateTimeFormat("es-ES", { timeZone: zona, dateStyle: "full", timeStyle: "short" }).format(this.ctx.ahora());
     return `[Canal: ${canal} · ${ahora} (${zona})]`;
+  }
+
+  /**
+   * Redacta (sin enviar ni tocar el historial) la próxima respuesta para que una persona del
+   * equipo la revise. No usa herramientas: trabaja con la conversación visible y la ficha.
+   */
+  async sugerir(lead: Lead, quien: string): Promise<string> {
+    const nombres = { lead: lead.nombre ?? "Cliente", agente: "Asistente", comercial: "Agencia", sistema: "Nota interna" };
+    const conversacion = lead.mensajes
+      .slice(-30)
+      .map((m) => `${nombres[m.de]} (${m.canal}): ${m.texto}`)
+      .join("\n");
+    const ficha = [
+      lead.inmuebleRef ? `Piso de interés: ${lead.inmuebleRef}` : "",
+      ...Object.entries(lead.cualificacion ?? {}).map(([k, v]) => `${k}: ${v}`),
+    ].filter(Boolean).join("\n");
+    const canal = lead.canal === "email" ? "email" : lead.canal === "telegram" ? "Telegram" : "WhatsApp";
+    const peticion = `${this.cabecera(lead.canal)}
+[Petición interna del equipo, no del cliente: ${quien}, de la agencia, lleva esta conversación y quiere un borrador de su próxima respuesta al cliente por ${canal}. Escríbelo en primera persona como ${quien} (una persona de la agencia, no el asistente automático), breve y en el tono de la agencia. Usa solo datos de la cartera y de esta conversación; si falta un dato, déjalo entre [corchetes] para que lo complete. Devuelve solo el texto del mensaje, sin comillas ni explicaciones.]
+
+Ficha del contacto:
+${ficha || "(sin datos)"}
+
+Conversación hasta ahora:
+${conversacion || "(sin mensajes)"}`;
+    const resp = await this.llamar({
+      model: entorno.modelo,
+      max_tokens: 4000,
+      system: [{ type: "text", text: this.sistema, cache_control: { type: "ephemeral" } }],
+      messages: [{ role: "user", content: [{ type: "text", text: peticion }] }],
+      output_config: { effort: "low" },
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+    });
+    if (resp.stop_reason === "refusal") throw new Error("El asistente no ha querido redactar esta respuesta. Escríbela tú.");
+    const texto = resp.content
+      .filter((b): b is Anthropic.Beta.Messages.BetaTextBlock => b.type === "text")
+      .map((b) => b.text)
+      .join("\n")
+      .trim();
+    if (!texto) throw new Error("El asistente no ha devuelto ningún borrador. Prueba otra vez.");
+    return texto;
   }
 
   /**
