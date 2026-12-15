@@ -25,6 +25,7 @@ const COLUMNAS_LEAD: Record<string, string> = {
   notas: "notas",
   comercialId: "comercial_id",
   asuntoEmail: "asunto_email",
+  telegramChatId: "telegram_chat_id",
   seguimientosEnviados: "seguimientos_enviados",
   primeraRespuestaEn: "primera_respuesta_en",
   ultimoMensajeLeadEn: "ultimo_mensaje_lead_en",
@@ -37,6 +38,7 @@ function filaALead(f: any, mensajes: MensajeVisible[] = []): Lead {
     nombre: f.nombre,
     telefono: f.telefono,
     email: f.email,
+    telegramChatId: f.telegram_chat_id,
     canal: f.canal,
     origen: f.origen,
     inmuebleRef: f.inmueble_ref,
@@ -152,7 +154,14 @@ export class Repo {
     return f?.historial ?? [];
   }
 
-  async buscarLead(por: { telefono?: string | null; email?: string | null }): Promise<Lead | undefined> {
+  async buscarLead(por: { telefono?: string | null; email?: string | null; telegramChatId?: string | null }): Promise<Lead | undefined> {
+    if (por.telegramChatId) {
+      const [t] = await this.db.query(
+        "select id from leads where agencia_id = $1 and telegram_chat_id = $2 and estado <> 'descartado' order by creado_en desc limit 1",
+        [this.agenciaId, por.telegramChatId],
+      );
+      if (t) return this.lead(t.id);
+    }
     const tel = por.telefono ? normalizarTelefono(por.telefono) : null;
     const email = por.email?.toLowerCase() ?? null;
     if (!tel && !email) return undefined;
@@ -168,9 +177,9 @@ export class Repo {
   async crearLead(d: Partial<Lead> & Pick<Lead, "canal" | "origen">): Promise<Lead> {
     const id = randomUUID();
     await this.db.query(
-      `insert into leads (id, agencia_id, nombre, telefono, telefono_norm, email, canal, origen, inmueble_ref, comercial_id, asunto_email, creado_en)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-      [id, this.agenciaId, d.nombre ?? null, d.telefono ?? null, d.telefono ? normalizarTelefono(d.telefono) : null, d.email ?? null, d.canal, d.origen, d.inmuebleRef ?? null, d.comercialId ?? null, d.asuntoEmail ?? null, this.ahora()],
+      `insert into leads (id, agencia_id, nombre, telefono, telefono_norm, email, canal, origen, inmueble_ref, comercial_id, asunto_email, creado_en, telegram_chat_id)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+      [id, this.agenciaId, d.nombre ?? null, d.telefono ?? null, d.telefono ? normalizarTelefono(d.telefono) : null, d.email ?? null, d.canal, d.origen, d.inmuebleRef ?? null, d.comercialId ?? null, d.asuntoEmail ?? null, this.ahora(), d.telegramChatId ?? null],
     );
     this.avisar("lead");
     return (await this.lead(id))!;

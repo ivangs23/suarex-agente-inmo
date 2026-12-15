@@ -122,3 +122,11 @@ create unique index if not exists comerciales_calendario on comerciales(calendar
 
 -- Recordatorio al cliente antes de la visita (se envía una sola vez)
 alter table visitas add column if not exists recordatorio_en timestamptz;
+
+-- Telegram: cada agencia conecta su propio bot (token cifrado) y recibe en /webhooks/telegram/<secreto>
+alter table agencias add column if not exists telegram_credenciales text;
+alter table agencias add column if not exists telegram_secreto text;
+alter table agencias add column if not exists telegram_bot text;
+create unique index if not exists agencias_telegram_secreto on agencias(telegram_secreto);
+alter table leads add column if not exists telegram_chat_id text;
+create index if not exists leads_telegram on leads(agencia_id, telegram_chat_id);

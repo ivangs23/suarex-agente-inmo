@@ -136,3 +136,82 @@ export async function notificarCrm(url: string | undefined, evento: string, dato
 export function rellenarPlantilla(texto: string, parametros: string[]) {
   return texto.replace(/\{\{(\d+)\}\}/g, (_, n) => parametros[Number(n) - 1] ?? "");
 }
+
+// ---------- Telegram (Bot API) ----------
+
+/** Cada agencia conecta su propio bot, creado con @BotFather. */
+async function telegramApi(token: string, metodo: string, cuerpo?: unknown): Promise<any> {
+  const r = await fetch(`https://api.telegram.org/bot${token}/${metodo}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(cuerpo ?? {}),
+  });
+  const j: any = await r.json().catch(() => ({}));
+  if (!r.ok || !j.ok) {
+    const e = new Error(`Telegram ${metodo}: ${j.description ?? `HTTP ${r.status}`}`) as Error & { codigo?: number };
+    e.codigo = j.error_code ?? r.status;
+    throw e;
+  }
+  return j.result;
+}
+
+/** Comprueba el token con getMe. Devuelve el usuario del bot (sin @). */
+export async function comprobarTelegram(token: string): Promise<{ bot: string; nombre: string }> {
+  try {
+    const yo = await telegramApi(token, "getMe");
+    return { bot: yo.username, nombre: yo.first_name ?? "" };
+  } catch (e) {
+    const codigo = (e as { codigo?: number }).codigo;
+    throw new Error(codigo === 401 || codigo === 404 ? "Telegram no reconoce ese token. Cópialo entero desde @BotFather." : (e as Error).message);
+  }
+}
+
+/** Apunta el bot a nuestra URL. Telegram manda el secreto en la cabecera X-Telegram-Bot-Api-Secret-Token. */
+export async function configurarWebhookTelegram(token: string, url: string, secreto: string) {
+  await telegramApi(token, "setWebhook", { url, secret_token: secreto, allowed_updates: ["message"], drop_pending_updates: true });
+}
+
+export async function quitarWebhookTelegram(token: string) {
+  await telegramApi(token, "deleteWebhook", {});
+}
+
+/**
+ * Envía texto. El asistente escribe *negrita* al estilo WhatsApp, que en el Markdown de Telegram
+ * también es negrita; si Telegram no puede interpretar el formato, se reenvía como texto plano.
+ */
+export async function telegramTexto(token: string | null, chatId: string, texto: string) {
+  if (!token) return { simulado: true };
+  try {
+    return await telegramApi(token, "sendMessage", { chat_id: chatId, text: texto, parse_mode: "Markdown", link_preview_options: { is_disabled: true } });
+  } catch (e) {
+    if ((e as { codigo?: number }).codigo !== 400) throw e;
+    return telegramApi(token, "sendMessage", { chat_id: chatId, text: texto, link_preview_options: { is_disabled: true } });
+  }
+}
+
+export interface MensajeEntranteTG {
+  chatId: string;
+  nombre?: string;
+  texto: string;
+  /** Si el contacto comparte su número con el botón de Telegram. */
+  telefono?: string;
+}
+
+/** Extrae el mensaje de un update de Telegram. Solo chats privados: el bot no atiende grupos. */
+export function mensajeTelegram(update: any): MensajeEntranteTG | null {
+  const m = update?.message;
+  if (!m?.chat || m.chat.type !== "private") return null;
+  const nombre = [m.from?.first_name, m.from?.last_name].filter(Boolean).join(" ") || undefined;
+  const base = { chatId: String(m.chat.id), nombre };
+  if (m.contact?.phone_number) {
+    return { ...base, telefono: String(m.contact.phone_number), texto: `[El contacto ha compartido su teléfono: ${m.contact.phone_number}]` };
+  }
+  if (typeof m.text === "string") {
+    // /start es lo primero que manda Telegram al abrir el bot (a veces con un parámetro, p. ej. la referencia de un piso)
+    const inicio = m.text.match(/^\/start(?:\s+(\S+))?/);
+    if (inicio) return { ...base, texto: inicio[1] ? `Hola, me interesa el inmueble ${inicio[1]}` : "Hola" };
+    return { ...base, texto: m.text };
+  }
+  const tipo = ["photo", "voice", "audio", "video", "document", "sticker", "location"].find((k) => k in m) ?? "desconocido";
+  return { ...base, texto: `[El contacto ha enviado un mensaje de tipo ${tipo} que no se puede leer automáticamente]` };
+}

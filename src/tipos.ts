@@ -39,6 +39,9 @@ export interface Agencia {
   emailToken: string;
   whatsappPhoneNumberId: string | null;
   tieneWhatsapp: boolean;
+  /** Usuario del bot de Telegram conectado (sin @), o null. */
+  telegramBot: string | null;
+  tieneTelegram: boolean;
   creadaEn: string;
 }
 
@@ -71,7 +74,7 @@ export interface Inmueble {
   comercial: string;
 }
 
-export type Canal = "whatsapp" | "email";
+export type Canal = "whatsapp" | "email" | "telegram";
 export type EstadoLead = "nuevo" | "conversando" | "cualificado" | "visita_agendada" | "humano" | "descartado";
 
 export interface MensajeVisible {
@@ -89,6 +92,7 @@ export interface Lead {
   nombre?: string | null;
   telefono?: string | null;
   email?: string | null;
+  telegramChatId?: string | null;
   canal: Canal;
   origen: string;
   inmuebleRef?: string | null;

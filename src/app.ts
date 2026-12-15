@@ -12,6 +12,7 @@ import { emailDePortalDeEjemplo, esEmailDePortal, leerEmailPortal } from "./port
 import { esquemaComercial, esquemaConfig, esquemaInmueble } from "./validacion.js";
 import { normalizarEmailEntrante } from "./emailEntrante.js";
 import { calendarioIcs } from "./ical.js";
+import { tokenAleatorio } from "./cifrado.js";
 import { filaAComercial } from "./repo.js";
 import { filasAInmuebles, inmueblesACsv } from "./importar.js";
 import type { Lead, Rol } from "./tipos.js";
@@ -61,6 +62,22 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
   });
 
   app.use(express.json({ limit: "3mb" }));
+
+  // Telegram: cada bot apunta a su URL secreta y Telegram repite el secreto en una cabecera
+  app.post("/webhooks/telegram/:secreto", (req, res) => {
+    const secreto = String(req.params.secreto);
+    if (req.header("x-telegram-bot-api-secret-token") !== secreto) return res.sendStatus(401);
+    (async () => {
+      const ag = await agencias.porSecretoTelegram(secreto);
+      if (!ag) return res.sendStatus(404);
+      res.sendStatus(200); // Telegram reintenta si no respondemos rápido; el trabajo sigue en segundo plano
+      const m = canales.mensajeTelegram(req.body);
+      if (m) await motor.recibirTelegram(ag.id, m);
+    })().catch((e) => {
+      console.error("[telegram]", e);
+      if (!res.headersSent) res.sendStatus(500);
+    });
+  });
 
   // Email entrante: cada agencia tiene su URL secreta (o su dirección <token>@dominio en el proveedor)
   app.post(
@@ -244,7 +261,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
         inmuebles,
         comerciales,
         metricas: metricas(leads, visitas.length),
-        modo: { whatsappReal: agencia.tieneWhatsapp, emailReal: entorno.email.activo, modelo: entorno.modelo },
+        modo: { whatsappReal: agencia.tieneWhatsapp, telegramBot: agencia.telegramBot, emailReal: entorno.email.activo, modelo: entorno.modelo },
       });
     }),
   );
@@ -290,6 +307,17 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       const { telefono, nombre, texto } = req.body ?? {};
       if (!telefono || !texto) return res.status(400).json({ error: "Faltan teléfono o texto" });
       const lead = await motor.recibirWhatsApp(idAg(req), { telefono, nombre, texto });
+      res.json({ leadId: lead.id });
+    }),
+  );
+  ag.post(
+    "/sim/telegram",
+    lectura,
+    demo,
+    a(async (req, res) => {
+      const { chatId, nombre, texto } = req.body ?? {};
+      if (!chatId || !texto) return res.status(400).json({ error: "Faltan chat o texto" });
+      const lead = await motor.recibirTelegram(idAg(req), { chatId: String(chatId), nombre, texto });
       res.json({ leadId: lead.id });
     }),
   );
@@ -344,6 +372,8 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
           whatsappWebhook: `${entorno.urlBase}/webhooks/whatsapp`,
           whatsappPhoneNumberId: x.whatsappPhoneNumberId,
           whatsappConectado: x.tieneWhatsapp,
+          telegramConectado: x.tieneTelegram,
+          telegramBot: x.telegramBot,
         },
       });
     }),
@@ -383,6 +413,36 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     admin,
     a(async (req, res) => {
       await agencias.guardarWhatsApp(idAg(req), null);
+      res.json({ ok: true });
+    }),
+  );
+  ag.put(
+    "/telegram",
+    admin,
+    a(async (req, res) => {
+      const token = String(req.body?.token ?? "").trim();
+      if (!/^\d+:[\w-]{20,}$/.test(token)) return res.status(400).json({ error: "Eso no parece un token de bot. Cópialo entero desde @BotFather (números, dos puntos y letras)." });
+      if (!entorno.urlBase.startsWith("https://")) return res.status(400).json({ error: "Telegram solo envía mensajes a direcciones https. Configura URL_BASE con https." });
+      let bot;
+      try {
+        bot = await canales.comprobarTelegram(token);
+        const anterior = await agencias.credencialesTelegram(idAg(req));
+        const secreto = anterior?.token === token ? anterior.secreto : tokenAleatorio(24);
+        await canales.configurarWebhookTelegram(token, `${entorno.urlBase}/webhooks/telegram/${secreto}`, secreto);
+        await agencias.guardarTelegram(idAg(req), { token, secreto, bot: bot.bot });
+      } catch (e) {
+        return res.status(400).json({ error: (e as Error).message });
+      }
+      res.json({ ok: true, bot: bot.bot, nombre: bot.nombre, enlace: `https://t.me/${bot.bot}` });
+    }),
+  );
+  ag.delete(
+    "/telegram",
+    admin,
+    a(async (req, res) => {
+      const cred = await agencias.credencialesTelegram(idAg(req));
+      if (cred) await canales.quitarWebhookTelegram(cred.token).catch((e) => console.warn("[telegram] deleteWebhook:", (e as Error).message));
+      await agencias.guardarTelegram(idAg(req), null);
       res.json({ ok: true });
     }),
   );

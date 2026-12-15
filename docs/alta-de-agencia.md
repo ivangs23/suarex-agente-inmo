@@ -18,10 +18,20 @@ Lista para cada cliente, de la firma al primer lead atendido. Lo que hace SuarEx
 
 ## 3. Email (portales y buzón de contacto)
 
-1. **(SuarEx)** En la pestaña *WhatsApp y email* está la URL secreta de entrada de la agencia (y su dirección, si hay `EMAIL_DOMINIO_ENTRANTE`).
+1. **(SuarEx)** En la pestaña *Canales* está la URL secreta de entrada de la agencia (y su dirección, si hay `EMAIL_DOMINIO_ENTRANTE`).
 2. **(SuarEx)** En el proveedor de email entrante, una ruta que haga `POST` a esa URL. Se entienden directamente Postmark Inbound (JSON), CloudMailin (JSON normalizado) y Mailgun Routes (formulario), además del formato propio `{from, fromName, subject, text}`. Las citas del hilo anterior se quitan solas y las respuestas automáticas (vacaciones, rebotes) no se contestan.
 3. **(agencia)** En su correo, una regla que reenvíe a esa dirección los avisos de lead de cada portal (Idealista, Fotocasa, Habitaclia, pisos.com) y, si quiere, el buzón de contacto de la web.
 4. **(SuarEx)** Con los primeros 2 o 3 emails reales de cada portal, comprobar que se leen bien el nombre, el email, el teléfono y la referencia. Si no, ajustar `src/portal.ts`.
+
+## 3b. Telegram (opcional, sin trámites)
+
+Sirve para probar el asistente con clientes reales sin esperar a Meta, o como canal extra.
+
+1. **(agencia o SuarEx)** En Telegram, abrir @BotFather, mandar `/newbot`, elegir nombre (p. ej. «Inmobiliaria Brisa») y usuario (debe acabar en `bot`). BotFather devuelve un token.
+2. **(SuarEx)** Pestaña *Canales* > *Telegram*: pegar el token y *Conectar bot*. La app comprueba el token y registra el webhook sola (hace falta `URL_BASE` con https).
+3. Compartir el enlace `t.me/<usuario_del_bot>` en la web, la ficha de Google o los anuncios. Con `t.me/<bot>?start=<REF>` el asistente sabe por qué piso pregunta.
+
+Diferencias con WhatsApp: no hay ventana de 24 h ni plantillas, y el contacto no comparte su teléfono salvo que lo pida el asistente. «BAJA» o `/stop` lo dan de baja.
 
 ## 4. WhatsApp Business (Cloud API)
 
