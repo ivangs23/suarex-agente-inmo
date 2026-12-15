@@ -139,7 +139,19 @@ export interface Visita {
   inicio: string;
   fin: string;
   estado: "agendada" | "cancelada";
+  /** Lo marca el comercial cuando ya ha pasado: hecha o el cliente no vino. */
+  resultado?: "hecha" | "no_vino" | null;
   creadaEn: string;
+}
+
+/** Nota del equipo en la ficha de un contacto. */
+export interface NotaLead {
+  id: string;
+  leadId: string;
+  autorId: string | null;
+  autor: string;
+  texto: string;
+  en: string;
 }
 
 export interface Operacion {

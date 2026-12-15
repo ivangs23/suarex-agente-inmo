@@ -208,6 +208,56 @@ export class Usuarios {
     return f ? filaAUsuario(f) : undefined;
   }
 
+  /**
+   * Enlace de un solo uso para poner contraseña. Devuelve el token (va en el enlace del email);
+   * en la base de datos solo se guarda su hash. Un enlace nuevo anula los anteriores.
+   */
+  async crearEnlaceContrasena(usuarioId: string, motivo: "recuperar" | "invitacion", horas: number, ahora = new Date()): Promise<string> {
+    const token = crypto.randomBytes(32).toString("base64url");
+    await this.db.query("delete from enlaces_contrasena where usuario_id = $1 or expira < $2", [usuarioId, ahora.toISOString()]);
+    await this.db.query("insert into enlaces_contrasena (id, usuario_id, motivo, expira) values ($1, $2, $3, $4)", [
+      hashToken(token),
+      usuarioId,
+      motivo,
+      new Date(ahora.getTime() + horas * 3_600_000).toISOString(),
+    ]);
+    return token;
+  }
+
+  /** Usuario de un email que puede entrar (agencia activa), para mandarle el enlace. */
+  async paraRecuperar(email: string): Promise<(Usuario & { agenciaNombre: string | null }) | undefined> {
+    const [f] = await this.db.query(
+      `select ${COLUMNAS}, a.nombre as agencia_nombre from usuarios u left join agencias a on a.id = u.agencia_id
+       where u.email = lower($1) and (u.agencia_id is null or a.activa)`,
+      [email.trim()],
+    );
+    return f ? { ...filaAUsuario(f), agenciaNombre: f.agencia_nombre ?? null } : undefined;
+  }
+
+  /** Datos del enlace sin gastarlo (para enseñar a quién es). */
+  async verEnlaceContrasena(token: string, ahora = new Date()) {
+    const [f] = await this.db.query(
+      `select e.motivo, u.email, u.nombre from enlaces_contrasena e join usuarios u on u.id = e.usuario_id where e.id = $1 and e.expira > $2`,
+      [hashToken(token), ahora.toISOString()],
+    );
+    return f ? { motivo: f.motivo as "recuperar" | "invitacion", email: f.email as string, nombre: f.nombre as string } : undefined;
+  }
+
+  /**
+   * Pone la contraseña con un enlace válido, lo gasta, cierra las sesiones abiertas y
+   * abre una nueva. Devuelve el token de sesión o null si el enlace no vale.
+   */
+  async usarEnlaceContrasena(token: string, contrasena: string, ahora = new Date()): Promise<string | null> {
+    if (contrasena.length < 10) throw new Error("La contraseña debe tener al menos 10 caracteres");
+    const [f] = await this.db.query("delete from enlaces_contrasena where id = $1 and expira > $2 returning usuario_id", [hashToken(token), ahora.toISOString()]);
+    if (!f) return null;
+    await this.cambiarContrasena(f.usuario_id, contrasena);
+    await this.db.query("delete from enlaces_contrasena where usuario_id = $1", [f.usuario_id]);
+    const sesion = crypto.randomBytes(32).toString("base64url");
+    await this.db.query("insert into sesiones (id, usuario_id, expira) values ($1, $2, $3)", [hashToken(sesion), f.usuario_id, new Date(Date.now() + DURACION_SESION_MS).toISOString()]);
+    return sesion;
+  }
+
   async cerrarSesion(token: string) {
     await this.db.query("delete from sesiones where id = $1", [hashToken(token)]);
   }

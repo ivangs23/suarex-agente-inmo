@@ -9,7 +9,7 @@ import { llamadaReal, type LlamadaModelo } from "./agente.js";
 import { bus } from "./repo.js";
 import * as canales from "./canales.js";
 import { emailDePortalDeEjemplo, esEmailDePortal, leerEmailPortal } from "./portal.js";
-import { esquemaComercial, esquemaConfig, esquemaInmueble } from "./validacion.js";
+import { esquemaComercial, esquemaConfig, esquemaEdicionLead, esquemaInmueble } from "./validacion.js";
 import { normalizarEmailEntrante } from "./emailEntrante.js";
 import { calendarioIcs } from "./ical.js";
 import { tokenAleatorio } from "./cifrado.js";
@@ -17,7 +17,7 @@ import { paginaPrivacidad } from "./legal.js";
 import { filaAComercial } from "./repo.js";
 import { filasAInmuebles, inmueblesACsv } from "./importar.js";
 import { esquemaOperacion, informeACsv, informeMensual } from "./informe.js";
-import { fechaLocal } from "./tiempo.js";
+import { fechaLocal, legible } from "./tiempo.js";
 import { esquemaIncidencia, esquemaRespuesta } from "./incidencias.js";
 import { imapReal, servidorPorDefecto, type ClienteBuzon } from "./buzon.js";
 import { descargarReal, franjasOcupadas, normalizarUrlCalendario, type DescargarIcs } from "./calendarioExterno.js";
@@ -168,6 +168,64 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       if (t) await usuarios.cerrarSesion(t);
       ponerCookieSesion(res, null);
       res.json({ ok: true });
+    }),
+  );
+
+  // ---------- Recuperar la contraseña (y poner la primera, al ser invitado) ----------
+
+  const correo = opciones.correo ?? canales.enviarEmail;
+  const pedidosRecuperar = new Map<string, { n: number; desde: number }>();
+  app.post(
+    "/api/auth/recuperar",
+    a(async (req, res) => {
+      const ip = req.ip ?? "?";
+      const ahora = reloj().getTime();
+      const p = pedidosRecuperar.get(ip);
+      const vigente = p && ahora - p.desde < 15 * 60_000;
+      if (vigente && p.n >= 5) return res.status(429).json({ error: "Demasiados intentos. Prueba en unos minutos." });
+      pedidosRecuperar.set(ip, vigente ? { n: p.n + 1, desde: p.desde } : { n: 1, desde: ahora });
+      const email = String(req.body?.email ?? "").trim();
+      // Siempre la misma respuesta: no se revela si el email tiene cuenta
+      const u = email ? await usuarios.paraRecuperar(email) : undefined;
+      if (u) {
+        const token = await usuarios.crearEnlaceContrasena(u.id, "recuperar", 1, reloj());
+        await correo({
+          para: u.email,
+          asunto: "Pon una contraseña nueva",
+          nombreRemitente: entorno.suarex.nombreComercial,
+          texto: [
+            `Hola, ${u.nombre}:`,
+            "",
+            "Alguien (seguramente tú) ha pedido cambiar la contraseña del panel. Para ponerla nueva, abre este enlace:",
+            "",
+            `${entorno.urlBase}/contrasena#${token}`,
+            "",
+            "Caduca en 1 hora y solo sirve una vez. Si no lo has pedido tú, no hagas nada: tu contraseña sigue igual.",
+          ].join("\n"),
+        }).catch((e: Error) => console.error("[recuperar] No se pudo enviar el email:", e.message));
+      }
+      res.json({ ok: true });
+    }),
+  );
+  app.post(
+    "/api/auth/enlace",
+    a(async (req, res) => {
+      const d = await usuarios.verEnlaceContrasena(String(req.body?.token ?? ""), reloj());
+      if (!d) return res.status(404).json({ error: "El enlace ha caducado o ya se usó. Pide otro desde la pantalla de entrada." });
+      res.json(d);
+    }),
+  );
+  app.post(
+    "/api/auth/contrasena-nueva",
+    a(async (req, res) => {
+      try {
+        const sesionNueva = await usuarios.usarEnlaceContrasena(String(req.body?.token ?? ""), String(req.body?.contrasena ?? ""), reloj());
+        if (!sesionNueva) return res.status(400).json({ error: "El enlace ha caducado o ya se usó. Pide otro desde la pantalla de entrada." });
+        ponerCookieSesion(res, sesionNueva);
+        res.json({ ok: true });
+      } catch (e) {
+        res.status(400).json({ error: (e as Error).message });
+      }
     }),
   );
 
@@ -370,11 +428,12 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       const agencia = await agencias.porId(idAg(req));
       if (!agencia) return res.sendStatus(404);
       const repo = motor.repo(agencia.id);
-      const [leads, visitas, avisos, inmuebles, comerciales] = await Promise.all([repo.leads(), repo.visitas(), repo.avisos(), repo.inmuebles(), repo.comerciales()]);
+      const [leads, visitas, avisos, inmuebles, comerciales, notas] = await Promise.all([repo.leads(), repo.visitas(), repo.avisos(), repo.inmuebles(), repo.comerciales(), repo.cuentaNotas()]);
       res.json({
-        agencia: { id: agencia.id, slug: agencia.slug, nombre: agencia.nombre, asistente: agencia.config.asistente.nombre, zonaHoraria: agencia.config.horarioVisitas.zonaHoraria, modoDemo: agencia.modoDemo },
+        agencia: { id: agencia.id, slug: agencia.slug, nombre: agencia.nombre, asistente: agencia.config.asistente.nombre, zonaHoraria: agencia.config.horarioVisitas.zonaHoraria, modoDemo: agencia.modoDemo, preguntas: agencia.config.cualificacion ?? [] },
         leads: leads.map((l) => ({
           ...sinHistorial(l),
+          notasEquipo: notas.get(l.id) ?? 0,
           crm: fichaCrm(l, visitas, agencia.config.cualificacion ?? [], new Date(), agencia.config.horarioVisitas.zonaHoraria),
         })),
         visitas,
@@ -437,6 +496,69 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
   );
   ag.post("/leads/:leadId/devolver", lectura, a(async (req, res) => res.json(await motor.devolverAlAgente(idAg(req), String(req.params.leadId)))));
   ag.post("/leads/:leadId/pasar-a-persona", lectura, a(async (req, res) => res.json(await motor.pasarAPersona(idAg(req), String(req.params.leadId)))));
+
+  // Ficha editable: el equipo corrige datos, temperatura, etapa, comercial o piso a mano
+  ag.patch(
+    "/leads/:leadId",
+    lectura,
+    a(async (req, res) => {
+      const r = esquemaEdicionLead.safeParse(req.body ?? {});
+      if (!r.success) return res.status(400).json({ error: r.error.issues.map((i) => `${i.path.join(".") || "datos"}: ${i.message}`).join("; ") });
+      const repo = motor.repo(idAg(req));
+      const lead = await repo.lead(String(req.params.leadId));
+      if (!lead) return res.sendStatus(404);
+      const d = r.data;
+      if (d.comercialId && !(await repo.comerciales()).some((c) => c.id === d.comercialId)) return res.status(400).json({ error: "Ese comercial no es de esta agencia" });
+      if (d.inmuebleRef && !(await repo.inmuebles()).some((i) => i.ref === d.inmuebleRef)) return res.status(400).json({ error: `No existe el inmueble ${d.inmuebleRef}` });
+      if (d.estado && d.estado !== lead.estado) {
+        const ahora = reloj().getTime();
+        const pendiente = (await repo.visitas()).some((v) => v.leadId === lead.id && Date.parse(v.fin) > ahora);
+        if (pendiente) return res.status(400).json({ error: "Tiene una visita pendiente: cámbiala o cancélala antes de moverle de etapa" });
+      }
+      const cambios: Partial<Lead> = { ...d, cualificacion: undefined };
+      if (d.cualificacion) {
+        const nueva = { ...lead.cualificacion };
+        for (const [k, v] of Object.entries(d.cualificacion)) {
+          if (v) nueva[k] = v;
+          else delete nueva[k];
+        }
+        cambios.cualificacion = nueva;
+      }
+      const actualizado = await repo.actualizarLead(lead.id, cambios);
+      res.json(actualizado);
+    }),
+  );
+
+  // Notas del equipo en la ficha (no las ve el cliente ni el asistente)
+  ag.get(
+    "/leads/:leadId/notas",
+    lectura,
+    a(async (req, res) => res.json(await motor.repo(idAg(req)).notas(String(req.params.leadId)))),
+  );
+  ag.post(
+    "/leads/:leadId/notas",
+    lectura,
+    a(async (req, res) => {
+      const texto = String(req.body?.texto ?? "").trim();
+      if (!texto) return res.status(400).json({ error: "Escribe la nota" });
+      if (texto.length > 2000) return res.status(400).json({ error: "La nota es demasiado larga (máximo 2.000 caracteres)" });
+      const u = req.usuario!;
+      const nota = await motor.repo(idAg(req)).crearNota(String(req.params.leadId), { autorId: u.id, autor: u.nombre, texto });
+      if (!nota) return res.sendStatus(404);
+      res.json(nota);
+    }),
+  );
+  ag.delete(
+    "/leads/:leadId/notas/:notaId",
+    lectura,
+    a(async (req, res) => {
+      const u = req.usuario!;
+      // Cada uno borra sus notas; los administradores, cualquiera
+      const ok = await motor.repo(idAg(req)).borrarNota(String(req.params.leadId), String(req.params.notaId), u.rol === "comercial" ? u.id : undefined);
+      if (!ok) return res.status(404).json({ error: "No existe la nota o no es tuya" });
+      res.json({ ok: true });
+    }),
+  );
 
   // Simulador (agencias en modo demo)
   ag.post(
@@ -861,21 +983,106 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       res.json({ ok: true });
     }),
   );
+  // Cambiar el día y la hora de una visita (lo hablan el comercial y el cliente)
+  ag.put(
+    "/visitas/:id",
+    lectura,
+    a(async (req, res) => {
+      const inicio = new Date(String(req.body?.inicio ?? ""));
+      if (Number.isNaN(inicio.getTime())) return res.status(400).json({ error: "Pon el día y la hora" });
+      if (inicio.getTime() < reloj().getTime()) return res.status(400).json({ error: "La nueva hora ya ha pasado" });
+      const agencia = (await agencias.porId(idAg(req)))!;
+      const repo = motor.repo(agencia.id);
+      const r = await repo.reprogramarVisita(String(req.params.id), inicio);
+      if (!r) return res.sendStatus(404);
+      if ("error" in r) return res.status(409).json({ error: r.error });
+      const zona = agencia.config.horarioVisitas.zonaHoraria;
+      const cuando = legible(new Date(r.ahora.inicio), zona);
+      await repo.anadirMensaje(r.ahora.leadId, {
+        de: "sistema",
+        canal: "whatsapp",
+        texto: `Visita a ${r.ahora.ref} cambiada al ${cuando} por ${req.usuario!.nombre}. Avisa al contacto si aún no lo sabe.`,
+      });
+      const lead = await repo.lead(r.ahora.leadId);
+      await repo.crearAviso({
+        comercialId: r.ahora.comercialId,
+        leadId: r.ahora.leadId,
+        tipo: "visita",
+        urgencia: "normal",
+        texto: `Visita cambiada: ${lead?.nombre ?? "contacto"} · ${r.ahora.ref} · ahora el ${cuando} (antes el ${legible(new Date(r.antes.inicio), zona)})`,
+      });
+      res.json(r.ahora);
+    }),
+  );
+  // Cómo fue la visita: hecha o el cliente no vino (null lo desmarca)
+  ag.post(
+    "/visitas/:id/resultado",
+    lectura,
+    a(async (req, res) => {
+      const resultado = req.body?.resultado ?? null;
+      if (![null, "hecha", "no_vino"].includes(resultado)) return res.status(400).json({ error: "Resultado no válido" });
+      const repo = motor.repo(idAg(req));
+      const v = (await repo.visitas()).find((x) => x.id === String(req.params.id));
+      if (!v) return res.sendStatus(404);
+      if (resultado && Date.parse(v.inicio) > reloj().getTime()) return res.status(400).json({ error: "La visita aún no ha empezado" });
+      res.json(await repo.marcarResultadoVisita(v.id, resultado));
+    }),
+  );
   ag.get("/usuarios", admin, a(async (req, res) => res.json(await usuarios.deAgencia(idAg(req)))));
   ag.post(
     "/usuarios",
     admin,
     a(async (req, res) => {
-      const { email, nombre, contrasena, rol = "comercial", comercialId = null } = req.body ?? {};
+      const { email, nombre, contrasena = "", rol = "comercial", comercialId = null } = req.body ?? {};
       if (!["admin", "comercial"].includes(rol)) return res.status(400).json({ error: "Rol no válido" });
       if (comercialId && !(await motor.repo(idAg(req)).comerciales()).some((c) => c.id === comercialId)) return res.status(400).json({ error: "El comercial no es de esta agencia" });
+      // Sin contraseña: se le invita por email para que la ponga él (nadie más la conoce)
+      const invitar = !String(contrasena);
       try {
-        res.json(await usuarios.crear({ email, nombre, contrasena, rol, agenciaId: idAg(req), comercialId }));
+        const u = await usuarios.crear({ email, nombre, contrasena: invitar ? tokenAleatorio() + tokenAleatorio() : contrasena, rol, agenciaId: idAg(req), comercialId });
+        const invitacion = invitar ? await enviarInvitacion(u.id, req.usuario!.nombre) : null;
+        res.json({ ...u, invitacion });
       } catch (e) {
         res.status(400).json({ error: /unique|duplicate/i.test((e as Error).message) ? "Ya existe un usuario con ese email" : (e as Error).message });
       }
     }),
   );
+  // Manda al usuario un enlace para poner su contraseña (si la olvidó o no le llegó la invitación)
+  ag.post(
+    "/usuarios/:id/enlace",
+    admin,
+    a(async (req, res) => {
+      const u = (await usuarios.deAgencia(idAg(req))).find((x) => x.id === req.params.id);
+      if (!u) return res.sendStatus(404);
+      res.json(await enviarInvitacion(u.id, req.usuario!.nombre));
+    }),
+  );
+  async function enviarInvitacion(usuarioId: string, quien: string) {
+    const u = (await usuarios.porId(usuarioId))!;
+    const ag = u.agenciaId ? await agencias.porId(u.agenciaId) : undefined;
+    const token = await usuarios.crearEnlaceContrasena(u.id, "invitacion", 72, reloj());
+    const enlace = `${entorno.urlBase}/contrasena#${token}`;
+    // Sin email configurado en la instalación, el enlace se le da al administrador para que se lo pase
+    if (!opciones.correo && !entorno.email.activo) return { enviada: false, error: "El envío de emails no está configurado: pásale tú este enlace (caduca en 3 días)", enlace };
+    const r = await correo({
+      para: u.email,
+      asunto: `Tu acceso al panel de ${ag?.nombre ?? entorno.suarex.nombreComercial}`,
+      nombreRemitente: ag ? `Asistente de ${ag.nombre}` : entorno.suarex.nombreComercial,
+      texto: [
+        `Hola, ${u.nombre}:`,
+        "",
+        `${quien} te ha dado acceso al panel${ag ? ` de ${ag.nombre}` : ""}, donde ves los contactos que atiende el asistente, la agenda de visitas y los avisos.`,
+        "",
+        "Para entrar, pon tu contraseña en este enlace:",
+        "",
+        enlace,
+        "",
+        `Caduca en 3 días. Después entrarás en ${entorno.urlBase}/entrar con ${u.email} y tu contraseña.`,
+      ].join("\n"),
+    }).catch((e: Error) => ({ error: e.message }));
+    if (r && "error" in r) return { enviada: false, error: `No se pudo enviar el email: ${r.error}` };
+    return { enviada: true };
+  }
   ag.delete(
     "/usuarios/:id",
     admin,
@@ -906,6 +1113,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
   app.get("/", (_req, res) => res.redirect("/app"));
   app.get("/app", (_req, res) => res.sendFile(path.join(publico, "app.html")));
   app.get("/entrar", (_req, res) => res.sendFile(path.join(publico, "entrar.html")));
+  app.get("/contrasena", (_req, res) => res.sendFile(path.join(publico, "contrasena.html")));
   app.get("/admin", (_req, res) => res.sendFile(path.join(publico, "admin.html")));
   app.use(express.static(publico, { index: false }));
 

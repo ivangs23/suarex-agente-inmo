@@ -22,6 +22,14 @@ const fmtEuros = (n) => (n == null ? "" : Number(n).toLocaleString("es-ES") + " 
 const etiquetas = { operacion: "Operación", presupuesto: "Presupuesto", financiacion: "Financiación", plazo: "Plazo", preferencias: "Preferencias" };
 const nombreEstado = { nuevo: "nuevo", conversando: "conversando", cualificado: "cualificado", visita_agendada: "visita agendada", humano: "lo lleva una persona", descartado: "baja" };
 
+// En el móvil las tablas se ven como tarjetas: cada celda lleva el título de su columna
+function etiquetarTabla(tbody) {
+  const titulos = [...(tbody.closest("table")?.querySelectorAll("thead th") ?? [])].map((th) => th.textContent.trim());
+  for (const tr of tbody.rows) [...tr.cells].forEach((td, i) => { if (!td.colSpan || td.colSpan === 1) td.dataset.etiqueta = titulos[i] ?? ""; });
+}
+const etiquetador = new MutationObserver((cambios) => new Set(cambios.map((c) => c.target.closest?.("tbody") ?? c.target)).forEach((t) => t.tagName === "TBODY" && etiquetarTabla(t)));
+$$("table tbody").forEach((t) => etiquetador.observe(t, { childList: true }));
+
 let yo = null;
 let agenciaId = null;
 let estado = null;
@@ -90,7 +98,7 @@ function elegirAgencia(id) {
   localStorage.setItem("agencia", id);
   $("#agencia").value = id;
   actual = new URLSearchParams(location.search).get("lead");
-  if (actual) vista = "conversaciones";
+  if (actual) { vista = "conversaciones"; irAPaso("chat"); }
   fuente?.close();
   let pendiente = null;
   fuente = new EventSource(`/api/agencias/${id}/eventos`);
@@ -104,6 +112,7 @@ $("#agencia").addEventListener("change", (e) => elegirAgencia(e.target.value));
 
 const cargar = seguro(async () => {
   estado = await A("/estado");
+  revisarNovedades();
   pintar();
   if (vista === "crm") pintarCrm();
   if (vista === "inmuebles") pintarInmuebles();
@@ -212,7 +221,7 @@ function pintar() {
     return `<div class="lead ${l.id === actual ? "activo" : ""}" data-id="${l.id}">
       <div class="fila"><span class="nombre">${esc(l.nombre ?? l.telefono ?? l.email ?? "Contacto de Telegram")}</span><span class="chip">${nombreCanal[l.canal] ?? l.canal}</span></div>
       <div class="prev">${esc(ult?.texto ?? "")}</div>
-      <div class="fila" style="margin-top:4px"><span class="chip ${l.estado}">${nombreEstado[l.estado]}</span>${l.temperatura ? `<span class="chip ${l.temperatura}">${l.temperatura}</span>` : ""}<span class="chip">${esc(l.origen)}</span></div>
+      <div class="fila" style="margin-top:4px"><span class="chip ${l.estado}">${nombreEstado[l.estado]}</span>${l.temperatura ? `<span class="chip ${l.temperatura}">${l.temperatura}</span>` : ""}<span class="chip">${esc(l.origen)}</span>${l.notasEquipo ? `<span class="notas-n" title="Notas del equipo">✎ ${l.notasEquipo}</span>` : ""}</div>
       ${l.crm && l.estado !== "descartado" ? `<div class="ct-nota" title="${NIVEL[l.crm.nivel]}">${barra(l)}<em>${l.crm.puntos} %</em></div>` : ""}
     </div>`;
   }).join("") : `<div class="vacio">Sin contactos todavía.${agencia.modoDemo ? "<br>Pulsa «Llega un lead de portal»." : "<br>Aparecerán aquí en cuanto escriba alguien."}</div>`;
@@ -225,7 +234,8 @@ function pintar() {
   const proximas = visitas.filter((v) => v.estado !== "cancelada" && Date.parse(v.fin) > ahora).sort((a, b) => a.inicio.localeCompare(b.inicio));
   $("#agenda").innerHTML = proximas.length ? proximas.map((v) => {
     const l = leads.find((x) => x.id === v.leadId);
-    return `<div class="visita"><button class="cancelar" data-cancelar="${v.id}" title="Cancelar la visita y liberar el hueco">Cancelar</button><b>${fmtHora(v.inicio)}</b> · ${esc(v.ref)}<br>${esc(l?.nombre ?? "")} · ${esc(l?.telefono ?? "")}<br><span class="modo">con ${esc(nombreComercial(v.comercialId))}</span></div>`;
+    return `<div class="visita"><b>${fmtHora(v.inicio)}</b> · ${esc(v.ref)}<br>${esc(l?.nombre ?? "")} · ${esc(l?.telefono ?? "")}<br><span class="modo">con ${esc(nombreComercial(v.comercialId))}</span>
+      <div class="visita-acciones"><button data-cambiar="${v.id}">Cambiar hora</button> <button data-cancelar="${v.id}" title="Cancelar la visita y liberar el hueco">Cancelar</button></div></div>`;
   }).join("") : `<div class="vacio">Sin visitas agendadas.</div>`;
 
   $("#avisos").innerHTML = avisos.length ? avisos.map((a) => {
@@ -279,39 +289,203 @@ function pintarChat(lead) {
 }
 
 function pintarFicha(lead) {
+  $("#editar-lead").hidden = !lead;
+  $("#ficha-extra").hidden = !lead;
   if (!lead) { $("#ficha").innerHTML = `<div class="vacio">La ficha del contacto aparece aquí.</div>`; return; }
   const i = estado.inmuebles.find((x) => x.ref === lead.inmuebleRef);
   const cual = Object.entries(lead.cualificacion ?? {});
+  const tel = lead.telefono ? `<a href="tel:${esc(lead.telefono.replace(/[^\d+]/g, ""))}">${esc(lead.telefono)}</a>` : "";
+  const mail = lead.email ? `<a href="mailto:${esc(lead.email)}">${esc(lead.email)}</a>` : "";
   $("#ficha").innerHTML = `<dl class="ficha">
     ${lead.crm ? `<dt>Intención</dt><dd><span class="nivel ${lead.crm.nivel}">${NIVEL[lead.crm.nivel]}</span><div class="ct-nota">${barra(lead)}<em>${lead.crm.puntos} %</em></div></dd>
     <dt>Siguiente paso</dt><dd>${esc(lead.crm.siguientePaso)}</dd>` : ""}
-    <dt>Contacto</dt><dd><b>${esc(lead.nombre ?? "–")}</b> ${lead.temperatura ? `<span class="chip ${lead.temperatura}">${lead.temperatura}</span>` : ""}<br>${esc(lead.telefono ?? "")} ${esc(lead.email ?? "")}</dd>
+    <dt>Contacto</dt><dd><b>${esc(lead.nombre ?? "–")}</b> ${lead.temperatura ? `<span class="chip ${lead.temperatura}">${lead.temperatura}</span>` : ""}<br>${tel} ${mail}</dd>
+    <dt>Etapa</dt><dd>${esc(nombreEstado[lead.estado] ?? lead.estado)}</dd>
     <dt>Inmueble</dt><dd>${i ? `${esc(i.ref)} · ${esc(i.titulo)}` : "–"}</dd>
     <dt>Comercial</dt><dd>${esc(nombreComercial(lead.comercialId) || "–")}</dd>
-    ${cual.map(([k, v]) => `<dt>${esc(etiquetas[k] ?? k)}</dt><dd>${esc(v)}</dd>`).join("")}
-    ${lead.notas ? `<dt>Notas</dt><dd>${esc(lead.notas)}</dd>` : ""}
-  </dl>${esAdmin() ? `<div class="fila-botones"><button id="borrar-lead" title="Si el contacto pide que borréis sus datos">Borrar contacto y sus datos</button></div>` : ""}`;
+    ${cual.map(([k, v]) => `<dt>${esc(etiquetaPregunta(k))}</dt><dd>${esc(v)}</dd>`).join("")}
+    ${lead.notas ? `<dt>Notas del asistente</dt><dd>${esc(lead.notas)}</dd>` : ""}
+  </dl><div class="fila-botones">${esAdmin() ? `<button id="operacion-lead" title="Venta o alquiler cerrado con este contacto">Registrar operación</button><button id="borrar-lead" title="Si el contacto pide que borréis sus datos">Borrar contacto y sus datos</button>` : ""}</div>`;
+  pintarVisitasLead(lead);
+  cargarNotas(lead);
 }
 
+const etiquetaPregunta = (k) => etiquetas[k] ?? (k.charAt(0).toUpperCase() + k.slice(1).replace(/_/g, " "));
+
+function pintarVisitasLead(lead) {
+  const ahora = Date.now();
+  const suyas = estado.visitas.filter((v) => v.leadId === lead.id).sort((a, b) => b.inicio.localeCompare(a.inicio));
+  $("#visitas-lead").innerHTML = suyas.length ? suyas.map((v) => {
+    const empezada = Date.parse(v.inicio) <= ahora;
+    const acciones = empezada
+      ? `<span class="resultado" role="group" aria-label="¿Cómo fue?"><button data-resultado="hecha" data-visita="${v.id}" class="${v.resultado === "hecha" ? "activo" : ""}">Hecha</button><button data-resultado="no_vino" data-visita="${v.id}" class="${v.resultado === "no_vino" ? "activo" : ""}">No vino</button></span>`
+      : `<button data-cambiar="${v.id}">Cambiar hora</button> <button data-cancelar="${v.id}">Cancelar</button>`;
+    return `<div class="visita ${v.resultado ?? ""}"><b>${fmtHora(v.inicio)}</b> · ${esc(v.ref)}<br><span class="modo">con ${esc(nombreComercial(v.comercialId))}${empezada && !v.resultado ? " · ¿cómo fue?" : ""}</span><div class="visita-acciones">${acciones}</div></div>`;
+  }).join("") : `<div class="vacio">Sin visitas. Cuando el asistente agende una, aparece aquí.</div>`;
+}
+
+// Notas del equipo: se piden al abrir la ficha y cuando cambia el número de notas
+const notasCargadas = { lead: null, n: -1 };
+async function cargarNotas(lead, forzar = false) {
+  if (!forzar && notasCargadas.lead === lead.id && notasCargadas.n === lead.notasEquipo) return;
+  if (notasCargadas.lead !== lead.id) $("#notas-lead").innerHTML = "";
+  notasCargadas.lead = lead.id;
+  notasCargadas.n = lead.notasEquipo;
+  const lista = await A(`/leads/${lead.id}/notas`).catch(() => null);
+  if (!lista || actual !== lead.id) return;
+  $("#notas-lead").innerHTML = lista.map((n) => {
+    const puede = esAdmin() || n.autorId === yo.usuario.id;
+    return `<div class="nota"><div class="nota-cab"><b>${esc(n.autor)}</b> · ${fechaCorta(n.en)}${puede ? ` <button class="enlace" data-borrar-nota="${n.id}">Borrar</button>` : ""}</div>${esc(n.texto)}</div>`;
+  }).join("");
+}
+$("#form-nota").addEventListener("submit", seguro(async (e) => {
+  e.preventDefault();
+  const t = e.target.elements.texto;
+  const texto = t.value.trim();
+  if (!texto || !actual) return;
+  await A(`/leads/${actual}/notas`, "POST", { texto });
+  t.value = "";
+  const lead = estado.leads.find((l) => l.id === actual);
+  if (lead) await cargarNotas(lead, true);
+}));
+$("#form-nota textarea").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) $("#form-nota").requestSubmit();
+});
+$("#notas-lead").addEventListener("click", seguro(async (e) => {
+  const id = e.target.dataset.borrarNota;
+  if (!id || !confirm("¿Borrar esta nota?")) return;
+  await A(`/leads/${actual}/notas/${id}`, "DELETE", {});
+  const lead = estado.leads.find((l) => l.id === actual);
+  if (lead) await cargarNotas(lead, true);
+}));
+
 $("#ficha").addEventListener("click", seguro(async (e) => {
+  if (e.target.id === "operacion-lead" && actual) return abrirOperacion(estado.leads.find((l) => l.id === actual));
   if (e.target.id !== "borrar-lead" || !actual) return;
   if (!confirm("Se borrarán el contacto, su conversación, sus visitas y sus avisos. No se puede deshacer. ¿Seguir?")) return;
   await A(`/leads/${actual}`, "DELETE", {});
   actual = null;
+  irAPaso("lista");
   cargar();
 }));
 
-$("#agenda").addEventListener("click", seguro(async (e) => {
-  const id = e.target.dataset.cancelar;
-  if (id && confirm("¿Cancelar esta visita? El hueco queda libre. Al contacto no se le avisa solo: escríbele tú o pídeselo al asistente.")) {
-    await A(`/visitas/${id}/cancelar`, "POST");
+// Editar la ficha a mano
+const ETAPAS_EDITABLES = [["nuevo", "Nuevo"], ["conversando", "Conversando"], ["cualificado", "Cualificado"], ["descartado", "Baja (no le interesa)"]];
+function abrirEditarLead() {
+  const lead = estado.leads.find((l) => l.id === actual);
+  if (!lead) return;
+  const f = $("#form-lead");
+  f.reset();
+  $("#error-lead").textContent = "";
+  for (const k of ["nombre", "telefono", "email"]) f.elements[k].value = lead[k] ?? "";
+  f.elements.temperatura.value = lead.temperatura ?? "";
+  const fija = !ETAPAS_EDITABLES.some(([v]) => v === lead.estado);
+  $("#lead-estado").innerHTML = (fija ? `<option value="" selected>${esc(nombreEstado[lead.estado])} (sin cambiar)</option>` : "") +
+    ETAPAS_EDITABLES.map(([v, t]) => `<option value="${v}" ${v === lead.estado ? "selected" : ""}>${t}</option>`).join("");
+  $("#lead-ayuda-estado").textContent = lead.estado === "humano"
+    ? "Ahora lo lleva una persona. Si eliges otra etapa, el asistente vuelve a contestarle."
+    : lead.estado === "visita_agendada" ? "Tiene visita: para moverle de etapa, cambia o cancela antes la visita." : "";
+  $("#lead-comercial").innerHTML = `<option value="">Sin comercial</option>` + estado.comerciales.filter((c) => c.activo || c.id === lead.comercialId)
+    .map((c) => `<option value="${c.id}" ${c.id === lead.comercialId ? "selected" : ""}>${esc(c.nombre)}</option>`).join("");
+  $("#lead-inmueble").innerHTML = `<option value="">Ninguno</option>` + estado.inmuebles
+    .map((i) => `<option value="${esc(i.ref)}" ${i.ref === lead.inmuebleRef ? "selected" : ""}>${esc(i.ref)} · ${esc(i.titulo)}</option>`).join("");
+  const preguntas = estado.agencia.preguntas ?? [];
+  const ids = [...new Set([...preguntas.map((p) => p.id), ...Object.keys(lead.cualificacion ?? {})])];
+  $("#lead-preguntas").innerHTML = ids.map((id) => {
+    const p = preguntas.find((x) => x.id === id);
+    return `<div class="campo"><label title="${esc(p?.pregunta ?? "")}">${esc(etiquetaPregunta(id))}</label><input data-pregunta="${esc(id)}" maxlength="300" value="${esc(lead.cualificacion?.[id] ?? "")}" /></div>`;
+  }).join("");
+  $("#dlg-lead").showModal();
+}
+$("#editar-lead").addEventListener("click", abrirEditarLead);
+$("#form-lead").addEventListener("submit", async (e) => {
+  if (e.submitter?.value !== "ok") return;
+  e.preventDefault();
+  const lead = estado.leads.find((l) => l.id === actual);
+  if (!lead) return $("#dlg-lead").close();
+  const f = e.target.elements;
+  const datos = {
+    nombre: f.nombre.value, telefono: f.telefono.value, email: f.email.value.trim(),
+    temperatura: f.temperatura.value || null, comercialId: f.comercialId.value || null, inmuebleRef: f.inmuebleRef.value || null,
+    cualificacion: Object.fromEntries($$("#lead-preguntas [data-pregunta]").map((x) => [x.dataset.pregunta, x.value.trim()])),
+  };
+  if (f.estado.value && f.estado.value !== lead.estado) datos.estado = f.estado.value;
+  try {
+    await A(`/leads/${lead.id}`, "PATCH", datos);
+    $("#dlg-lead").close();
+    aviso("Ficha guardada");
+  } catch (err) {
+    $("#error-lead").textContent = err.message;
   }
-}));
+});
+
+// Visitas: cambiar la hora, cancelar y marcar cómo fue
+const aLocal = (iso) => {
+  const d = new Date(iso);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+};
+function abrirCambiarVisita(id) {
+  const v = estado.visitas.find((x) => x.id === id);
+  if (!v) return;
+  const l = estado.leads.find((x) => x.id === v.leadId);
+  const f = $("#form-visita");
+  f.reset();
+  f.dataset.id = id;
+  $("#error-visita").textContent = "";
+  $("#visita-info").textContent = `${l ? nombreLead(l) + " · " : ""}${v.ref} con ${nombreComercial(v.comercialId)}. Ahora: ${fmtHora(v.inicio)}.`;
+  f.elements.inicio.value = aLocal(v.inicio);
+  f.elements.inicio.min = aLocal(new Date().toISOString());
+  $("#dlg-visita").showModal();
+}
+$("#form-visita").addEventListener("submit", async (e) => {
+  if (e.submitter?.value !== "ok") return;
+  e.preventDefault();
+  try {
+    await A(`/visitas/${e.target.dataset.id}`, "PUT", { inicio: new Date(e.target.elements.inicio.value).toISOString() });
+    $("#dlg-visita").close();
+    aviso("Visita cambiada");
+  } catch (err) {
+    $("#error-visita").textContent = err.message;
+  }
+});
+const accionesVisita = seguro(async (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.cambiar) return abrirCambiarVisita(b.dataset.cambiar);
+  if (b.dataset.resultado) {
+    const v = estado.visitas.find((x) => x.id === b.dataset.visita);
+    await A(`/visitas/${b.dataset.visita}/resultado`, "POST", { resultado: v?.resultado === b.dataset.resultado ? null : b.dataset.resultado });
+    return;
+  }
+  if (b.dataset.cancelar && confirm("¿Cancelar esta visita? El hueco queda libre. Al contacto no se le avisa solo: escríbele tú o pídeselo al asistente.")) {
+    await A(`/visitas/${b.dataset.cancelar}/cancelar`, "POST");
+  }
+});
+$("#visitas-lead").addEventListener("click", accionesVisita);
+$("#agenda").addEventListener("click", accionesVisita);
 
 $("#leads").addEventListener("click", (e) => {
   const el = e.target.closest(".lead");
-  if (el) { actual = el.dataset.id; pintar(); }
+  if (el) abrirLead(el.dataset.id);
 });
+
+// En el móvil se ve una cosa cada vez: la lista, la conversación o la ficha.
+// En pantallas medianas, la ficha sustituye a la conversación cuando se pide.
+function irAPaso(paso) {
+  $("#v-conversaciones").dataset.paso = paso;
+  if (paso !== "lista") $("#v-conversaciones").scrollTop = 0;
+}
+function abrirLead(id, paso = "chat") {
+  actual = id;
+  const url = new URL(location.href);
+  url.searchParams.set("lead", id);
+  history.replaceState(null, "", url);
+  irAPaso(paso);
+  pintar();
+}
+$("#volver-lista").addEventListener("click", () => irAPaso("lista"));
+$("#ver-ficha").addEventListener("click", () => irAPaso("ficha"));
+$("#volver-chat").addEventListener("click", () => irAPaso("chat"));
 
 $("#chat-acciones").addEventListener("click", seguro(async (e) => {
   if (e.target.id === "devolver") await A(`/leads/${actual}/devolver`, "POST");
@@ -351,14 +525,16 @@ $("#btn-portal").addEventListener("click", () => {
 $("#dlg-portal").addEventListener("close", seguro(async () => {
   if ($("#dlg-portal").returnValue !== "ok") return;
   const { leadId } = await A("/sim/portal", "POST", Object.fromEntries(new FormData($("#form-portal"))));
-  actual = leadId;
+  mostrarVista("conversaciones");
+  abrirLead(leadId);
   cargar();
 }));
 $("#btn-wa").addEventListener("click", () => $("#dlg-wa").showModal());
 $("#dlg-wa").addEventListener("close", seguro(async () => {
   if ($("#dlg-wa").returnValue !== "ok") return;
   const { leadId } = await A("/sim/whatsapp", "POST", Object.fromEntries(new FormData($("#form-wa"))));
-  actual = leadId;
+  mostrarVista("conversaciones");
+  abrirLead(leadId);
   cargar();
 }));
 $("#btn-seg").addEventListener("click", seguro(async (e) => {
@@ -485,7 +661,7 @@ async function pintarEquipo() {
   $("#sel-comercial-usuario").innerHTML = `<option value="">(ninguno)</option>` + estado.comerciales.map((c) => `<option value="${c.id}">${esc(c.nombre)}</option>`).join("");
   const lista = await A("/usuarios").catch(() => []);
   $("#tabla-usuarios").innerHTML = lista.map((u) => `<tr><td>${esc(u.nombre)}</td><td>${esc(u.email)}</td><td>${u.rol === "admin" ? "Administrador" : "Comercial"}</td>
-    <td>${u.id === yo.usuario.id ? "(tú)" : `<button data-borrar-usuario="${u.id}">Quitar acceso</button>`}</td></tr>`).join("");
+    <td style="white-space:nowrap">${u.id === yo.usuario.id ? "(tú)" : `<button data-enlace-usuario="${u.id}" title="Le llega un email para poner una contraseña nueva">Enviar enlace de contraseña</button> <button data-borrar-usuario="${u.id}">Quitar acceso</button>`}</td></tr>`).join("");
   await pintarInforme();
 }
 
@@ -518,7 +694,8 @@ $("#tabla-operaciones").addEventListener("click", seguro(async (e) => {
   aviso("Operación borrada");
   await pintarInforme();
 }));
-$("#nueva-operacion").addEventListener("click", seguro(async () => {
+$("#nueva-operacion").addEventListener("click", () => abrirOperacion(null));
+function abrirOperacion(lead) {
   if (!estado.inmuebles.length) return aviso("Primero añade algún inmueble", true);
   const f = $("#form-operacion");
   f.reset();
@@ -528,8 +705,12 @@ $("#nueva-operacion").addEventListener("click", seguro(async () => {
   $("#op-captador").innerHTML = opciones.replace("(automático)", "(el comercial del piso)");
   $("#op-vendedor").innerHTML = opciones.replace("(automático)", "(el comercial del cliente)");
   f.elements.fecha.value = new Date().toISOString().slice(0, 10);
+  if (lead) {
+    f.elements.leadId.value = lead.id;
+    if (lead.inmuebleRef && estado.inmuebles.some((i) => i.ref === lead.inmuebleRef)) f.elements.ref.value = lead.inmuebleRef;
+  }
   $("#dlg-operacion").showModal();
-}));
+}
 $("#dlg-operacion").addEventListener("close", seguro(async () => {
   if ($("#dlg-operacion").returnValue !== "ok") return;
   const f = $("#form-operacion").elements;
@@ -624,12 +805,27 @@ $("#form-usuario").addEventListener("submit", seguro(async (e) => {
   e.preventDefault();
   const datos = Object.fromEntries(new FormData(e.target));
   if (!datos.comercialId) datos.comercialId = null;
-  await A("/usuarios", "POST", datos);
+  if (!datos.contrasena) delete datos.contrasena;
+  const u = await A("/usuarios", "POST", datos);
   e.target.reset();
-  aviso("Usuario creado. Pásale su email y contraseña por un canal seguro.");
+  if (!u.invitacion) aviso("Usuario creado. Pásale su email y contraseña por un canal seguro.");
+  else if (u.invitacion.enviada) aviso(`Usuario creado. Le hemos enviado un email a ${u.email} para que ponga su contraseña.`);
+  else mostrarEnlace(u.email, u.invitacion);
   pintarEquipo();
 }));
+function mostrarEnlace(email, r) {
+  // Sin email configurado: el administrador copia el enlace y se lo pasa
+  prompt(`${r.error}\n\nEnlace para ${email}:`, r.enlace ?? "");
+}
 $("#tabla-usuarios").addEventListener("click", seguro(async (e) => {
+  const en = e.target.dataset.enlaceUsuario;
+  if (en) {
+    const r = await A(`/usuarios/${en}/enlace`, "POST", {});
+    if (r.enviada) aviso("Enviado. Le llega un email para poner su contraseña (caduca en 3 días).");
+    else if (r.enlace) mostrarEnlace(e.target.closest("tr").cells[1].textContent, r);
+    else aviso(r.error, true);
+    return;
+  }
   const id = e.target.dataset.borrarUsuario;
   if (id && confirm("¿Quitar el acceso al panel a este usuario?")) {
     await A(`/usuarios/${id}`, "DELETE");
@@ -916,9 +1112,8 @@ $("#tabla-quejas").addEventListener("click", seguro(async (e) => {
   const lead = e.target.dataset.irLead;
   if (lead) {
     e.preventDefault();
-    actual = lead;
     mostrarVista("conversaciones");
-    pintar();
+    abrirLead(lead);
     return;
   }
   const r = e.target.dataset.resolver;
@@ -1047,14 +1242,14 @@ function pintarCrm() {
   const bajas = visibles.filter((l) => l.crm.etapa === "descartado").length;
   $("#crm-tablero").innerHTML = COLUMNAS.map(([etapa, titulo, ayuda]) => {
     const tarjetas = visibles.filter((l) => l.crm.etapa === etapa).sort((a, b) => (esperaLarga(b) - esperaLarga(a)) || b.crm.puntos - a.crm.puntos);
-    return `<div class="col ${etapa}">
+    return `<div class="col ${etapa}" data-etapa="${etapa}">
       <div class="col-cab"><b>${titulo}</b><span class="cuenta">${tarjetas.length}</span></div>
       <p class="col-ayuda">${ayuda}</p>
       ${tarjetas.map((l) => {
         const i = estado.inmuebles.find((x) => x.ref === l.inmuebleRef);
         const com = nombreComercial(l.comercialId);
         const d = l.crm.datos;
-        return `<button type="button" class="ctarjeta ${esperaLarga(l) ? "espera" : ""}" data-lead="${l.id}">
+        return `<button type="button" class="ctarjeta ${esperaLarga(l) ? "espera" : ""}" data-lead="${l.id}" draggable="true">
           <div class="ct-fila"><b>${esc(nombreLead(l))}</b>${l.temperatura ? `<span class="chip ${l.temperatura}">${l.temperatura}</span>` : ""}</div>
           ${i ? `<div class="ct-piso">${esc(i.ref)} · ${esc(i.titulo)}</div>` : ""}
           <div class="ct-nota">${barra(l)}<em>${l.crm.puntos} %</em></div>
@@ -1091,11 +1286,52 @@ function consejoEmbudo(pasos) {
 function abrirLeadDesdeCrm(e) {
   const b = e.target.closest("[data-lead]");
   if (!b) return;
-  actual = b.dataset.lead;
   mostrarVista("conversaciones");
-  pintar();
+  abrirLead(b.dataset.lead);
 }
 $("#crm-tablero").addEventListener("click", abrirLeadDesdeCrm);
+
+// Arrastrar tarjetas entre columnas para cambiar la etapa a mano
+let arrastrando = null;
+$("#crm-tablero").addEventListener("dragstart", (e) => {
+  const t = e.target.closest(".ctarjeta");
+  if (!t) return;
+  arrastrando = t.dataset.lead;
+  e.dataTransfer.effectAllowed = "move";
+  e.dataTransfer.setData("text/plain", arrastrando);
+  t.classList.add("arrastrada");
+  $("#crm-tablero").classList.add("arrastrando");
+});
+$("#crm-tablero").addEventListener("dragend", (e) => {
+  e.target.closest(".ctarjeta")?.classList.remove("arrastrada");
+  $("#crm-tablero").classList.remove("arrastrando");
+  $$(".col.destino").forEach((c) => c.classList.remove("destino"));
+  arrastrando = null;
+});
+$("#crm-tablero").addEventListener("dragover", (e) => {
+  const col = e.target.closest(".col");
+  if (!col || !arrastrando) return;
+  e.preventDefault();
+  $$(".col.destino").forEach((c) => c !== col && c.classList.remove("destino"));
+  col.classList.add("destino");
+});
+$("#crm-tablero").addEventListener("drop", seguro(async (e) => {
+  const col = e.target.closest(".col");
+  const id = e.dataTransfer.getData("text/plain") || arrastrando;
+  if (!col || !id) return;
+  e.preventDefault();
+  col.classList.remove("destino");
+  const lead = estado.leads.find((l) => l.id === id);
+  const destino = col.dataset.etapa;
+  if (!lead || lead.crm?.etapa === destino) return;
+  if (destino === "visita") return aviso("Para agendar una visita, ábrele y pídeselo al asistente o díselo tú al cliente.", true);
+  if (destino === "persona") {
+    await A(`/leads/${id}/pasar-a-persona`, "POST");
+    return aviso(`${nombreLead(lead)}: ahora lo llevas tú. El asistente deja de contestarle.`);
+  }
+  await A(`/leads/${id}`, "PATCH", { estado: destino });
+  aviso(lead.estado === "humano" ? `${nombreLead(lead)} vuelve al asistente` : `${nombreLead(lead)} movido`);
+}));
 $("#crm-prioridad").addEventListener("click", abrirLeadDesdeCrm);
 $("#crm-buscar").addEventListener("input", pintarCrm);
 $("#crm-comercial").addEventListener("change", pintarCrm);
@@ -1108,3 +1344,164 @@ $("#crm-guia-btn").addEventListener("click", () => {
 });
 // La primera vez que alguien entra, la guía se enseña abierta.
 if (!localStorage.getItem("crm-guia-vista")) { $("#crm-guia").hidden = false; $("#crm-guia-btn").setAttribute("aria-expanded", "true"); }
+
+// ---------- Avisos en este dispositivo: notificación, sonido y número en el título ----------
+// Se avisa de lo que pide a una persona: alguien quiere hablar con el equipo, un cliente
+// escribe en una conversación que lleva una persona, una visita nueva o cambiada, un
+// propietario que quiere vender y las quejas. Cada comercial, de lo suyo; la administración, de todo.
+
+const PREF = {
+  get notif() { return localStorage.getItem("avisos-notif") === "1"; },
+  set notif(v) { localStorage.setItem("avisos-notif", v ? "1" : "0"); },
+  get sonido() { return localStorage.getItem("avisos-sonido") !== "0"; },
+  set sonido(v) { localStorage.setItem("avisos-sonido", v ? "1" : "0"); },
+  get titulo() { return localStorage.getItem("avisos-titulo") !== "0"; },
+  set titulo(v) { localStorage.setItem("avisos-titulo", v ? "1" : "0"); },
+};
+const puedeNotificar = "Notification" in window;
+const tituloBase = () => (estado?.agencia?.nombre ? `${estado.agencia.nombre} · SuarEx` : "Asistente de leads");
+let vistos = null; // { agencia, avisos: Set, mensajes: Set }
+let sinLeer = 0;
+
+function esMio(comercialId) {
+  if (esAdmin()) return true;
+  return !comercialId || comercialId === yo.usuario.comercialId;
+}
+
+function revisarNovedades() {
+  const avisosIds = new Set(estado.avisos.map((a) => a.id));
+  // Último mensaje del cliente en conversaciones que lleva una persona
+  const esperando = estado.leads.filter((l) => l.estado === "humano" && l.mensajes.at(-1)?.de === "lead");
+  const mensajesIds = new Set(esperando.map((l) => l.mensajes.at(-1).id));
+  if (!vistos || vistos.agencia !== agenciaId) {
+    vistos = { agencia: agenciaId, avisos: avisosIds, mensajes: mensajesIds };
+    actualizarTitulo();
+    return;
+  }
+  const nuevos = [];
+  for (const a of estado.avisos) {
+    if (vistos.avisos.has(a.id) || a.tipo === "resumen" || !esMio(a.comercialId)) continue;
+    if ((a.tipo === "queja" || a.tipo === "privacidad") && !esAdmin()) continue;
+    const l = estado.leads.find((x) => x.id === a.leadId);
+    const titulo = { humano: "Te necesitan", visita: "Visita", captacion: "Propietario que quiere vender", queja: "Queja de un cliente", privacidad: "Petición de privacidad" }[a.tipo] ?? "Aviso";
+    nuevos.push({ titulo: `${titulo}${l ? ": " + nombreLead(l) : ""}`, texto: a.texto, leadId: a.leadId, tag: `aviso-${a.id}` });
+  }
+  for (const l of esperando) {
+    const m = l.mensajes.at(-1);
+    if (vistos.mensajes.has(m.id) || !esMio(l.comercialId)) continue;
+    nuevos.push({ titulo: `${nombreLead(l)} te ha escrito`, texto: m.texto.slice(0, 180), leadId: l.id, tag: `lead-${l.id}` });
+  }
+  vistos.avisos = new Set([...vistos.avisos, ...avisosIds]);
+  vistos.mensajes = new Set([...vistos.mensajes, ...mensajesIds]);
+  if (!nuevos.length) return;
+  const mirando = !document.hidden && document.hasFocus();
+  if (!mirando) {
+    sinLeer += nuevos.length;
+    actualizarTitulo();
+  }
+  if (PREF.sonido) sonar();
+  if (!mirando && PREF.notif) for (const n of nuevos.slice(0, 3)) notificar(n);
+  if (mirando) aviso(nuevos.length === 1 ? nuevos[0].titulo : `${nuevos.length} avisos nuevos`);
+}
+
+function actualizarTitulo() {
+  document.title = (PREF.titulo && sinLeer ? `(${sinLeer}) ` : "") + tituloBase();
+}
+function alVolver() {
+  if (document.hidden) return;
+  sinLeer = 0;
+  actualizarTitulo();
+}
+document.addEventListener("visibilitychange", alVolver);
+window.addEventListener("focus", alVolver);
+
+let audio = null;
+function sonar() {
+  try {
+    audio ??= new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === "suspended") audio.resume();
+    const t = audio.currentTime;
+    for (const [i, f] of [[0, 880], [1, 1320]]) {
+      const o = audio.createOscillator();
+      const g = audio.createGain();
+      o.type = "sine";
+      o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t + i * 0.14);
+      g.gain.exponentialRampToValueAtTime(0.18, t + i * 0.14 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.14 + 0.32);
+      o.connect(g).connect(audio.destination);
+      o.start(t + i * 0.14);
+      o.stop(t + i * 0.14 + 0.35);
+    }
+  } catch {}
+}
+
+const registroSw = "serviceWorker" in navigator ? navigator.serviceWorker.register("/sw.js").catch(() => null) : Promise.resolve(null);
+async function notificar(n) {
+  if (!puedeNotificar || Notification.permission !== "granted") return;
+  const url = `/app?agencia=${agenciaId}&lead=${n.leadId}`;
+  const opciones = { body: n.texto, tag: n.tag, icon: "/iconos/icono-192.png", badge: "/iconos/insignia.png", data: { url } };
+  const reg = await registroSw;
+  // En Android solo funcionan las notificaciones que lanza el service worker
+  if (reg?.showNotification) return reg.showNotification(n.titulo, opciones).catch(() => {});
+  const x = new Notification(n.titulo, opciones);
+  x.onclick = () => { window.focus(); mostrarVista("conversaciones"); abrirLead(n.leadId); x.close(); };
+}
+// Al pulsar una notificación con el panel abierto, el service worker avisa para abrir el contacto
+navigator.serviceWorker?.addEventListener("message", (e) => {
+  if (e.data?.tipo !== "abrir") return;
+  const lead = new URL(e.data.url, location.href).searchParams.get("lead");
+  if (lead) { mostrarVista("conversaciones"); abrirLead(lead); }
+});
+
+const esIos = /iphone|ipad|ipod/i.test(navigator.userAgent) && !window.MSStream;
+const instalada = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+function pintarPreferencias() {
+  $("#pref-notif").checked = PREF.notif && puedeNotificar && Notification.permission === "granted";
+  $("#pref-sonido").checked = PREF.sonido;
+  $("#pref-titulo").checked = PREF.titulo;
+  $("#pref-notif").disabled = !puedeNotificar || Notification.permission === "denied";
+  $("#notif-estado").textContent = !puedeNotificar
+    ? "Este navegador no permite notificaciones."
+    : Notification.permission === "denied"
+      ? "Las bloqueaste para esta web. Para activarlas, pulsa el candado junto a la dirección y permite las notificaciones."
+      : Notification.permission === "granted" && PREF.notif ? "Activadas en este dispositivo." : "";
+  $("#notif-ios").hidden = !(esIos && !instalada);
+}
+async function activarNotificaciones() {
+  if (!puedeNotificar) return false;
+  const permiso = Notification.permission === "default" ? await Notification.requestPermission() : Notification.permission;
+  PREF.notif = permiso === "granted";
+  sonar(); // de paso desbloquea el sonido, que el navegador solo permite tras un clic
+  return PREF.notif;
+}
+$("#mis-avisos").addEventListener("click", () => { pintarPreferencias(); $("#dlg-avisos").showModal(); });
+$("#pref-notif").addEventListener("change", async (e) => {
+  if (e.target.checked) await activarNotificaciones();
+  else PREF.notif = false;
+  pintarPreferencias();
+});
+$("#pref-sonido").addEventListener("change", (e) => { PREF.sonido = e.target.checked; if (e.target.checked) sonar(); });
+$("#pref-titulo").addEventListener("change", (e) => { PREF.titulo = e.target.checked; actualizarTitulo(); });
+$("#probar-aviso").addEventListener("click", () => {
+  if (PREF.sonido) sonar();
+  if (PREF.notif && puedeNotificar && Notification.permission === "granted") {
+    registroSw.then((reg) => (reg?.showNotification ?? ((t, o) => new Notification(t, o))).call(reg, "Así te avisaremos", { body: "Cuando un cliente te necesite, verás esto aunque tengas el panel en segundo plano.", icon: "/iconos/icono-192.png", tag: "prueba" }));
+  } else aviso("Así sonará cuando un cliente te necesite");
+});
+
+// Banda para ofrecer los avisos la primera vez (no se insiste si dice «Ahora no»)
+function ofrecerAvisos() {
+  const yaDecidido = localStorage.getItem("avisos-ofrecido") || !puedeNotificar || Notification.permission !== "default" || (esIos && !instalada);
+  $("#banda-avisos").hidden = Boolean(yaDecidido);
+}
+$("#banda-si").addEventListener("click", async () => {
+  localStorage.setItem("avisos-ofrecido", "1");
+  $("#banda-avisos").hidden = true;
+  aviso((await activarNotificaciones()) ? "Avisos activados en este dispositivo" : "Sin permiso del navegador: puedes activarlos luego en tu perfil", !PREF.notif);
+});
+$("#banda-no").addEventListener("click", () => {
+  localStorage.setItem("avisos-ofrecido", "1");
+  $("#banda-avisos").hidden = true;
+});
+setTimeout(ofrecerAvisos, 4000);

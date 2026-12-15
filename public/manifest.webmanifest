@@ -1,0 +1,16 @@
+{
+  "name": "SuarEx · Asistente de leads",
+  "short_name": "SuarEx",
+  "description": "Contactos, visitas y avisos de tu inmobiliaria, atendidos por tu asistente.",
+  "lang": "es",
+  "start_url": "/app",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0f2c26",
+  "theme_color": "#0f2c26",
+  "icons": [
+    { "src": "/iconos/icono-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/iconos/icono-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/iconos/icono-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

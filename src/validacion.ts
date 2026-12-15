@@ -71,3 +71,23 @@ export const esquemaComercial = z.object({
   zonas: z.array(z.string().max(60)).max(30),
   activo: z.boolean(),
 });
+
+/**
+ * Lo que una persona del equipo puede corregir a mano en la ficha de un contacto.
+ * La etapa «visita agendada» no se pone a mano (sale de agendar una visita) y «lo lleva una
+ * persona» tiene sus propios botones (tomar y devolver la conversación).
+ */
+const textoOpcional = (max: number) => z.string().trim().max(max).transform((s) => s || null).nullable();
+export const esquemaEdicionLead = z
+  .object({
+    nombre: textoOpcional(120),
+    telefono: textoOpcional(40),
+    email: z.union([z.literal(""), z.email().max(200)]).transform((s) => s || null).nullable(),
+    temperatura: z.enum(["caliente", "templado", "frio"]).nullable(),
+    estado: z.enum(["nuevo", "conversando", "cualificado", "descartado"]),
+    comercialId: z.uuid().nullable(),
+    inmuebleRef: textoOpcional(60),
+    cualificacion: z.record(z.string().regex(/^[a-z_]{1,40}$/), z.string().trim().max(300)),
+  })
+  .partial()
+  .strict();

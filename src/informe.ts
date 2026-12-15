@@ -61,7 +61,7 @@ export async function informeMensual(d: { agencia: Agencia; repo: Repo; comercia
       activo: c.activo,
       contactos: contactos.get(c.id) ?? 0,
       visitas: mias.length,
-      visitasHechas: mias.filter((v) => new Date(v.fin) <= d.ahora).length,
+      visitasHechas: mias.filter((v) => new Date(v.fin) <= d.ahora && v.resultado !== "no_vino").length,
       captadas: capt.length,
       importeCaptado: capt.reduce((s, o) => s + (o.precio ?? 0), 0),
       vendidas: vend.length,
