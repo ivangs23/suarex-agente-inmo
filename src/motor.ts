@@ -15,6 +15,7 @@ import { CONSERVACION_MESES_POR_DEFECTO } from "./legal.js";
 import { construirResumen } from "./resumen.js";
 import { Usuarios } from "./auth.js";
 import { AsistenteInterno } from "./interno.js";
+import { Incidencias, type Incidencia, type TipoIncidencia } from "./incidencias.js";
 
 const VENTANA_WHATSAPP_MS = 24 * 3_600_000;
 
@@ -33,6 +34,7 @@ export class Motor {
   private agencias: Agencias;
   private usuarios: Usuarios;
   private interno: AsistenteInterno;
+  readonly incidencias: Incidencias;
 
   constructor(
     private db: Db,
@@ -42,6 +44,91 @@ export class Motor {
     this.agencias = new Agencias(db);
     this.usuarios = new Usuarios(db);
     this.interno = new AsistenteInterno(db, llamar);
+    this.incidencias = new Incidencias(db, () => this.opciones.ahora());
+  }
+
+  // ---------- Incidencias hacia SuarEx ----------
+
+  private async emailsSuperadmin(): Promise<string[]> {
+    const filas = await this.db.query("select email from usuarios where rol = 'superadmin'");
+    return filas.map((f) => f.email);
+  }
+
+  private async avisarASuarex(inc: Incidencia, asunto: string, texto: string) {
+    const para = await this.emailsSuperadmin();
+    if (!para.length) return;
+    await this.correo({
+      para: para.join(", "),
+      asunto,
+      texto: `${texto}\n\nAgencia: ${inc.agenciaNombre ?? inc.agenciaId}\nAbrir: ${entorno.urlBase}/admin#incidencia=${inc.id}`,
+      nombreRemitente: "SuarEx · incidencias",
+    }).catch((e) => console.error("[incidencias]", (e as Error).message));
+  }
+
+  /** Una persona de la agencia abre una incidencia (panel o Telegram). Se avisa a SuarEx por email. */
+  async abrirIncidencia(d: { agenciaId: string; usuario: Usuario | null; tipo: Exclude<TipoIncidencia, "automatica">; titulo: string; texto: string; contexto?: Record<string, unknown> }) {
+    const agencia = await this.agencias.porId(d.agenciaId);
+    // Estado de las integraciones en ese momento: ahorra preguntarlo
+    const comerciales = await this.repo(d.agenciaId).comerciales();
+    const contexto = {
+      ...d.contexto,
+      rol: d.usuario?.rol,
+      whatsapp: agencia?.tieneWhatsapp ?? false,
+      telegram: agencia?.tieneTelegram ?? false,
+      buzon: agencia?.buzon ? { error: agencia.buzon.error, revisado: agencia.buzon.revisado } : null,
+      calendariosConError: comerciales.filter((c) => c.calendario?.error).map((c) => c.nombre),
+    };
+    const inc = await this.incidencias.abrir({ agenciaId: d.agenciaId, autorId: d.usuario?.id ?? null, autor: d.usuario?.nombre ?? null, tipo: d.tipo, titulo: d.titulo, texto: d.texto, contexto });
+    const tipo = { fallo: "Fallo", duda: "Duda", peticion: "Petición" }[d.tipo];
+    await this.avisarASuarex(inc, `[${tipo}] ${agencia?.nombre ?? ""}: ${d.titulo}`, `${d.usuario?.nombre ?? "Alguien"} ha abierto una incidencia.\n\n${d.texto}`);
+    return inc;
+  }
+
+  /** La agencia añade un mensaje a su incidencia: se reabre si estaba resuelta y se avisa a SuarEx. */
+  async responderIncidenciaAgencia(agenciaId: string, id: string, usuario: Usuario, texto: string) {
+    const inc = await this.incidencias.porId(id, agenciaId);
+    if (!inc) return undefined;
+    await this.incidencias.anadirMensaje(id, { de: "agencia", autor: usuario.nombre, texto });
+    if (inc.estado === "resuelta") await this.incidencias.cambiarEstado(id, "abierta");
+    await this.avisarASuarex(inc, `Re: ${inc.titulo}`, `${usuario.nombre} ha respondido:\n\n${texto}`);
+    return this.incidencias.porId(id, agenciaId);
+  }
+
+  /** SuarEx responde: se avisa por email a quien la abrió (o a los administradores, si la abrió la app). */
+  async responderIncidenciaSuarex(id: string, usuario: Usuario, texto: string, estado?: Incidencia["estado"]) {
+    const inc = await this.incidencias.porId(id);
+    if (!inc) return undefined;
+    await this.incidencias.anadirMensaje(id, { de: "suarex", autor: usuario.nombre, texto });
+    const nuevo = estado ?? (inc.estado === "abierta" ? "en_curso" : inc.estado);
+    if (nuevo !== inc.estado) await this.incidencias.cambiarEstado(id, nuevo);
+    const filas = inc.autorId
+      ? await this.db.query("select email from usuarios where id = $1", [inc.autorId])
+      : await this.db.query("select email from usuarios where agencia_id = $1 and rol = 'admin'", [inc.agenciaId]);
+    const para = filas.map((f) => f.email);
+    if (para.length) {
+      const estadoTxt = { abierta: "abierta", en_curso: "en curso", resuelta: "resuelta" }[nuevo];
+      await this.correo({
+        para: para.join(", "),
+        asunto: `Re: ${inc.titulo}`,
+        texto: `SuarEx ha respondido a tu incidencia (estado: ${estadoTxt}):\n\n${texto}\n\nVerla y responder: ${entorno.urlBase}/app?agencia=${inc.agenciaId}#ayuda`,
+        nombreRemitente: "SuarEx · soporte",
+      }).catch((e) => console.error("[incidencias]", (e as Error).message));
+    }
+    return this.incidencias.porId(id);
+  }
+
+  /** Fallo detectado por la app: abre (una sola vez) una incidencia automática y avisa a SuarEx. */
+  async fallo(agenciaId: string, clave: string, titulo: string, detalle: string) {
+    try {
+      const { incidencia, nueva } = await this.incidencias.automatica(agenciaId, clave, titulo, detalle);
+      if (nueva) await this.avisarASuarex(incidencia, `[Automática] ${incidencia.agenciaNombre ?? ""}: ${titulo}`, detalle);
+    } catch (e) {
+      console.error("[incidencias]", (e as Error).message);
+    }
+  }
+
+  async arreglado(agenciaId: string, clave: string) {
+    await this.incidencias.resolverAutomatica(agenciaId, clave).catch((e) => console.error("[incidencias]", (e as Error).message));
   }
 
   private get correo() {
@@ -153,10 +240,13 @@ export class Motor {
       try {
         const franjas = franjasOcupadas(await descargar(c.url), desde, hasta, zona);
         await repo.anotarCalendarioExterno(c.comercialId, { franjas, error: null });
+        await this.arreglado(a.id, `calendario:${c.comercialId}`);
         res.push({ comercialId: c.comercialId, franjas: franjas.length });
       } catch (e) {
         // Se conservan las últimas franjas conocidas: mejor eso que ofrecer huecos que quizá no lo son
         await repo.anotarCalendarioExterno(c.comercialId, { error: (e as Error).message });
+        const nombre = (await repo.comerciales()).find((x) => x.id === c.comercialId)?.nombre ?? "un comercial";
+        await this.fallo(a.id, `calendario:${c.comercialId}`, `El calendario de ${nombre} no se puede leer`, (e as Error).message);
         res.push({ comercialId: c.comercialId, error: (e as Error).message });
       }
     }
@@ -229,6 +319,16 @@ export class Motor {
       if (/^\/(olvidar|nuevo)$/i.test(crudo)) {
         await this.interno.olvidar(usuario.id);
         respuesta = "Hecho, empezamos de cero.";
+      } else if (/^\/(incidencia|soporte)\b/i.test(crudo)) {
+        const texto = crudo.replace(/^\/(incidencia|soporte)(@\S+)?\s*/i, "").trim();
+        if (texto.length < 5) {
+          respuesta = "Escríbelo así: /incidencia y lo que pasa. Por ejemplo: /incidencia No me llegan los avisos de Idealista desde ayer.";
+        } else {
+          const tipo = /^(duda|pregunta)\b/i.test(texto) ? "duda" : /^(petici[oó]n|propuesta|me gustar[ií]a)\b/i.test(texto) ? "peticion" : "fallo";
+          const titulo = texto.split("\n")[0].slice(0, 80);
+          const inc = await this.abrirIncidencia({ agenciaId, usuario, tipo, titulo, texto, contexto: { origen: "telegram" } });
+          respuesta = `Recibido. He abierto la incidencia «${inc.titulo}» para SuarEx. Te avisaremos por email cuando haya respuesta; también la puedes seguir en el panel, en Ayuda.`;
+        }
       } else if (/^\/desvincular$/i.test(crudo)) {
         await this.usuarios.desvincularTelegram(usuario.id);
         await this.interno.olvidar(usuario.id);
@@ -316,6 +416,7 @@ export class Motor {
       const r = await imap.leer(b.cred, b.posicion, MAXIMO_POR_VUELTA);
       // Se guarda la posición antes de procesar: un fallo nunca hace contestar dos veces
       await this.agencias.anotarBuzon(agenciaId, { posicion: r.posicion, revisado: this.opciones.ahora(), error: null });
+      await this.arreglado(agenciaId, "buzon");
       const propias = new Set([b.cred.usuario.toLowerCase(), leerDireccionDe(entorno.email.from)].filter(Boolean));
       for (const e of r.correos) {
         if (propias.has(e.de)) {
@@ -331,6 +432,7 @@ export class Motor {
       return cuenta;
     } catch (x) {
       await this.agencias.anotarBuzon(agenciaId, { revisado: this.opciones.ahora(), error: (x as Error).message });
+      await this.fallo(agenciaId, "buzon", "El buzón de la agencia no se puede leer", (x as Error).message);
       throw x;
     } finally {
       this.revisandoBuzon.delete(agenciaId);
@@ -430,8 +532,15 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
         return;
       }
       if (r.texto) await this.enviar(ctx, leadId, r.texto, canal);
+      await this.arreglado(ctx.agencia.id, "asistente");
     } catch (err) {
       console.error(`[agente ${ctx.agencia.slug}] error:`, err);
+      const m = (err as Error).message;
+      if (/WhatsApp API (401|403)|OAuthException|access token/i.test(m)) {
+        await this.fallo(ctx.agencia.id, "whatsapp", "WhatsApp rechaza el token de la agencia", `${m}\n\nHay que generar un token nuevo en Meta y volver a conectarlo en Canales.`);
+      } else {
+        await this.fallo(ctx.agencia.id, "asistente", "El asistente falla al responder", m);
+      }
       await repo.anadirMensaje(leadId, { de: "sistema", canal, texto: `Error del asistente: ${(err as Error).message}` });
       await repo.crearAviso({ leadId, comercialId: await comercialId(), tipo: "humano", urgencia: "alta", texto: "El asistente ha fallado al responder a este contacto. Contéstale tú." });
     }
@@ -444,6 +553,7 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
     if (canal === "whatsapp") {
       if (!lead.telefono) throw new Error("El contacto no tiene teléfono");
       await canales.whatsappTexto(ctx.cred, lead.telefono, texto);
+      if (ctx.cred) await this.arreglado(ctx.agencia.id, "whatsapp");
       await ctx.repo.anadirMensaje(leadId, { de, canal, texto });
     } else if (canal === "telegram") {
       if (!lead.telegramChatId) throw new Error("El contacto no tiene chat de Telegram");

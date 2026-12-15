@@ -107,3 +107,10 @@ Por cada agencia:
 - [ ] La visita aparece en la agenda del comercial y le llega el aviso.
 - [ ] «Tomar la conversación» y «Devolver al asistente» funcionan.
 - [ ] Responder «BAJA» por WhatsApp da de baja al contacto.
+
+## Soporte: incidencias hacia SuarEx
+
+- **La agencia** abre una incidencia desde «Ayuda» (arriba a la derecha del panel) o escribiendo `/incidencia lo que pasa` al bot del equipo en Telegram. Elige si es un fallo, una duda o una petición. La app añade sola la pantalla, el navegador, los últimos errores y el estado de WhatsApp, Telegram, buzón y calendarios.
+- **SuarEx** las ve todas en `/admin` → «Incidencias» (las que esperan respuesta llevan «te toca»), recibe un email con cada una nueva o cada respuesta de la agencia, y contesta desde ahí. A la agencia le llega la respuesta por email y la ve en «Ayuda». Si la agencia escribe en una resuelta, se reabre.
+- **Automáticas**: si falla el buzón, el calendario de un comercial, el token de WhatsApp o el asistente, la app abre una incidencia (una por problema, sin duplicados) y avisa a SuarEx por email. Cuando vuelve a funcionar se cierra sola.
+- Los clientes finales nunca llegan aquí: sus quejas van a la agencia.

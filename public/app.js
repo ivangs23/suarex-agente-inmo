@@ -70,6 +70,8 @@ async function iniciar() {
   $("#quien").textContent = `${u.nombre} · ${{ superadmin: "superadmin", admin: "administrador", comercial: "comercial" }[u.rol]}`;
   $("#enlace-admin").hidden = u.rol !== "superadmin";
   $("#mi-telegram").hidden = !u.agenciaId;
+  $("#btn-ayuda").hidden = !u.agenciaId;
+  if (u.agenciaId && location.hash === "#ayuda") setTimeout(() => abrirAyuda(), 300);
   if (!esAdmin()) $$("[data-admin]").forEach((e) => (e.hidden = true));
   if (!yo.agencias.length) {
     if (u.rol === "superadmin") location.href = "/admin";
@@ -807,3 +809,66 @@ $("#regenerar-email").addEventListener("click", seguro(async () => {
 }));
 
 iniciar().catch((e) => aviso(e.message, true));
+
+// ---------- Ayuda: incidencias hacia SuarEx ----------
+
+const erroresRecientes = [];
+window.addEventListener("error", (e) => erroresRecientes.push(String(e.message).slice(0, 300)) && erroresRecientes.length > 5 && erroresRecientes.shift());
+window.addEventListener("unhandledrejection", (e) => erroresRecientes.push(String(e.reason?.message ?? e.reason).slice(0, 300)) && erroresRecientes.length > 5 && erroresRecientes.shift());
+
+const TIPO_INC = { fallo: "No funciona", duda: "Duda", peticion: "Petición", automatica: "Aviso automático" };
+const ESTADO_INC = { abierta: "Abierta", en_curso: "En curso", resuelta: "Resuelta" };
+const fechaCorta = (iso) => new Date(iso).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" });
+function verAyuda(parte) {
+  for (const id of ["ayuda-lista", "ayuda-form", "ayuda-detalle"]) $("#" + id).hidden = id !== parte;
+}
+async function abrirAyuda() {
+  const lista = await A("/incidencias");
+  $("#tabla-incidencias").innerHTML = lista.length ? lista.map((i) => `<tr data-inc="${i.id}" style="cursor:pointer">
+    <td><a href="#" data-inc="${i.id}">${esc(i.titulo)}</a>${i.ultimoDe === "suarex" && i.estado !== "resuelta" ? ' <span class="ok">· respuesta nueva</span>' : ""}</td>
+    <td>${TIPO_INC[i.tipo]}</td><td>${ESTADO_INC[i.estado]}</td><td>${fechaCorta(i.actualizadaEn)}</td></tr>`).join("")
+    : `<tr><td colspan="4" class="vacio">Todavía no has consultado nada.</td></tr>`;
+  verAyuda("ayuda-lista");
+  if (!$("#dlg-ayuda").open) $("#dlg-ayuda").showModal();
+}
+async function verIncidencia(id) {
+  const i = await A(`/incidencias/${id}`);
+  $("#ayuda-detalle").dataset.id = id;
+  $("#ayuda-titulo").textContent = i.titulo;
+  $("#ayuda-estado").textContent = `${TIPO_INC[i.tipo]} · ${ESTADO_INC[i.estado]} · abierta el ${fechaCorta(i.creadaEn)}${i.autor ? " por " + i.autor : ""}`;
+  const quien = { agencia: (m) => m.autor ?? "Agencia", suarex: (m) => `SuarEx${m.autor ? " (" + m.autor + ")" : ""}`, sistema: () => "La app" };
+  $("#ayuda-mensajes").innerHTML = i.mensajes.map((m) => `<div class="tarjeta" style="margin:6px 0;padding:10px;${m.de === "suarex" ? "background:#f0fdfa" : ""}">
+    <div class="ayuda"><b>${esc(quien[m.de](m))}</b> · ${fechaCorta(m.en)}</div><div style="white-space:pre-wrap">${esc(m.texto)}</div></div>`).join("");
+  $("#ayuda-responder").reset();
+  verAyuda("ayuda-detalle");
+}
+$("#btn-ayuda").addEventListener("click", seguro(abrirAyuda));
+$("#tabla-incidencias").addEventListener("click", seguro(async (e) => {
+  const id = e.target.closest("[data-inc]")?.dataset.inc;
+  if (!id) return;
+  e.preventDefault();
+  await verIncidencia(id);
+}));
+$("#ayuda-nueva").addEventListener("click", () => {
+  $("#ayuda-form").reset();
+  verAyuda("ayuda-form");
+});
+for (const b of document.querySelectorAll(".volver-ayuda")) b.addEventListener("click", seguro(abrirAyuda));
+for (const b of document.querySelectorAll(".cerrar-ayuda")) b.addEventListener("click", () => $("#dlg-ayuda").close());
+$("#ayuda-form").addEventListener("submit", seguro(async (e) => {
+  e.preventDefault();
+  const f = e.target.elements;
+  const pantalla = document.querySelector("#pestanas .activa")?.textContent ?? "";
+  const inc = await A("/incidencias", "POST", {
+    tipo: f.tipo.value, titulo: f.titulo.value.trim(), texto: f.texto.value.trim(),
+    contexto: { pantalla, navegador: navigator.userAgent.slice(0, 300), errores: erroresRecientes.slice(-5) },
+  });
+  aviso("Enviado. Te avisaremos por email cuando haya respuesta.");
+  await verIncidencia(inc.id);
+}));
+$("#ayuda-responder").addEventListener("submit", seguro(async (e) => {
+  e.preventDefault();
+  const id = $("#ayuda-detalle").dataset.id;
+  await A(`/incidencias/${id}/mensajes`, "POST", { texto: e.target.elements.texto.value.trim() });
+  await verIncidencia(id);
+}));
