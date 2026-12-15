@@ -21,7 +21,8 @@
   <div class="metricas" id="metricas"></div>
 </header>
 <nav class="pestanas" id="pestanas">
-  <button data-vista="conversaciones" class="activa">Conversaciones</button>
+  <button data-vista="crm" class="activa">CRM</button>
+  <button data-vista="conversaciones">Conversaciones</button>
   <button data-vista="inmuebles">Inmuebles</button>
   <button data-vista="equipo" data-admin>Equipo</button>
   <button data-vista="configuracion" data-admin>Configuración</button>
@@ -70,6 +71,50 @@
         <div class="bloque modo" id="modo"></div>
       </div>
     </section>
+  </div>
+
+  <div class="vista" id="v-crm" hidden>
+    <div class="crm">
+      <div class="crm-hoy tarjeta">
+        <div class="crm-hoy-texto">
+          <span class="crm-eyebrow">Ahora mismo</span>
+          <h2 id="crm-titular"></h2>
+          <ul id="crm-frases"></ul>
+        </div>
+        <button type="button" class="crm-guia-btn" id="crm-guia-btn" aria-expanded="false">¿Cómo se lee esto?</button>
+      </div>
+      <div class="crm-guia tarjeta" id="crm-guia" hidden>
+        <ol>
+          <li><b>Entra un contacto</b> por WhatsApp, Telegram o un portal. El asistente le contesta al momento, sin esperar a nadie.</li>
+          <li><b>El asistente le cualifica</b>: qué busca, presupuesto, plazo… y rellena la ficha solo. No hay que escribir nada.</li>
+          <li><b>Cada contacto lleva una nota de intención</b> de 0 a 100 %. Cuanto más alta, antes conviene atenderle. <span class="nivel listo">Listo</span> <span class="nivel interesado">Interesado</span> <span class="nivel seguimiento">En seguimiento</span> <span class="nivel porConocer">Por conocer</span> <span class="nivel frio">Frío</span></li>
+          <li><b>Avanza por el tablero</b> de izquierda a derecha: nuevo, conversando, cualificado y visita. Si algo se sale de lo normal, pasa a <b>Te necesita</b> y te avisamos.</li>
+        </ol>
+        <div class="fila-botones" style="justify-content:space-between;align-items:center;margin:8px 0 0"><p class="ayuda" style="margin:0">Pulsa cualquier tarjeta para abrir su conversación y su ficha.</p><button type="button" id="crm-guia-ok">Entendido</button></div>
+      </div>
+
+      <div class="crm-kpis" id="crm-kpis"></div>
+
+      <div class="crm-medio">
+        <div class="tarjeta crm-prioridad">
+          <div class="crm-cab"><h3>Prioridad <small>a quién atender primero</small></h3></div>
+          <div id="crm-prioridad"></div>
+        </div>
+        <div class="tarjeta crm-embudo">
+          <div class="crm-cab"><h3>Embudo <small>cuántos llegan a cada paso</small></h3></div>
+          <div id="crm-embudo"></div>
+        </div>
+      </div>
+
+      <div class="crm-cab crm-cab-tablero">
+        <h3>Tablero</h3>
+        <div class="crm-filtros">
+          <input type="search" id="crm-buscar" placeholder="Buscar nombre, teléfono o piso" />
+          <select id="crm-comercial"></select>
+        </div>
+      </div>
+      <div class="crm-tablero" id="crm-tablero"></div>
+    </div>
   </div>
 
   <div class="vista" id="v-inmuebles" hidden>

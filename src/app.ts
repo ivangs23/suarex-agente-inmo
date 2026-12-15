@@ -22,6 +22,7 @@ import { esquemaIncidencia, esquemaRespuesta } from "./incidencias.js";
 import { imapReal, servidorPorDefecto, type ClienteBuzon } from "./buzon.js";
 import { descargarReal, franjasOcupadas, normalizarUrlCalendario, type DescargarIcs } from "./calendarioExterno.js";
 import type { Lead, Rol } from "./tipos.js";
+import { fichaCrm } from "./crm.js";
 
 type Async = (req: Request, res: Response) => Promise<unknown>;
 const a = (f: Async) => (req: Request, res: Response, next: NextFunction) => f(req, res).catch(next);
@@ -372,7 +373,10 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       const [leads, visitas, avisos, inmuebles, comerciales] = await Promise.all([repo.leads(), repo.visitas(), repo.avisos(), repo.inmuebles(), repo.comerciales()]);
       res.json({
         agencia: { id: agencia.id, slug: agencia.slug, nombre: agencia.nombre, asistente: agencia.config.asistente.nombre, zonaHoraria: agencia.config.horarioVisitas.zonaHoraria, modoDemo: agencia.modoDemo },
-        leads: leads.map(sinHistorial),
+        leads: leads.map((l) => ({
+          ...sinHistorial(l),
+          crm: fichaCrm(l, visitas, agencia.config.cualificacion ?? [], new Date(), agencia.config.horarioVisitas.zonaHoraria),
+        })),
         visitas,
         avisos,
         inmuebles,
