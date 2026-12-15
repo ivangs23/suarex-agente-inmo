@@ -19,7 +19,6 @@
     <button id="btn-reset">Reiniciar demo</button>
   </div>
   <div class="metricas" id="metricas"></div>
-  <div class="usuario"><button id="quien" class="enlace" title="Cambiar mi contraseña"></button><button id="mi-telegram" class="enlace" hidden>Mi Telegram</button><button id="btn-ayuda" class="enlace" hidden>Ayuda</button><a href="/admin" id="enlace-admin" hidden>Agencias</a><button id="salir">Salir</button></div>
 </header>
 <nav class="pestanas" id="pestanas">
   <button data-vista="conversaciones" class="activa">Conversaciones</button>
@@ -29,6 +28,22 @@
   <button data-vista="configuracion" data-admin>Configuración</button>
   <button data-vista="integraciones" data-admin>Canales</button>
 </nav>
+<div class="perfil" id="perfil">
+  <button class="perfil-btn" id="perfil-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="perfil-menu" title="Tu perfil">
+    <span class="avatar" id="perfil-avatar"></span><span class="perfil-nombre" id="perfil-nombre"></span>
+  </button>
+  <div class="perfil-menu" id="perfil-menu" role="menu" hidden>
+    <div class="perfil-cabecera"><span class="avatar" id="perfil-avatar-menu"></span><div><b id="perfil-menu-nombre"></b><small id="perfil-menu-rol"></small></div></div>
+    <button role="menuitem" data-icono="perfil" id="abrir-perfil">Mi perfil</button>
+    <button role="menuitem" data-icono="telegram" id="mi-telegram" hidden>Mi Telegram</button>
+    <button role="menuitem" data-icono="llave" id="menu-contrasena">Cambiar contraseña</button>
+    <button role="menuitem" data-icono="ayuda" id="btn-ayuda" hidden>Ayuda</button>
+    <a role="menuitem" data-icono="agencias" href="/admin" id="enlace-admin" hidden>Agencias</a>
+    <hr />
+    <button role="menuitem" data-icono="salir" id="salir">Salir</button>
+    <button id="quien" hidden></button>
+  </div>
+</div>
 <main>
   <div class="vista conversaciones" id="v-conversaciones">
     <section>
@@ -331,6 +346,33 @@
   </form>
 </dialog>
 
+<dialog id="dlg-perfil" class="dlg-perfil">
+  <form method="dialog" id="form-perfil">
+    <div class="perfil-portada"></div>
+    <div class="perfil-foto">
+      <span class="avatar xl" id="perfil-avatar-grande"></span>
+      <div class="perfil-foto-botones">
+        <label class="boton">Subir foto<input type="file" id="perfil-archivo" accept="image/jpeg,image/png,image/webp" hidden /></label>
+        <button type="button" id="perfil-quitar-foto" hidden>Quitar</button>
+      </div>
+    </div>
+    <h3 id="perfil-titulo"></h3>
+    <p class="ayuda" id="perfil-sub"></p>
+    <div class="rejilla">
+      <div class="campo"><label>Nombre</label><input name="nombre" required maxlength="80" autocomplete="name" /></div>
+      <div class="campo"><label>Cargo</label><input name="cargo" maxlength="60" placeholder="Comercial, Dirección…" /></div>
+      <div class="campo"><label>Teléfono</label><input name="telefono" maxlength="30" autocomplete="tel" /></div>
+      <div class="campo"><label>Email (con el que entras)</label><input name="email" readonly /></div>
+    </div>
+    <div class="perfil-filas">
+      <div class="perfil-fila"><div><b>Telegram</b><small id="perfil-tg"></small></div><button type="button" id="perfil-abrir-tg">Gestionar</button></div>
+      <div class="perfil-fila"><div><b>Contraseña</b><small>Al cambiarla se cierran tus otras sesiones.</small></div><button type="button" id="perfil-abrir-contrasena">Cambiar</button></div>
+    </div>
+    <p class="error" id="error-perfil"></p>
+    <div class="botones"><button value="cancel" formnovalidate>Cerrar</button><button class="primario" value="ok">Guardar</button></div>
+  </form>
+</dialog>
+
 <dialog id="dlg-contrasena">
   <form method="dialog" id="form-contrasena">
     <b>Cambiar mi contraseña</b>
@@ -391,6 +433,7 @@
 </dialog>
 
 <script src="/movimiento.js" type="module"></script>
+<script src="/perfil.js" type="module"></script>
 <script src="/app.js" type="module"></script>
 </body>
 </html>

@@ -197,4 +197,9 @@ export interface Usuario {
   comercialId: string | null;
   /** Tiene su Telegram vinculado al bot de la agencia (avisos y asistente interno). */
   telegramVinculado?: boolean;
+  telefono?: string | null;
+  /** Puesto que se enseña en su perfil (p. ej. «Comercial senior»). */
+  cargo?: string | null;
+  /** Cambia cada vez que sube o quita su foto; 0 = sin foto. Sirve para que el navegador no use una copia vieja. */
+  fotoVersion?: number;
 }

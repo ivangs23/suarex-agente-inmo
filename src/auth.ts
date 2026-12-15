@@ -23,6 +23,9 @@ export function verificarContrasena(contrasena: string, guardado: string): boole
 
 const hashToken = (t: string) => crypto.createHash("sha256").update(t).digest("hex");
 
+/** Columnas del usuario sin el hash ni la foto (la foto se sirve aparte). */
+const COLUMNAS = "u.id, u.agencia_id, u.email, u.nombre, u.rol, u.comercial_id, u.telegram_chat_id, u.telefono, u.cargo, u.foto_version, (u.foto is not null) as tiene_foto";
+
 const filaAUsuario = (f: any): Usuario => ({
   id: f.id,
   agenciaId: f.agencia_id,
@@ -31,7 +34,29 @@ const filaAUsuario = (f: any): Usuario => ({
   rol: f.rol,
   comercialId: f.comercial_id,
   telegramVinculado: Boolean(f.telegram_chat_id),
+  telefono: f.telefono ?? null,
+  cargo: f.cargo ?? null,
+  fotoVersion: f.tiene_foto ? Number(f.foto_version ?? 0) : 0,
 });
+
+/** Tipos de imagen que se aceptan como foto de perfil, con su firma al principio del archivo. */
+const FIRMAS_FOTO: Record<string, (b: Buffer) => boolean> = {
+  "image/jpeg": (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+  "image/png": (b) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
+  "image/webp": (b) => b.subarray(0, 4).toString("latin1") === "RIFF" && b.subarray(8, 12).toString("latin1") === "WEBP",
+};
+/** Tamaño máximo de la foto ya decodificada. El panel la recorta a 320×320 antes de subirla. */
+export const MAX_FOTO_BYTES = 512 * 1024;
+
+/** Comprueba una foto en data URL (data:image/jpeg;base64,…) y la devuelve como bytes. */
+export function leerFoto(dataUrl: string): { tipo: string; datos: Buffer } {
+  const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/.exec(dataUrl);
+  if (!m) throw new Error("La foto tiene que ser JPG, PNG o WebP");
+  const datos = Buffer.from(m[2], "base64");
+  if (datos.length > MAX_FOTO_BYTES) throw new Error("La foto es demasiado grande (máximo 512 KB)");
+  if (!FIRMAS_FOTO[m[1]](datos)) throw new Error("El archivo no es una imagen válida");
+  return { tipo: m[1], datos };
+}
 
 /** Minutos que vale el código para vincular Telegram. */
 const MINUTOS_CODIGO_TELEGRAM = 15;
@@ -51,12 +76,48 @@ export class Usuarios {
   }
 
   async porId(id: string) {
-    const [f] = await this.db.query("select * from usuarios where id = $1", [id]);
+    const [f] = await this.db.query(`select ${COLUMNAS} from usuarios u where u.id = $1`, [id]);
     return f ? filaAUsuario(f) : undefined;
   }
 
+  // ----- Perfil -----
+
+  /** Cambia los datos que el propio usuario puede editar. El email no: es con lo que entra. */
+  async actualizarPerfil(id: string, d: { nombre?: unknown; telefono?: unknown; cargo?: unknown }) {
+    const texto = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : undefined);
+    const nombre = texto(d.nombre, 80);
+    if (nombre !== undefined && !nombre) throw new Error("El nombre no puede quedar vacío");
+    const telefono = texto(d.telefono, 30);
+    const cargo = texto(d.cargo, 60);
+    await this.db.query(
+      `update usuarios set nombre = coalesce($2, nombre),
+         telefono = case when $3::text is null then telefono else nullif($3, '') end,
+         cargo = case when $4::text is null then cargo else nullif($4, '') end
+       where id = $1`,
+      [id, nombre ?? null, telefono ?? null, cargo ?? null],
+    );
+    return (await this.porId(id))!;
+  }
+
+  async ponerFoto(id: string, dataUrl: string) {
+    const { tipo, datos } = leerFoto(dataUrl);
+    await this.db.query("update usuarios set foto = $2, foto_tipo = $3, foto_version = foto_version + 1 where id = $1", [id, datos, tipo]);
+    return (await this.porId(id))!;
+  }
+
+  async quitarFoto(id: string) {
+    await this.db.query("update usuarios set foto = null, foto_tipo = null, foto_version = foto_version + 1 where id = $1", [id]);
+    return (await this.porId(id))!;
+  }
+
+  async foto(id: string): Promise<{ tipo: string; datos: Buffer } | undefined> {
+    const [f] = await this.db.query("select foto, foto_tipo from usuarios where id = $1", [id]);
+    if (!f?.foto || !FIRMAS_FOTO[f.foto_tipo]) return undefined;
+    return { tipo: f.foto_tipo, datos: Buffer.from(f.foto) };
+  }
+
   async deAgencia(agenciaId: string) {
-    return (await this.db.query("select * from usuarios where agencia_id = $1 order by nombre", [agenciaId])).map(filaAUsuario);
+    return (await this.db.query(`select ${COLUMNAS} from usuarios u where u.agencia_id = $1 order by u.nombre`, [agenciaId])).map(filaAUsuario);
   }
 
   // ----- Telegram del equipo -----
@@ -73,17 +134,17 @@ export class Usuarios {
   async vincularTelegram(agenciaId: string, codigo: string, chatId: string, ahora = new Date()): Promise<Usuario | undefined> {
     const [f] = await this.db.query(
       `update usuarios set telegram_chat_id = $3, telegram_codigo = null, telegram_codigo_hasta = null
-       where agencia_id = $1 and telegram_codigo = $2 and telegram_codigo_hasta > $4 returning *`,
+       where agencia_id = $1 and telegram_codigo = $2 and telegram_codigo_hasta > $4 returning id`,
       [agenciaId, codigo.toUpperCase(), chatId, ahora.toISOString()],
     );
     if (!f) return undefined;
     // Un chat solo puede ser de un usuario de la agencia
     await this.db.query("update usuarios set telegram_chat_id = null where agencia_id = $1 and telegram_chat_id = $2 and id <> $3", [agenciaId, chatId, f.id]);
-    return filaAUsuario(f);
+    return this.porId(f.id);
   }
 
   async porTelegram(agenciaId: string, chatId: string): Promise<Usuario | undefined> {
-    const [f] = await this.db.query("select * from usuarios where agencia_id = $1 and telegram_chat_id = $2", [agenciaId, chatId]);
+    const [f] = await this.db.query(`select ${COLUMNAS} from usuarios u where u.agencia_id = $1 and u.telegram_chat_id = $2`, [agenciaId, chatId]);
     return f ? filaAUsuario(f) : undefined;
   }
 
@@ -140,7 +201,7 @@ export class Usuarios {
   async usuarioDeSesion(token: string | undefined): Promise<Usuario | undefined> {
     if (!token) return undefined;
     const [f] = await this.db.query(
-      `select u.* from sesiones s join usuarios u on u.id = s.usuario_id left join agencias a on a.id = u.agencia_id
+      `select ${COLUMNAS} from sesiones s join usuarios u on u.id = s.usuario_id left join agencias a on a.id = u.agencia_id
        where s.id = $1 and s.expira > now() and (u.agencia_id is null or a.activa)`,
       [hashToken(token)],
     );

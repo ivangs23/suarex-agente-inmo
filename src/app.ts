@@ -198,6 +198,41 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     }),
   );
 
+  // Perfil del propio usuario: nombre, teléfono, cargo y foto
+  app.patch(
+    "/api/yo",
+    sesion,
+    a(async (req, res) => {
+      try {
+        res.json(await usuarios.actualizarPerfil(req.usuario!.id, req.body ?? {}));
+      } catch (e) {
+        res.status(400).json({ error: (e as Error).message });
+      }
+    }),
+  );
+  app.put(
+    "/api/yo/foto",
+    sesion,
+    a(async (req, res) => {
+      try {
+        res.json(await usuarios.ponerFoto(req.usuario!.id, String(req.body?.foto ?? "")));
+      } catch (e) {
+        res.status(400).json({ error: (e as Error).message });
+      }
+    }),
+  );
+  app.delete("/api/yo/foto", sesion, a(async (req, res) => res.json(await usuarios.quitarFoto(req.usuario!.id))));
+  app.get(
+    "/api/yo/foto",
+    sesion,
+    a(async (req, res) => {
+      const f = await usuarios.foto(req.usuario!.id);
+      if (!f) return res.sendStatus(404);
+      res.set({ "Content-Type": f.tipo, "Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'" });
+      res.send(f.datos);
+    }),
+  );
+
   // Telegram del equipo: avisos al momento y asistente interno en el bot de la agencia
   app.get(
     "/api/yo/telegram",
