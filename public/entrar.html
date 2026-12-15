@@ -4,6 +4,12 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Entrar · Asistente de leads</title>
+<link rel="manifest" href="/manifest.webmanifest" />
+<meta name="theme-color" content="#0f2c26" />
+<link rel="apple-touch-icon" href="/iconos/apple-touch-icon.png" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-title" content="SuarEx" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
 <link rel="stylesheet" href="/estilos.css" />
 </head>
 <body class="acceso">
@@ -15,6 +21,16 @@
   <div class="campo"><label>Contraseña</label><input name="contrasena" type="password" autocomplete="current-password" required /></div>
   <p class="error" id="error"></p>
   <button class="primario">Entrar</button>
+  <p class="ayuda" style="text-align:center;margin-top:14px"><button type="button" class="enlace" id="olvide">¿Has olvidado tu contraseña?</button></p>
+</form>
+<form class="tarjeta caja" id="form-recuperar" hidden>
+  <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#eaf5f0" stroke-width="2.6" stroke-linecap="round"><path d="M8 17 11 7M13 17l3-10"/><circle cx="18.5" cy="7" r="1.2" fill="#eaf5f0"/></svg></div>
+  <h1>Recupera tu <span class="serif">acceso</span></h1>
+  <div class="ayuda" id="recuperar-texto">Escribe tu email y te mandamos un enlace para poner una contraseña nueva.</div>
+  <div class="campo" id="recuperar-campo"><label>Email</label><input name="email" type="email" autocomplete="username" required /></div>
+  <p class="error" id="error-recuperar"></p>
+  <button class="primario" id="recuperar-boton">Enviarme el enlace</button>
+  <p class="ayuda" style="text-align:center;margin-top:14px"><button type="button" class="enlace" id="volver">Volver a entrar</button></p>
 </form>
 <script>
   document.getElementById("form").addEventListener("submit", async (e) => {
@@ -28,6 +44,29 @@
     });
     if (r.ok) return (location.href = "/app");
     err.textContent = (await r.json().catch(() => ({}))).error ?? "No se pudo entrar";
+  });
+  const entrar = document.getElementById("form");
+  const recuperar = document.getElementById("form-recuperar");
+  document.getElementById("olvide").addEventListener("click", () => {
+    recuperar.elements.email.value = entrar.elements.email.value;
+    entrar.hidden = true;
+    recuperar.hidden = false;
+    recuperar.elements.email.focus();
+  });
+  document.getElementById("volver").addEventListener("click", () => {
+    recuperar.hidden = true;
+    entrar.hidden = false;
+  });
+  recuperar.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const err = document.getElementById("error-recuperar");
+    err.textContent = "";
+    const email = recuperar.elements.email.value.trim();
+    const r = await fetch("/api/auth/recuperar", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email }) });
+    if (!r.ok) return (err.textContent = (await r.json().catch(() => ({}))).error ?? "No se pudo enviar");
+    document.getElementById("recuperar-texto").textContent = `Si ${email} tiene cuenta, en unos minutos te llega un email con el enlace (mira también en spam). Caduca en 1 hora.`;
+    document.getElementById("recuperar-campo").hidden = true;
+    document.getElementById("recuperar-boton").hidden = true;
   });
 </script>
 </body>

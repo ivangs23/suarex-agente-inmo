@@ -2,7 +2,7 @@ import { cifrar, descifrar } from "./cifrado.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type { Db } from "./db/index.js";
-import type { Aviso, Comercial, HistorialModelo, Inmueble, Lead, MensajeVisible, Operacion, Visita, Solicitud } from "./tipos.js";
+import type { Aviso, Comercial, HistorialModelo, Inmueble, Lead, MensajeVisible, NotaLead, Operacion, Visita, Solicitud } from "./tipos.js";
 
 /** Avisa de cambios para refrescar los paneles en vivo (SSE). */
 export const bus = new EventEmitter();
@@ -73,7 +73,15 @@ const filaAOperacion = (f: any): Operacion => ({
 });
 
 const filaAMensaje = (f: any): MensajeVisible => ({ id: f.id, de: f.de, canal: f.canal, texto: f.texto, en: f.en, asunto: f.asunto, plantilla: f.plantilla });
-export const filaAVisita = (f: any): Visita => ({ id: f.id, leadId: f.lead_id, ref: f.ref, comercialId: f.comercial_id, inicio: f.inicio, fin: f.fin, estado: f.estado, creadaEn: f.creada_en });
+export const filaAVisita = (f: any): Visita => ({ id: f.id, leadId: f.lead_id, ref: f.ref, comercialId: f.comercial_id, inicio: f.inicio, fin: f.fin, estado: f.estado, resultado: f.resultado ?? null, creadaEn: f.creada_en });
+const filaANota = (f: any): NotaLead => ({
+  id: f.id,
+  leadId: f.lead_id,
+  autorId: f.autor_id,
+  autor: f.autor,
+  texto: f.texto,
+  en: f.en instanceof Date ? f.en.toISOString() : f.en,
+});
 const filaAAviso = (f: any): Aviso => ({ id: f.id, leadId: f.lead_id, comercialId: f.comercial_id, tipo: f.tipo, urgencia: f.urgencia, texto: f.texto, en: f.en });
 export const filaAComercial = (f: any): Comercial => ({
   id: f.id,
@@ -385,6 +393,76 @@ export class Repo {
 
   async marcarRecordatorio(visitaId: string) {
     await this.db.query("update visitas set recordatorio_en = $3 where agencia_id = $1 and id = $2", [this.agenciaId, visitaId, this.ahora()]);
+  }
+
+  /**
+   * Cambia el día y la hora de una visita agendada (misma duración). Falla si el comercial ya tiene
+   * otra visita a esa hora. El recordatorio al cliente se vuelve a enviar para la hora nueva.
+   */
+  async reprogramarVisita(id: string, inicio: Date): Promise<{ antes: Visita; ahora: Visita } | { error: string } | null> {
+    const [f] = await this.db.query("select * from visitas where agencia_id = $1 and id = $2 and estado = 'agendada'", [this.agenciaId, id]);
+    if (!f) return null;
+    const antes = filaAVisita(f);
+    const duracion = Date.parse(new Date(antes.fin).toISOString()) - Date.parse(new Date(antes.inicio).toISOString());
+    const fin = new Date(inicio.getTime() + duracion);
+    const [choque] = await this.db.query(
+      `select 1 from visitas where agencia_id = $1 and comercial_id = $2 and estado = 'agendada' and id <> $3
+       and inicio < $5 and fin > $4 limit 1`,
+      [this.agenciaId, antes.comercialId, id, inicio.toISOString(), fin.toISOString()],
+    );
+    if (choque) return { error: "El comercial ya tiene otra visita a esa hora" };
+    const [g] = await this.db.query(
+      "update visitas set inicio = $3, fin = $4, recordatorio_en = null, resultado = null where agencia_id = $1 and id = $2 returning *",
+      [this.agenciaId, id, inicio.toISOString(), fin.toISOString()],
+    );
+    this.avisar("visita");
+    return { antes, ahora: filaAVisita(g) };
+  }
+
+  /** El comercial marca cómo fue la visita (o lo desmarca con null). */
+  async marcarResultadoVisita(id: string, resultado: "hecha" | "no_vino" | null): Promise<Visita | null> {
+    const [f] = await this.db.query(
+      "update visitas set resultado = $3 where agencia_id = $1 and id = $2 and estado = 'agendada' returning *",
+      [this.agenciaId, id, resultado],
+    );
+    if (!f) return null;
+    this.avisar("visita");
+    return filaAVisita(f);
+  }
+
+  // ----- Notas del equipo -----
+
+  async notas(leadId: string): Promise<NotaLead[]> {
+    const filas = await this.db.query("select * from notas_lead where agencia_id = $1 and lead_id = $2 order by en desc", [this.agenciaId, leadId]);
+    return filas.map(filaANota);
+  }
+
+  async crearNota(leadId: string, d: { autorId: string | null; autor: string; texto: string }): Promise<NotaLead | null> {
+    const [lead] = await this.db.query("select 1 from leads where agencia_id = $1 and id = $2", [this.agenciaId, leadId]);
+    if (!lead) return null;
+    const id = randomUUID();
+    const [f] = await this.db.query(
+      "insert into notas_lead (id, agencia_id, lead_id, autor_id, autor, texto, en) values ($1, $2, $3, $4, $5, $6, $7) returning *",
+      [id, this.agenciaId, leadId, d.autorId, d.autor, d.texto, this.ahora()],
+    );
+    this.avisar("lead");
+    return filaANota(f);
+  }
+
+  /** Borra una nota. Con `soloDe`, solo si la escribió ese usuario. */
+  async borrarNota(leadId: string, id: string, soloDe?: string): Promise<boolean> {
+    const filas = await this.db.query(
+      `delete from notas_lead where agencia_id = $1 and lead_id = $2 and id = $3 ${soloDe ? "and autor_id = $4" : ""} returning id`,
+      soloDe ? [this.agenciaId, leadId, id, soloDe] : [this.agenciaId, leadId, id],
+    );
+    if (filas.length) this.avisar("lead");
+    return filas.length > 0;
+  }
+
+  /** Cuántas notas tiene cada contacto (para enseñarlo en la lista). */
+  async cuentaNotas(): Promise<Map<string, number>> {
+    const filas = await this.db.query("select lead_id, count(*)::int as n from notas_lead where agencia_id = $1 group by lead_id", [this.agenciaId]);
+    return new Map(filas.map((f) => [f.lead_id, Number(f.n)]));
   }
 
   /** URL secreta del calendario de un comercial: se crea la primera vez o al regenerarla. */

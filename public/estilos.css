@@ -67,7 +67,7 @@ button:disabled { opacity: .45; cursor: default; }
 
 /* ---------- Estructura del panel (app.html) ---------- */
 main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-body:has(#pestanas) { display: grid; grid-template-columns: 112px 1fr; grid-template-rows: auto 1fr; height: 100vh; }
+body:has(#pestanas) { display: grid; grid-template-columns: 112px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100vh; height: 100dvh; }
 body:has(#pestanas) > header { grid-column: 2; grid-row: 1; }
 body:has(#pestanas) > main { grid-column: 2; grid-row: 2; padding: 6px 20px 20px 4px; }
 
@@ -248,7 +248,14 @@ label.boton:hover { transform: translateY(-1px); box-shadow: var(--sombra); }
 #resumen-importar ul { max-height: 220px; overflow-y: auto; padding-left: 18px; font-size: 13px; }
 button.enlace { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; text-decoration: underline dotted; border-radius: 4px; }
 button.enlace:hover:not(:disabled) { background: none; box-shadow: none; transform: none; color: var(--ink); }
-.visita .cancelar { float: right; font-size: 11px; padding: 2px 9px; }
+.visita-acciones { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.visita-acciones button { font-size: 11.5px; padding: 3px 10px; }
+.resultado { display: inline-flex; gap: 0; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; background: #fff; }
+.resultado button { border: none; border-radius: 0; background: none; }
+.resultado button + button { border-left: 1px solid var(--line); }
+.resultado button.activo { background: var(--brand-soft); color: var(--brand); font-weight: 600; }
+.resultado button.activo[data-resultado="no_vino"] { background: #fdecea; color: var(--hot); }
+.visita.hecha { border-left-color: #1f9d6c; } .visita.no_vino { border-left-color: var(--hot); }
 .serif { font-family: var(--serif); font-style: italic; font-weight: 400; letter-spacing: 0; }
 
 /* ---------- Pantalla de entrada (splash) ---------- */
@@ -525,23 +532,116 @@ body:has(#v-crm:not([hidden])) #metricas { display: none; }
   .crm-fila { grid-template-columns: 26px 1fr; }
   .crm-nota { grid-column: 2; }
   .crm-filtros input { width: 100%; }
-  .crm-tablero { grid-template-columns: repeat(5, 78vw); }
 }
 
-/* ---------- Pantallas estrechas ---------- */
-@media (max-width: 1100px) {
-  .vista.conversaciones { grid-template-columns: 250px 1fr; }
-  .vista.conversaciones > section:last-child { display: none; }
+/* ---------- Ficha editable, notas y visitas del contacto ---------- */
+.ficha-cab { display: flex; align-items: center; gap: 6px; padding-right: 12px; }
+.ficha-cab h2 { flex: 1; }
+.ficha-cab #editar-lead { font-size: 12px; padding: 4px 12px; }
+section h2 small.modo { text-transform: none; letter-spacing: 0; font-weight: 400; margin-left: 4px; }
+.ficha a { color: inherit; text-decoration-color: rgba(20, 45, 38, .25); }
+#ficha .fila-botones { justify-content: flex-start; }
+#ficha .fila-botones button { font-size: 12px; padding: 5px 12px; }
+.form-nota { display: flex; gap: 8px; align-items: flex-end; margin-bottom: 10px; }
+.form-nota textarea { flex: 1; resize: vertical; min-height: 42px; max-height: 200px; border-radius: 14px; padding: 9px 12px; }
+.form-nota button { padding: 8px 14px; }
+.nota { padding: 9px 12px; border-radius: var(--r-md); background: #fffbea; border: 1px solid #f4e6b0; margin-bottom: 8px; font-size: 13px; white-space: pre-wrap; }
+.nota-cab { font-size: 11.5px; color: var(--muted); margin-bottom: 2px; white-space: normal; }
+.nota-cab b { color: var(--ink); font-weight: 600; }
+.nota-cab .enlace { float: right; font-size: 11.5px; color: var(--muted); }
+.rejilla.dos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#dlg-lead { width: min(620px, 94vw); }
+#dlg-lead .campo label { margin-top: 0; }
+.lead .notas-n { font-size: 10.5px; color: #8a6d00; background: #fff6d6; border-radius: 999px; padding: 1px 7px; }
+
+/* Arrastrar en el tablero */
+.ctarjeta[draggable="true"] { cursor: grab; }
+.ctarjeta.arrastrada { opacity: .45; }
+.crm-tablero.arrastrando .col { transition: background .2s, border-color .2s, box-shadow .2s; }
+.col.destino { border-color: rgba(47, 138, 115, .55); box-shadow: 0 0 0 3px rgba(47, 138, 115, .14) inset; background: rgba(226, 241, 235, .7); }
+.crm-tablero.arrastrando .col.visita { opacity: .6; }
+
+/* Banda para activar los avisos */
+.banda-avisos {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; padding: 12px 16px;
+  border-radius: var(--r-lg); background: linear-gradient(135deg, #fff7ef, #fdeee2); border: 1px solid rgba(243, 164, 108, .35); box-shadow: var(--sombra); font-size: 13px;
+  animation: sube .6s var(--suave) both;
 }
+dialog label.interruptor { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--ink); margin-top: 14px; cursor: pointer; }
+dialog label.interruptor input { width: 18px; height: 18px; }
+[data-icono="campana"] { --icono: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9M10 20a2 2 0 0 0 4 0'/%3E%3C/svg%3E"); }
+
+/* Botones que solo existen en pantallas estrechas */
+.solo-movil, .solo-estrecho { display: none; }
+button.volver { font-size: 22px; line-height: 1; padding: 2px 12px 6px; flex: none; }
+.chat-quien { flex: 1; min-width: 0; }
+.chat-quien #chat-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#chat-acciones { display: flex; gap: 6px; }
+
+/* ---------- Tablet: la ficha se abre en lugar de la conversación ---------- */
+@media (max-width: 1100px) {
+  .solo-estrecho { display: inline-flex; }
+  .vista.conversaciones { grid-template-columns: 250px minmax(0, 1fr); }
+  .vista.conversaciones > section:last-child { display: none; }
+  .vista.conversaciones[data-paso="ficha"] > #chat { display: none; }
+  .vista.conversaciones[data-paso="ficha"] > #panel-ficha { display: flex; }
+}
+
+/* ---------- Móvil ---------- */
 @media (max-width: 760px) {
-  body:has(#pestanas) { grid-template-columns: 1fr; grid-template-rows: auto auto 1fr; }
-  body:has(#pestanas) > header { grid-column: 1; grid-row: 1; padding-right: 64px; }
-  nav.pestanas { grid-row: 2; flex-direction: row; margin: 0 12px; padding: 6px; border-radius: 22px; overflow-x: auto; }
-  nav.pestanas::before { display: none; }
-  nav.pestanas button { flex: 1; min-width: 70px; }
-  nav.pestanas .indicador { display: none; }
-  nav.pestanas button.activa { background: #e7f4ee; }
-  body:has(#pestanas) > main { grid-column: 1; grid-row: 3; padding: 10px 12px 12px; }
-  .vista.conversaciones { grid-template-columns: 1fr; overflow-y: auto; }
-  .vista.conversaciones > section { min-height: 60vh; }
+  body:has(#pestanas) { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  body:has(#pestanas) > header { grid-column: 1; padding: 14px 64px 8px 16px; gap: 10px; }
+  header h1 { font-size: 19px; }
+  #metricas { display: none; }
+  .acciones { flex-wrap: nowrap; overflow-x: auto; flex: 1 1 100%; min-width: 0; padding-bottom: 2px; scrollbar-width: none; }
+  .acciones button { white-space: nowrap; font-size: 13px; padding: 6px 12px; }
+  body:has(#pestanas) > main { grid-column: 1; grid-row: 2; padding: 4px 10px calc(92px + env(safe-area-inset-bottom)); }
+
+  /* Barra de pestañas fija abajo, como una app */
+  nav.pestanas {
+    position: fixed; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 30; margin: 0;
+    grid-row: auto; flex-direction: row; padding: 6px; border-radius: 24px; overflow-x: auto; scrollbar-width: none; gap: 2px;
+  }
+  nav.pestanas::before, nav.pestanas .indicador { display: none; }
+  nav.pestanas button { flex: 1 0 auto; min-width: 62px; padding: 8px 8px 6px; font-size: 10px; white-space: nowrap; }
+  nav.pestanas button.activa, nav.pestanas button.activa:hover:not(:disabled) { background: #e7f4ee; color: var(--deep); }
+
+  .vista { border-radius: 0; }
+  .vista.conversaciones { grid-template-columns: minmax(0, 1fr); overflow: hidden; }
+  .vista.conversaciones > section { min-height: 0; display: none; }
+  .vista.conversaciones[data-paso="lista"] > section:first-child,
+  .vista.conversaciones[data-paso="chat"] > #chat,
+  .vista.conversaciones[data-paso="ficha"] > #panel-ficha { display: flex; }
+  .solo-movil { display: inline-flex; }
+  #chat-cabecera { padding: 10px 10px 10px 6px; gap: 6px; }
+  #chat-acciones button, #ver-ficha { font-size: 12px; padding: 5px 10px; white-space: nowrap; }
+  #mensajes { padding: 14px 10px; }
+  .msg { max-width: 86%; }
+  #composer { padding: 8px; }
+  #composer select { max-width: 96px; }
+
+  .contenedor { padding: 4px 0 16px; }
+  .tarjeta { padding: 16px 14px; }
+  .fila-botones { justify-content: flex-start; }
+  .rejilla.dos { grid-template-columns: minmax(0, 1fr); }
+  dialog { padding: 20px 16px; width: 96vw; max-height: 92dvh; }
+
+  /* Tablas como tarjetas: cada fila es un bloque y cada celda lleva su título */
+  table, tbody, tr, td { display: block; width: 100%; }
+  thead { display: none; }
+  .contenedor > table, .contenedor > div > table:only-child { background: none; border: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+  tbody tr { background: rgba(255, 255, 255, .8); border: 1px solid var(--line); border-radius: var(--r-md); margin-bottom: 10px; padding: 6px 4px; }
+  td { border: none; padding: 5px 10px; display: flex; flex-wrap: wrap; gap: 6px 12px; justify-content: space-between; align-items: baseline; text-align: right; white-space: normal !important; }
+  td::before { content: attr(data-etiqueta); color: var(--muted); font-size: 12px; text-align: left; flex: none; }
+  td:not([data-etiqueta])::before, td[data-etiqueta=""]::before { display: none; }
+  td[data-etiqueta=""] { justify-content: flex-end; }
+  td.vacio, td[colspan] { display: block; text-align: center; }
+  td[colspan]::before { display: none; }
+
+  .crm { min-width: 0; }
+  .crm-tablero { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 80%; width: 100%; min-width: 0; scroll-snap-type: x mandatory; padding-bottom: 6px; }
+  .crm-tablero > .col { scroll-snap-align: start; }
+  .crm-cab-tablero { flex-direction: column; align-items: stretch; }
+  .crm-filtros { flex-direction: column; }
+  .banda-avisos { flex-direction: column; align-items: stretch; }
 }

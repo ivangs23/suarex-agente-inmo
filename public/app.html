@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect width=%2216%22 height=%2216%22 rx=%224%22 fill=%22%230f2c26%22/%3E%3C/svg%3E" />
 <title>Asistente de leads</title>
+<link rel="manifest" href="/manifest.webmanifest" />
+<meta name="theme-color" content="#0f2c26" />
+<link rel="apple-touch-icon" href="/iconos/apple-touch-icon.png" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-title" content="SuarEx" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
 <link rel="stylesheet" href="/estilos.css" />
 </head>
 <body>
@@ -36,6 +42,7 @@
   <div class="perfil-menu" id="perfil-menu" role="menu" hidden>
     <div class="perfil-cabecera"><span class="avatar" id="perfil-avatar-menu"></span><div><b id="perfil-menu-nombre"></b><small id="perfil-menu-rol"></small></div></div>
     <button role="menuitem" data-icono="perfil" id="abrir-perfil">Mi perfil</button>
+    <button role="menuitem" data-icono="campana" id="mis-avisos">Avisos en este dispositivo</button>
     <button role="menuitem" data-icono="telegram" id="mi-telegram" hidden>Mi Telegram</button>
     <button role="menuitem" data-icono="llave" id="menu-contrasena">Cambiar contraseña</button>
     <button role="menuitem" data-icono="ayuda" id="btn-ayuda" hidden>Ayuda</button>
@@ -46,13 +53,17 @@
   </div>
 </div>
 <main>
-  <div class="vista conversaciones" id="v-conversaciones">
+  <div class="banda-avisos" id="banda-avisos" hidden>
+    <span><b>¿Te avisamos cuando un cliente te necesite?</b> Notificación y sonido en este dispositivo, aunque tengas el panel en segundo plano.</span>
+    <span class="fila-botones" style="margin:0"><button type="button" id="banda-no">Ahora no</button><button type="button" class="primario" id="banda-si">Activar avisos</button></span>
+  </div>
+  <div class="vista conversaciones" id="v-conversaciones" data-paso="lista">
     <section>
       <h2>Contactos</h2>
       <div class="scroll" id="leads"></div>
     </section>
     <section id="chat">
-      <div id="chat-cabecera"><div><b id="chat-nombre">Elige un contacto</b><div class="modo" id="chat-sub"></div></div><div id="chat-acciones"></div></div>
+      <div id="chat-cabecera"><button type="button" class="solo-movil volver" id="volver-lista" aria-label="Volver a los contactos">‹</button><div class="chat-quien"><b id="chat-nombre">Elige un contacto</b><div class="modo" id="chat-sub"></div></div><div id="chat-acciones"></div><button type="button" class="solo-estrecho" id="ver-ficha">Ficha</button></div>
       <div class="scroll"><div id="mensajes"></div></div>
       <div id="composer" hidden>
         <select id="canal"><option value="whatsapp">WhatsApp</option><option value="telegram">Telegram</option><option value="email">Email</option></select>
@@ -60,10 +71,19 @@
         <button class="primario" id="enviar">Enviar</button>
       </div>
     </section>
-    <section>
-      <h2>Ficha</h2>
+    <section id="panel-ficha">
+      <div class="ficha-cab"><button type="button" class="solo-estrecho volver" id="volver-chat" aria-label="Volver a la conversación">‹</button><h2>Ficha</h2><button type="button" id="editar-lead" hidden>Editar</button></div>
       <div class="scroll">
         <div class="bloque" id="ficha"><div class="vacio">La ficha del contacto aparece aquí.</div></div>
+        <div id="ficha-extra" hidden>
+          <h2>Visitas de este contacto</h2>
+          <div class="bloque" id="visitas-lead"></div>
+          <h2>Notas del equipo <small class="modo">no las ve el cliente</small></h2>
+          <div class="bloque">
+            <form id="form-nota" class="form-nota"><textarea name="texto" maxlength="2000" placeholder="Ej.: prefiere que le llamen por la tarde" rows="2" required></textarea><button class="primario">Añadir</button></form>
+            <div id="notas-lead"></div>
+          </div>
+        </div>
         <h2>Agenda de visitas</h2>
         <div class="bloque" id="agenda"></div>
         <h2>Avisos</h2>
@@ -163,7 +183,7 @@
         <form id="form-usuario" class="rejilla" style="margin-top:12px">
           <div class="campo"><label>Nombre</label><input name="nombre" required /></div>
           <div class="campo"><label>Email</label><input name="email" type="email" required /></div>
-          <div class="campo"><label>Contraseña inicial (mín. 10)</label><input name="contrasena" type="password" minlength="10" required /></div>
+          <div class="campo"><label>Contraseña inicial (vacío = le llega un email para que la ponga)</label><input name="contrasena" type="password" minlength="10" autocomplete="new-password" placeholder="Mejor vacía" /></div>
           <div class="campo"><label>Rol</label><select name="rol"><option value="comercial">Comercial (atiende conversaciones)</option><option value="admin">Administrador (además configura)</option></select></div>
           <div class="campo"><label>Es el comercial…</label><select name="comercialId" id="sel-comercial-usuario"></select></div>
           <div class="campo" style="align-self:end"><button class="primario">Crear usuario</button></div>
@@ -474,6 +494,49 @@
     <label>Notas</label><input name="notas" />
     <label><input type="checkbox" name="marcar" style="width:auto" checked /> Marcar el piso como vendido o alquilado</label>
     <div class="botones"><button value="cancel" formnovalidate>Cancelar</button><button class="primario" value="ok">Guardar</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-lead">
+  <form method="dialog" id="form-lead">
+    <b>Editar contacto</b>
+    <div class="rejilla dos">
+      <div class="campo"><label>Nombre</label><input name="nombre" maxlength="120" /></div>
+      <div class="campo"><label>Teléfono</label><input name="telefono" maxlength="40" inputmode="tel" /></div>
+      <div class="campo"><label>Email</label><input name="email" type="email" maxlength="200" /></div>
+      <div class="campo"><label>Temperatura</label><select name="temperatura"><option value="">Sin marcar</option><option value="caliente">Caliente</option><option value="templado">Templado</option><option value="frio">Frío</option></select></div>
+      <div class="campo"><label>Etapa</label><select name="estado" id="lead-estado"></select></div>
+      <div class="campo"><label>Comercial</label><select name="comercialId" id="lead-comercial"></select></div>
+      <div class="campo" style="grid-column:1/-1"><label>Piso de interés</label><select name="inmuebleRef" id="lead-inmueble"></select></div>
+    </div>
+    <div id="lead-preguntas" class="rejilla dos" style="margin-top:4px"></div>
+    <p class="ayuda" id="lead-ayuda-estado"></p>
+    <p class="error" id="error-lead"></p>
+    <div class="botones"><button value="cancel" formnovalidate>Cancelar</button><button class="primario" value="ok">Guardar</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-visita">
+  <form method="dialog" id="form-visita">
+    <b>Cambiar la visita</b>
+    <p class="ayuda" id="visita-info"></p>
+    <label>Nuevo día y hora</label><input name="inicio" type="datetime-local" required />
+    <p class="ayuda">Dura lo mismo que antes. Al cliente no se le avisa solo: díselo tú o pídeselo al asistente. El recordatorio se enviará para la hora nueva.</p>
+    <p class="error" id="error-visita"></p>
+    <div class="botones"><button value="cancel" formnovalidate>Cancelar</button><button class="primario" value="ok">Cambiar</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-avisos">
+  <form method="dialog">
+    <b>Avisos en este dispositivo</b>
+    <p class="ayuda">Te avisamos cuando un cliente pide hablar con una persona, cuando te escribe en una conversación que llevas tú, cuando se agenda o cambia una visita y cuando un propietario quiere vender. Los comerciales reciben los suyos; los administradores, todos.</p>
+    <label class="interruptor"><input type="checkbox" id="pref-notif" /> Notificaciones del navegador</label>
+    <p class="ayuda" id="notif-estado"></p>
+    <label class="interruptor"><input type="checkbox" id="pref-sonido" /> Sonido</label>
+    <label class="interruptor"><input type="checkbox" id="pref-titulo" /> Número de avisos en el título de la pestaña</label>
+    <p class="ayuda" id="notif-ios" hidden>En iPhone, primero añade el panel a la pantalla de inicio (botón Compartir → «Añadir a pantalla de inicio») y ábrelo desde ahí: Apple solo deja enviar notificaciones a las webs instaladas.</p>
+    <div class="botones"><button type="button" id="probar-aviso">Probar</button><button class="primario" value="ok">Listo</button></div>
   </form>
 </dialog>
 

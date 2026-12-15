@@ -227,3 +227,26 @@ alter table usuarios add column if not exists cargo text;
 alter table usuarios add column if not exists foto bytea;
 alter table usuarios add column if not exists foto_tipo text;
 alter table usuarios add column if not exists foto_version integer not null default 0;
+
+-- Notas del equipo en la ficha de cada contacto (las escribe una persona, no el asistente)
+create table if not exists notas_lead (
+  id uuid primary key,
+  agencia_id uuid not null references agencias(id) on delete cascade,
+  lead_id uuid not null references leads(id) on delete cascade,
+  autor_id uuid references usuarios(id) on delete set null,
+  autor text not null,
+  texto text not null,
+  en timestamptz not null
+);
+create index if not exists notas_lead_lead on notas_lead(agencia_id, lead_id, en);
+
+-- Cómo fue la visita, según el comercial: hecha o el cliente no vino (null = sin marcar)
+alter table visitas add column if not exists resultado text;
+
+-- Enlaces de un solo uso para poner contraseña: recuperarla o la primera vez (invitación)
+create table if not exists enlaces_contrasena (
+  id text primary key, -- hash del token del enlace
+  usuario_id uuid not null references usuarios(id) on delete cascade,
+  motivo text not null check (motivo in ('recuperar', 'invitacion')),
+  expira timestamptz not null
+);

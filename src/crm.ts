@@ -65,7 +65,10 @@ export function fichaCrm(
   const t = ahora.getTime();
   const propias = visitas.filter((v) => v.leadId === lead.id && v.estado !== "cancelada");
   const proxima = propias.filter((v) => Date.parse(v.fin) > t).sort((a, b) => a.inicio.localeCompare(b.inicio))[0] ?? null;
-  const hecha = propias.some((v) => Date.parse(v.fin) <= t);
+  // Pasada y no marcada como «no vino» cuenta como hecha; si el comercial marcó que no vino, no.
+  const pasadas = propias.filter((v) => Date.parse(v.fin) <= t);
+  const hecha = pasadas.some((v) => v.resultado !== "no_vino");
+  const noVino = !hecha && pasadas.some((v) => v.resultado === "no_vino");
 
   const ult = lead.mensajes.at(-1);
   const ultimaActividad = ult?.en ?? lead.creadoEn;
@@ -114,6 +117,7 @@ export function fichaCrm(
       : "Lo lleva una persona del equipo. Devuélvelo al asistente cuando acabes.";
   else if (proxima) siguientePaso = `Visita el ${fechaCorta(proxima.inicio, zona)}. Prepárala.`;
   else if (hecha) siguientePaso = "Ya visitó el piso: llámale para cerrar.";
+  else if (noVino) siguientePaso = "No vino a la visita: llámale para buscar otro día.";
   else if (lead.estado === "cualificado") siguientePaso = "Está cualificado: proponle una visita.";
   else if (!esperandoDesde && lead.seguimientosEnviados > 0)
     siguientePaso = `No contesta. El asistente le ha escrito ${lead.seguimientosEnviados} ${lead.seguimientosEnviados === 1 ? "vez" : "veces"} más.`;

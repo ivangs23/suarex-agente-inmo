@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="referrer" content="no-referrer" />
+<title>Poner contraseña · Asistente de leads</title>
+<link rel="manifest" href="/manifest.webmanifest" />
+<meta name="theme-color" content="#0f2c26" />
+<link rel="apple-touch-icon" href="/iconos/apple-touch-icon.png" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-title" content="SuarEx" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
+<link rel="stylesheet" href="/estilos.css" />
+</head>
+<body class="acceso">
+<form class="tarjeta caja" id="form">
+  <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#eaf5f0" stroke-width="2.6" stroke-linecap="round"><path d="M8 17 11 7M13 17l3-10"/><circle cx="18.5" cy="7" r="1.2" fill="#eaf5f0"/></svg></div>
+  <h1 id="titulo">Pon tu <span class="serif">contraseña</span></h1>
+  <div class="ayuda" id="para">Comprobando el enlace…</div>
+  <div id="campos" hidden>
+    <input type="email" name="email" autocomplete="username" hidden />
+    <div class="campo"><label>Contraseña nueva (mínimo 10 caracteres)</label><input name="contrasena" type="password" minlength="10" autocomplete="new-password" required /></div>
+    <div class="campo"><label>Repítela</label><input name="repetida" type="password" minlength="10" autocomplete="new-password" required /></div>
+  </div>
+  <p class="error" id="error"></p>
+  <button class="primario" id="boton" hidden>Guardar y entrar</button>
+  <p class="ayuda" style="text-align:center;margin-top:14px"><a href="/entrar">Volver a la entrada</a></p>
+</form>
+<script>
+  // El token va detrás de # para que no llegue a los registros del servidor ni a otras webs
+  const token = location.hash.slice(1);
+  const $ = (id) => document.getElementById(id);
+  const form = $("form");
+  async function post(ruta, cuerpo) {
+    const r = await fetch(ruta, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
+    const json = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(json.error ?? "No se pudo completar");
+    return json;
+  }
+  (async () => {
+    try {
+      if (!token) throw new Error("Falta el enlace. Ábrelo desde el email que te hemos enviado.");
+      const d = await post("/api/auth/enlace", { token });
+      if (d.motivo === "invitacion") {
+        const nombre = Object.assign(document.createElement("span"), { className: "serif", textContent: d.nombre.split(" ")[0] });
+        $("titulo").replaceChildren("Hola, ", nombre);
+      } else $("titulo").innerHTML = `Pon tu <span class="serif">contraseña nueva</span>`;
+      $("para").textContent = d.motivo === "invitacion" ? `Elige la contraseña con la que entrarás como ${d.email}.` : `Para ${d.email}. Al guardarla se cierran tus sesiones abiertas en otros dispositivos.`;
+      form.elements.email.value = d.email;
+      $("campos").hidden = false;
+      $("boton").hidden = false;
+      form.elements.contrasena.focus();
+    } catch (e) {
+      $("para").textContent = "";
+      $("error").textContent = e.message;
+    }
+  })();
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = form.elements;
+    $("error").textContent = "";
+    if (f.contrasena.value !== f.repetida.value) return ($("error").textContent = "Las dos contraseñas no coinciden");
+    $("boton").disabled = true;
+    try {
+      await post("/api/auth/contrasena-nueva", { token, contrasena: f.contrasena.value });
+      history.replaceState(null, "", "/contrasena");
+      location.href = "/app";
+    } catch (err) {
+      $("error").textContent = err.message;
+      $("boton").disabled = false;
+    }
+  });
+</script>
+</body>
+</html>

@@ -37,6 +37,12 @@ En el primer arranque se crean tu usuario de SuarEx y la agencia demo. Sin `DATA
 | **Administrador de la agencia** | `/app`: conversaciones, inmuebles, equipo (comerciales y usuarios), configuración del asistente y conexión de WhatsApp y email. |
 | **Comercial** | `/app`: conversaciones, agenda, avisos y cartera. Puede tomar una conversación y responder él. No configura nada. |
 
+**Accesos.** Al crear un usuario sin contraseña le llega un email para ponerla él (caduca en 3 días). En la entrada, «¿Has olvidado tu contraseña?» manda un enlace de un solo uso que caduca en 1 hora. Ambos necesitan el email saliente (`SMTP_HOST`); sin él, al crear el usuario el panel enseña el enlace para pasárselo a mano.
+
+**En el móvil.** El panel se puede instalar en la pantalla de inicio como una app. Cada persona activa en su perfil, en *Avisos en este dispositivo*, la notificación del navegador, el sonido y el número en el título de la pestaña: avisa cuando un cliente pide una persona, escribe en una conversación que lleva alguien del equipo, se agenda o cambia una visita o escribe un propietario. Con el panel cerrado, los avisos llegan por Telegram.
+
+**Ficha del contacto.** El equipo puede corregir los datos, la temperatura, la etapa, el comercial y el piso, dejar notas internas (no las ve el cliente ni el asistente), cambiar la hora de una visita y marcar si se hizo o el cliente no vino. En el tablero del CRM las tarjetas se arrastran de una etapa a otra.
+
 Cada agencia nueva arranca con una configuración por defecto, sin inmuebles ni comerciales. El administrador los completa desde el panel, sin tocar código.
 
 ## Guion para el vídeo demo (3 minutos)
