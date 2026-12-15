@@ -905,6 +905,8 @@ function abrirInmueble(i) {
     f.elements.f_cerca.value = (fi.cerca ?? []).join(", ");
   }
   f.querySelector(".ficha-inmueble").open = !!(i?.ficha && Object.keys(i.ficha).length);
+  for (const k of CAMPOS_PRIVADO) f.elements[`p_${k}`].value = i?.privado?.[k] ?? "";
+  f.querySelector(".privado-inmueble").open = false;
   const h = i?.historialPrecios ?? [];
   $("#historial-precio").hidden = h.length < 2;
   $("#historial-precio").innerHTML = h.length < 2 ? "" : "<b>Historial de precio:</b> " + h.map((x) => `${esc(Number(x.precio).toLocaleString("es-ES"))} € (${esc(new Date(x.fecha).toLocaleDateString("es-ES"))})`).join(" → ");
@@ -1000,6 +1002,7 @@ $("#tabla-inmuebles").addEventListener("click", seguro(async (e) => {
     await cargar();
   }
 }));
+const CAMPOS_PRIVADO = ["propietario", "telefono", "email", "captacion", "alta", "llaves", "notas"];
 // La ficha se manda siempre (vacía si se ha borrado todo) para que el servidor sepa que hay que cambiarla
 function leerFicha(f) {
   const ficha = {};
@@ -1032,6 +1035,7 @@ $("#form-inmueble").addEventListener("submit", async (e) => {
     comunidad: num("comunidad"), ibi: num("ibi"), condiciones: f.condiciones.value.trim() || undefined,
     descripcion: f.descripcion.value.trim() || undefined,
     ficha: leerFicha(f),
+    privado: Object.fromEntries(CAMPOS_PRIVADO.map((k) => [k, f[`p_${k}`].value.trim()]).filter(([, v]) => v)),
     estado: f.estado.value, comercial: f.comercial.value, url: f.url.value.trim(),
   };
   try {

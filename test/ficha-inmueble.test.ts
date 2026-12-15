@@ -31,3 +31,28 @@ test("ficha del inmueble: se guarda, se conserva si no se manda y el asistente l
   assert.equal((await t.pedir("PUT", ruta, { ...datos, ficha: {} })).status, 200);
   assert.equal(await leer(), undefined);
 });
+
+test("parte privada del inmueble: se guarda para el equipo y el asistente no la ve", async (tc) => {
+  const t = await montar(tc, [
+    [{ herramienta: { nombre: "ver_inmueble", entrada: { ref: "BM-101" } } }],
+    [{ texto: "Te cuento." }],
+  ]);
+  const inm = (await t.repo.inmuebles()).find((i) => i.ref === "BM-101")!;
+  const { fotos: _f, ref: _r, historialPrecios: _h, ...datos } = inm;
+  const ruta = `${t.A}/inmuebles/BM-101`;
+  const privado = { propietario: "Rosa Propietaria", telefono: "699000111", captacion: "Boca a boca", llaves: "En la oficina", notas: "" };
+  assert.equal((await t.pedir("PUT", ruta, { ...datos, privado })).status, 200);
+  const leer = async () => (await t.repo.inmuebles()).find((i) => i.ref === "BM-101")!.privado;
+  assert.deepEqual(await leer(), { propietario: "Rosa Propietaria", telefono: "699000111", captacion: "Boca a boca", llaves: "En la oficina" });
+  assert.equal((await t.pedir("PUT", ruta, { ...datos, precio: inm.precio })).status, 200);
+  assert.equal((await leer())?.propietario, "Rosa Propietaria", "sin mandarla, se conserva");
+  assert.equal((await t.pedir("PUT", ruta, { ...datos, privado: { dni: "x" } })).status, 400);
+
+  await t.post(t.A + "/sim/whatsapp", { telefono: "611222333", texto: "¿De quién es el piso de Ruzafa?" });
+  await t.motor.esperar();
+  const todo = JSON.stringify(t.modelo.peticiones);
+  assert.doesNotMatch(todo, /Rosa Propietaria|699000111|Boca a boca|En la oficina/);
+
+  assert.equal((await t.pedir("PUT", ruta, { ...datos, privado: {} })).status, 200);
+  assert.equal(await leer(), undefined);
+});

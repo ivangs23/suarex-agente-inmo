@@ -1,4 +1,4 @@
-import type { BusquedaGuardada, Comercial, EstadoInmueble, FichaInmueble } from "./tipos.js";
+import type { BusquedaGuardada, Comercial, EstadoInmueble, FichaInmueble, PrivadoInmueble } from "./tipos.js";
 import { esquemaInmueble } from "./validacion.js";
 import { numeroEs } from "./importar.js";
 
@@ -12,7 +12,8 @@ import { numeroEs } from "./importar.js";
  *  - demandas: { "Cod.", Cliente, Movil, "Tel. Domicilio", "Oper.", "Valor Máx.", "Tipo Inmueble", "Dorm.", Zona,
  *    Observaciones, "Fec. Alta" }
  *
- * Los datos del propietario no se importan: son de la agencia y el asistente no los necesita.
+ * Los datos del propietario y la captación van a la parte privada del inmueble: solo los ve el equipo,
+ * nunca el asistente.
  */
 
 export const HOST_FOTOS_INMOPC = "storage.inmovirtual.es";
@@ -23,6 +24,8 @@ export interface InmuebleInmopc {
   util?: string; const?: string; parc?: string; planta?: string; dorm?: string; ban?: string; aseo?: string;
   asc?: string; trast?: string; gar?: string; dir?: string; desc?: string; sit?: Record<string, string>;
   cal?: string; car?: string; alr?: string; zc?: string; fotos?: string;
+  /** Propietario: «Nombre|tel|tel|móvil|email» (los huecos vienen vacíos) */
+  prop?: string; capt?: string; alta?: string;
 }
 export type DemandaInmopc = Record<string, string | undefined>;
 export interface ExportacionInmopc { inmuebles?: InmuebleInmopc[]; demandas?: DemandaInmopc[] }
@@ -129,6 +132,21 @@ function fichaDe(i: InmuebleInmopc): FichaInmueble {
     ...(cerca.length ? { cerca } : {}),
   };
   return Object.fromEntries(Object.entries(ficha).filter(([, v]) => v !== undefined)) as FichaInmueble;
+}
+
+/** Propietario, captación y fecha de alta: solo para el equipo. */
+export function privadoDe(i: InmuebleInmopc): PrivadoInmueble {
+  const partes = (i.prop ?? "").split("|").map(limpio);
+  const telefono = partes.slice(1).find((x) => /^\+?[\d\s]{9,15}$/.test(x))?.replace(/\s/g, "");
+  const email = partes.slice(1).find((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x));
+  const p: PrivadoInmueble = {
+    propietario: partes[0]?.slice(0, 120) || undefined,
+    telefono,
+    email: email?.slice(0, 200),
+    captacion: limpio(i.capt).replace(/^Internet-Pagina Web$/i, "Web").replace(/^Portal - /i, "Portal: ").slice(0, 60) || undefined,
+    alta: limpio(i.alta).slice(0, 20) || undefined,
+  };
+  return Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined)) as PrivadoInmueble;
 }
 
 /** Texto del anuncio, más lo que no tiene sitio en la ficha (ubicación, calificación y aseos). */
@@ -242,6 +260,7 @@ export function convertirInmopc(datos: ExportacionInmopc, comerciales: Comercial
       comunidad: numeroEs(i.sit?.["G.Comunidad"] ?? "") || undefined,
       descripcion: descripcionDe(i),
       ficha: fichaDe(i),
+      privado: privadoDe(i),
       estado: estadoDe(i.estado),
       comercial,
     };

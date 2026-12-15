@@ -13,7 +13,7 @@ const exportacion = {
       dir: "Calle Mayor, 2, 2ª Planta, Puerta: D, C.P: 06200, Almendralejo (Badajoz)",
       desc: "Piso luminoso para entrar a vivir.", sit: { "Estado General": "Buen Estado", "Antigüedad": "1998", "G.Comunidad": "50 €" },
       cal: "Ventanas:Climalit", car: "Comedor, Baños, Acceso desde la calle", alr: "Parque Público, Colegios",
-      fotos: "808491900:1,2,5",
+      fotos: "808491900:1,2,5", prop: "Rosa Propietaria|||699 000 111|rosa@example.com", capt: "Internet-Pagina Web", alta: "04/03/2024",
     },
     { ref: "901", tipo: "Local Com.", oper: "Alquiler", estado: "Reservado", precio: "500 €", zona: "Centro", pob: "Almendralejo", util: "150" },
     { ref: "902", tipo: "Garaje", oper: "Traspaso", estado: "Disponible", precio: "15.000 €" },
@@ -42,6 +42,8 @@ test("InmoPC: convierte la cartera activa sin la dirección exacta y con su fich
     conservacion: "Buen Estado", antiguedad: "1998", m2Construidos: 120,
     calidades: { Ventanas: "Climalit" }, cerca: ["Parque Público", "Colegios"],
   });
+  assert.deepEqual(piso.privado, { propietario: "Rosa Propietaria", telefono: "699000111", email: "rosa@example.com", captacion: "Web", alta: "04/03/2024" });
+  assert.equal(r.inmuebles[1].privado && Object.keys(r.inmuebles[1].privado).length, 0);
   assert.equal(r.inmuebles[1].operacion, "alquiler");
   assert.equal(r.inmuebles[1].estado, "reservado");
   assert.equal(r.inmuebles[1].titulo, "Local comercial en alquiler en Centro (Almendralejo)");

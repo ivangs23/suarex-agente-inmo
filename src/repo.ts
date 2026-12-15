@@ -187,6 +187,8 @@ export class Repo {
     // Quien no manda la ficha (un CSV, por ejemplo) no la borra; para vaciarla se manda una ficha vacía
     if (i.ficha === undefined && antes?.ficha) i.ficha = antes.ficha;
     if (i.ficha && !Object.keys(i.ficha).length) delete i.ficha;
+    if (i.privado === undefined && antes?.privado) i.privado = antes.privado;
+    if (i.privado && !Object.keys(i.privado).length) delete i.privado;
     await this.db.query(
       `insert into inmuebles (id, agencia_id, ref, datos) values ($1, $2, $3, $4::jsonb)
        on conflict (agencia_id, ref) do update set datos = excluded.datos, actualizado_en = now()`,
