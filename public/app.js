@@ -899,7 +899,12 @@ function abrirInmueble(i) {
       f.elements[k].value = i[k] ?? "";
     }
     f.elements.extras.value = (i.extras ?? []).join(", ");
+    const fi = i.ficha ?? {};
+    for (const k of ["conservacion", "situacion", "antiguedad", "orientacion", "vistas", "m2Construidos", "parcela"]) f.elements[`f_${k}`].value = fi[k] ?? "";
+    f.elements.f_calidades.value = Object.entries(fi.calidades ?? {}).map(([k, v]) => `${k}: ${v}`).join("\n");
+    f.elements.f_cerca.value = (fi.cerca ?? []).join(", ");
   }
+  f.querySelector(".ficha-inmueble").open = !!(i?.ficha && Object.keys(i.ficha).length);
   const h = i?.historialPrecios ?? [];
   $("#historial-precio").hidden = h.length < 2;
   $("#historial-precio").innerHTML = h.length < 2 ? "" : "<b>Historial de precio:</b> " + h.map((x) => `${esc(Number(x.precio).toLocaleString("es-ES"))} € (${esc(new Date(x.fecha).toLocaleDateString("es-ES"))})`).join(" → ");
@@ -995,6 +1000,25 @@ $("#tabla-inmuebles").addEventListener("click", seguro(async (e) => {
     await cargar();
   }
 }));
+// La ficha se manda siempre (vacía si se ha borrado todo) para que el servidor sepa que hay que cambiarla
+function leerFicha(f) {
+  const ficha = {};
+  for (const k of ["conservacion", "situacion", "antiguedad", "orientacion", "vistas"]) {
+    const v = f[`f_${k}`].value.trim();
+    if (v) ficha[k] = v;
+  }
+  for (const k of ["m2Construidos", "parcela"]) if (f[`f_${k}`].value !== "") ficha[k] = Number(f[`f_${k}`].value);
+  const calidades = {};
+  for (const linea of f.f_calidades.value.split("\n")) {
+    const [k, ...resto] = linea.split(":");
+    const v = resto.join(":").trim();
+    if (k.trim() && v) calidades[k.trim().slice(0, 40)] = v.slice(0, 150);
+  }
+  if (Object.keys(calidades).length) ficha.calidades = calidades;
+  const cerca = f.f_cerca.value.split(",").map((x) => x.trim()).filter(Boolean);
+  if (cerca.length) ficha.cerca = cerca;
+  return ficha;
+}
 $("#form-inmueble").addEventListener("submit", async (e) => {
   if (e.submitter?.value !== "ok") return;
   e.preventDefault();
@@ -1007,6 +1031,7 @@ $("#form-inmueble").addEventListener("submit", async (e) => {
     extras: f.extras.value.split(",").map((x) => x.trim()).filter(Boolean),
     comunidad: num("comunidad"), ibi: num("ibi"), condiciones: f.condiciones.value.trim() || undefined,
     descripcion: f.descripcion.value.trim() || undefined,
+    ficha: leerFicha(f),
     estado: f.estado.value, comercial: f.comercial.value, url: f.url.value.trim(),
   };
   try {

@@ -42,7 +42,8 @@ export const definiciones: Tool[] = [
   },
   {
     name: "ver_inmueble",
-    description: "Devuelve la ficha completa de un inmueble por su referencia (por ejemplo BM-101).",
+    description:
+      "Devuelve la ficha completa de un inmueble por su referencia (por ejemplo BM-101): precio, superficie, extras, descripción y, si la tiene, su ficha (conservación, antigüedad, orientación, calidades como calefacción o ventanas, y lo que hay cerca). Si lo que pregunta no aparece, no lo supongas: dile que lo consultas con el comercial.",
     input_schema: {
       type: "object",
       properties: { ref: { type: "string" } },

@@ -184,6 +184,9 @@ export class Repo {
     const historial = [...(antes?.historialPrecios ?? (antes ? [{ precio: antes.precio, fecha: new Date(previo.actualizado_en).toISOString() }] : []))];
     if (!antes || antes.precio !== i.precio) historial.push({ precio: i.precio, fecha: this.ahora() });
     Object.assign(i, { historialPrecios: historial.slice(-20) });
+    // Quien no manda la ficha (un CSV, por ejemplo) no la borra; para vaciarla se manda una ficha vacía
+    if (i.ficha === undefined && antes?.ficha) i.ficha = antes.ficha;
+    if (i.ficha && !Object.keys(i.ficha).length) delete i.ficha;
     await this.db.query(
       `insert into inmuebles (id, agencia_id, ref, datos) values ($1, $2, $3, $4::jsonb)
        on conflict (agencia_id, ref) do update set datos = excluded.datos, actualizado_en = now()`,

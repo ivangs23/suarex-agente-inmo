@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { convertirInmopc, direccionPublica, esFotoInmopc } from "../src/importarInmopc.js";
+import { calidadesDe, convertirInmopc, direccionPublica, esFotoInmopc } from "../src/importarInmopc.js";
 import { montar } from "./montaje.js";
 
 const comerciales = [{ id: "c1", nombre: "Ana", email: "ana@example.com", telefono: "", zonas: [], activo: true }];
@@ -27,7 +27,7 @@ const exportacion = {
   ],
 };
 
-test("InmoPC: convierte la cartera activa sin la dirección exacta y con la ficha en la descripción", () => {
+test("InmoPC: convierte la cartera activa sin la dirección exacta y con su ficha", () => {
   const r = convertirInmopc(exportacion, comerciales);
   assert.deepEqual(r.inmuebles.map((i) => i.ref), ["900", "901"]);
   const piso = r.inmuebles[0];
@@ -36,8 +36,12 @@ test("InmoPC: convierte la cartera activa sin la dirección exacta y con la fich
   assert.equal(piso.direccion, "Calle Mayor, Almendralejo");
   assert.equal(piso.m2, 115);
   assert.equal(piso.comunidad, 50);
-  assert.deepEqual(piso.extras, ["Ascensor", "Trastero", "Comedor", "Cerca: Parque Público, Colegios"]);
-  assert.match(piso.descripcion!, /^Piso luminoso para entrar a vivir\.\n\nEstado: Buen Estado\. Antigüedad: 1998\. Superficie: 120 m² construidos, 115 m² útiles\. Calidades: Ventanas:Climalit\.$/);
+  assert.deepEqual(piso.extras, ["Ascensor", "Trastero", "Comedor"]);
+  assert.equal(piso.descripcion, "Piso luminoso para entrar a vivir.");
+  assert.deepEqual(piso.ficha, {
+    conservacion: "Buen Estado", antiguedad: "1998", m2Construidos: 120,
+    calidades: { Ventanas: "Climalit" }, cerca: ["Parque Público", "Colegios"],
+  });
   assert.equal(r.inmuebles[1].operacion, "alquiler");
   assert.equal(r.inmuebles[1].estado, "reservado");
   assert.equal(r.inmuebles[1].titulo, "Local comercial en alquiler en Centro (Almendralejo)");
@@ -55,6 +59,14 @@ test("InmoPC: un contacto por teléfono, con lo que busca en su demanda más rec
   assert.equal(r.contactos[1].inmuebleRef, undefined);
   assert.deepEqual(r.contactos[1].cualificacion, { operacion: "compra", presupuesto: "hasta 130.000 €", preferencias: "piso, 3 dormitorios" });
   assert.deepEqual(r.contactos[1].busquedas.map((b) => b.precioMax), [130000, 120000]);
+});
+
+test("InmoPC: lee las calidades por apartados", () => {
+  assert.deepEqual(
+    calidadesDe("Tipo de Suelo:Cerámica - Madera Ventanas:PVC/ Climalit Amueblado:Cocina Amueblada Climatización:Split salon y dormitorio principal Calefacción:Calefaccion de gas radiadores Cocina:Americana - Amueblada sin elc."),
+    { Suelo: "Cerámica - Madera", Ventanas: "PVC/ Climalit", Amueblado: "Cocina Amueblada", Climatización: "Split salon y dormitorio principal", Calefacción: "Calefaccion de gas radiadores", Cocina: "Americana - Amueblada sin elc" },
+  );
+  assert.deepEqual(calidadesDe(undefined), {});
 });
 
 test("InmoPC: solo se descargan fotos de su almacén", () => {
