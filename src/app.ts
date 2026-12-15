@@ -18,6 +18,7 @@ import { filaAComercial } from "./repo.js";
 import { filasAInmuebles, inmueblesACsv } from "./importar.js";
 import { esquemaOperacion, informeACsv, informeMensual } from "./informe.js";
 import { fechaLocal } from "./tiempo.js";
+import { esquemaIncidencia, esquemaRespuesta } from "./incidencias.js";
 import { imapReal, servidorPorDefecto, type ClienteBuzon } from "./buzon.js";
 import { descargarReal, franjasOcupadas, normalizarUrlCalendario, type DescargarIcs } from "./calendarioExterno.js";
 import type { Lead, Rol } from "./tipos.js";
@@ -251,6 +252,53 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     }),
   );
 
+  // Incidencias de todas las agencias
+  app.get(
+    "/api/admin/incidencias",
+    sesion,
+    soloSuperadmin,
+    a(async (req, res) => {
+      const e = String(req.query.estado ?? "");
+      const estado = (["abierta", "en_curso", "resuelta", "pendientes"].includes(e) ? e : undefined) as any;
+      res.json(await motor.incidencias.listar({ estado }));
+    }),
+  );
+  app.get(
+    "/api/admin/incidencias/:id",
+    sesion,
+    soloSuperadmin,
+    a(async (req, res) => {
+      const inc = await motor.incidencias.porId(String(req.params.id));
+      if (!inc) return res.sendStatus(404);
+      res.json(inc);
+    }),
+  );
+  app.post(
+    "/api/admin/incidencias/:id/respuesta",
+    sesion,
+    soloSuperadmin,
+    a(async (req, res) => {
+      const r = esquemaRespuesta.safeParse(req.body);
+      if (!r.success) return res.status(400).json({ error: "Escribe la respuesta" });
+      const inc = await motor.responderIncidenciaSuarex(String(req.params.id), req.usuario!, r.data.texto, r.data.estado);
+      if (!inc) return res.sendStatus(404);
+      res.json(inc);
+    }),
+  );
+  app.put(
+    "/api/admin/incidencias/:id/estado",
+    sesion,
+    soloSuperadmin,
+    a(async (req, res) => {
+      const estado = String(req.body?.estado ?? "");
+      if (!["abierta", "en_curso", "resuelta"].includes(estado)) return res.status(400).json({ error: "Estado no válido" });
+      const inc = await motor.incidencias.porId(String(req.params.id));
+      if (!inc) return res.sendStatus(404);
+      await motor.incidencias.cambiarEstado(inc.id, estado as any);
+      res.json(await motor.incidencias.porId(inc.id));
+    }),
+  );
+
   app.put(
     "/api/admin/agencias/:id",
     sesion,
@@ -432,6 +480,40 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       });
     }),
   );
+  // ---------- Incidencias hacia SuarEx (cualquier persona de la agencia) ----------
+
+  ag.get(
+    "/incidencias",
+    a(async (req, res) => res.json(await motor.incidencias.listar({ agenciaId: idAg(req) }))),
+  );
+  ag.post(
+    "/incidencias",
+    a(async (req, res) => {
+      const r = esquemaIncidencia.safeParse(req.body);
+      if (!r.success) return res.status(400).json({ error: "Pon un título y cuéntanos qué pasa" });
+      const inc = await motor.abrirIncidencia({ agenciaId: idAg(req), usuario: req.usuario!, ...r.data });
+      res.json(inc);
+    }),
+  );
+  ag.get(
+    "/incidencias/:incId",
+    a(async (req, res) => {
+      const inc = await motor.incidencias.porId(String(req.params.incId), idAg(req));
+      if (!inc) return res.sendStatus(404);
+      res.json(inc);
+    }),
+  );
+  ag.post(
+    "/incidencias/:incId/mensajes",
+    a(async (req, res) => {
+      const texto = String(req.body?.texto ?? "").trim();
+      if (!texto || texto.length > 5000) return res.status(400).json({ error: "Escribe el mensaje" });
+      const inc = await motor.responderIncidenciaAgencia(idAg(req), String(req.params.incId), req.usuario!, texto);
+      if (!inc) return res.sendStatus(404);
+      res.json(inc);
+    }),
+  );
+
   // ---------- Operaciones e informe por comercial ----------
 
   const mesDe = (req: Request, zona: string) => {

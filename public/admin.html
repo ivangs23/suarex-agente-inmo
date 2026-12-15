@@ -14,6 +14,12 @@
 <main>
   <div class="vista"><div class="contenedor">
     <div class="tarjeta">
+      <div class="fila-botones" style="justify-content:space-between;margin:0 0 8px"><h3>Incidencias</h3>
+        <select id="filtro-inc" style="width:auto"><option value="pendientes">Sin resolver</option><option value="">Todas</option><option value="resuelta">Resueltas</option></select></div>
+      <table><thead><tr><th>Agencia</th><th>Asunto</th><th>Tipo</th><th>Estado</th><th>Última novedad</th></tr></thead><tbody id="tabla-inc"></tbody></table>
+      <p class="ayuda">Las abre la agencia desde «Ayuda» o con /incidencia en su Telegram. Las automáticas las abre la app cuando falla un buzón, un calendario, WhatsApp o el asistente, y se cierran solas cuando vuelve a funcionar.</p>
+    </div>
+    <div class="tarjeta">
       <h3>Clientes</h3>
       <table><thead><tr><th>Agencia</th><th>Alta</th><th>WhatsApp</th><th>Activa</th><th>Modo demo</th><th></th></tr></thead><tbody id="tabla"></tbody></table>
       <p class="ayuda">Una agencia inactiva no puede entrar al panel. En modo demo aparece el simulador de leads.</p>
@@ -32,6 +38,17 @@
     </form>
   </div></div>
 </main>
+<dialog id="dlg-inc" style="width:min(760px,94vw)">
+  <div class="fila-botones" style="justify-content:space-between;margin:0 0 8px"><b id="inc-titulo"></b><button type="button" id="inc-cerrar">Cerrar</button></div>
+  <p id="inc-info" class="ayuda"></p>
+  <details id="inc-contexto-d"><summary class="ayuda">Contexto que envió la app</summary><pre id="inc-contexto" style="white-space:pre-wrap;font-size:12px"></pre></details>
+  <div id="inc-mensajes" style="max-height:340px;overflow:auto"></div>
+  <form id="form-inc">
+    <label>Responder a la agencia (le llega por email)</label><textarea name="texto" required></textarea>
+    <div class="fila-botones"><label style="margin:0">Estado tras responder <select name="estado" style="width:auto"><option value="en_curso">En curso</option><option value="resuelta">Resuelta</option><option value="abierta">Abierta</option></select></label>
+      <button type="button" id="inc-solo-estado">Cambiar solo el estado</button><button class="primario">Responder</button></div>
+  </form>
+</dialog>
 <script type="module">
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -52,6 +69,59 @@
       <td><input type="checkbox" data-id="${a.id}" data-campo="modoDemo" ${a.modoDemo ? "checked" : ""} /></td>
       <td><a href="/app?agencia=${a.id}">Abrir</a></td></tr>`).join("");
   }
+  const TIPO = { fallo: "No funciona", duda: "Duda", peticion: "Petición", automatica: "Automática" };
+  const ESTADO = { abierta: "Abierta", en_curso: "En curso", resuelta: "Resuelta" };
+  const fecha = (iso) => new Date(iso).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" });
+  async function cargarIncidencias() {
+    const f = $("#filtro-inc").value;
+    const lista = await api(`/api/admin/incidencias${f ? "?estado=" + f : ""}`);
+    $("#tabla-inc").innerHTML = lista.length ? lista.map((i) => `<tr>
+      <td>${esc(i.agenciaNombre)}</td>
+      <td><a href="#incidencia=${i.id}" data-inc="${i.id}">${esc(i.titulo)}</a>${i.estado !== "resuelta" && i.ultimoDe !== "suarex" ? ' <span class="error">· te toca</span>' : ""}</td>
+      <td>${TIPO[i.tipo]}</td><td>${ESTADO[i.estado]}</td><td>${fecha(i.actualizadaEn)}</td></tr>`).join("")
+      : `<tr><td colspan="5" class="vacio">Nada por aquí.</td></tr>`;
+  }
+  async function verInc(id) {
+    const i = await api(`/api/admin/incidencias/${id}`);
+    const d = $("#dlg-inc");
+    d.dataset.id = id;
+    $("#inc-titulo").textContent = `${i.agenciaNombre}: ${i.titulo}`;
+    $("#inc-info").textContent = `${TIPO[i.tipo]} · ${ESTADO[i.estado]} · abierta el ${fecha(i.creadaEn)}${i.autor ? " por " + i.autor : " por la app"} · `;
+    $("#inc-info").insertAdjacentHTML("beforeend", `<a href="/app?agencia=${i.agenciaId}">abrir su panel</a>`);
+    $("#inc-contexto").textContent = JSON.stringify(i.contexto, null, 2);
+    const quien = { agencia: (m) => m.autor ?? "Agencia", suarex: (m) => `SuarEx${m.autor ? " (" + m.autor + ")" : ""}`, sistema: () => "La app" };
+    $("#inc-mensajes").innerHTML = i.mensajes.map((m) => `<div class="tarjeta" style="margin:6px 0;padding:10px;${m.de === "suarex" ? "background:#f0fdfa" : ""}">
+      <div class="ayuda"><b>${esc(quien[m.de](m))}</b> · ${fecha(m.en)}</div><div style="white-space:pre-wrap">${esc(m.texto)}</div></div>`).join("");
+    $("#form-inc").reset();
+    $("#form-inc").elements.estado.value = i.estado === "abierta" ? "en_curso" : i.estado;
+    if (!d.open) d.showModal();
+  }
+  $("#filtro-inc").addEventListener("change", () => cargarIncidencias().catch((e) => alert(e.message)));
+  $("#tabla-inc").addEventListener("click", (e) => {
+    const id = e.target.dataset.inc;
+    if (!id) return;
+    e.preventDefault();
+    verInc(id).catch((err) => alert(err.message));
+  });
+  $("#inc-cerrar").addEventListener("click", () => { $("#dlg-inc").close(); history.replaceState(null, "", "/admin"); });
+  $("#form-inc").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const id = $("#dlg-inc").dataset.id;
+    const f = e.target.elements;
+    await api(`/api/admin/incidencias/${id}/respuesta`, "POST", { texto: f.texto.value.trim(), estado: f.estado.value }).catch((err) => alert(err.message));
+    await verInc(id);
+    cargarIncidencias();
+  });
+  $("#inc-solo-estado").addEventListener("click", async () => {
+    const id = $("#dlg-inc").dataset.id;
+    await api(`/api/admin/incidencias/${id}/estado`, "PUT", { estado: $("#form-inc").elements.estado.value }).catch((err) => alert(err.message));
+    await verInc(id);
+    cargarIncidencias();
+  });
+  const hash = location.hash.match(/^#incidencia=([0-9a-f-]{36})$/);
+  if (hash) verInc(hash[1]).catch((e) => alert(e.message));
+  cargarIncidencias().catch((e) => alert(e.message));
+
   $("#tabla").addEventListener("change", async (e) => {
     const { id, campo } = e.target.dataset;
     if (!id) return;

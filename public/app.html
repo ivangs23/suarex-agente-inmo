@@ -18,7 +18,7 @@
     <button id="btn-reset">Reiniciar demo</button>
   </div>
   <div class="metricas" id="metricas"></div>
-  <div class="usuario"><button id="quien" class="enlace" title="Cambiar mi contraseña"></button><button id="mi-telegram" class="enlace" hidden>Mi Telegram</button><a href="/admin" id="enlace-admin" hidden>Agencias</a><button id="salir">Salir</button></div>
+  <div class="usuario"><button id="quien" class="enlace" title="Cambiar mi contraseña"></button><button id="mi-telegram" class="enlace" hidden>Mi Telegram</button><button id="btn-ayuda" class="enlace" hidden>Ayuda</button><a href="/admin" id="enlace-admin" hidden>Agencias</a><button id="salir">Salir</button></div>
 </header>
 <nav class="pestanas" id="pestanas">
   <button data-vista="conversaciones" class="activa">Conversaciones</button>
@@ -277,6 +277,31 @@
     <p class="ayuda"><b>Google Calendar:</b> Otros calendarios → + → Desde URL. <b>Outlook:</b> Agregar calendario → Suscribirse desde la web. <b>iPhone:</b> Ajustes → Calendario → Cuentas → Añadir calendario suscrito. Google tarda unas horas en refrescar.</p>
     <div class="botones"><button value="nuevo" id="cal-nuevo">Cambiar la dirección</button><button class="primario" value="ok">Cerrar</button></div>
   </form>
+</dialog>
+
+<dialog id="dlg-ayuda" style="width:min(720px,94vw)">
+  <div id="ayuda-lista">
+    <div class="fila-botones" style="justify-content:space-between;margin:0 0 8px"><b>Ayuda de SuarEx</b><span><button type="button" id="ayuda-nueva" class="primario">Contar un problema o pedir algo</button> <button type="button" class="cerrar-ayuda">Cerrar</button></span></div>
+    <p class="ayuda">Aquí ves lo que has consultado a SuarEx y sus respuestas. También te avisamos por email. Desde el Telegram del equipo puedes escribir <b>/incidencia</b> y lo que pasa.</p>
+    <table><thead><tr><th>Asunto</th><th>Tipo</th><th>Estado</th><th>Última novedad</th></tr></thead><tbody id="tabla-incidencias"></tbody></table>
+  </div>
+  <form id="ayuda-form" hidden>
+    <b>Contar un problema o pedir algo</b>
+    <label>¿Qué es?</label><select name="tipo"><option value="fallo">Algo no funciona</option><option value="duda">Tengo una duda</option><option value="peticion">Me gustaría que la app hiciera algo</option></select>
+    <label>Asunto</label><input name="titulo" required minlength="3" maxlength="120" placeholder="Por ejemplo: no llegan los avisos de Idealista" />
+    <label>Cuéntanos qué pasa (qué hacías, qué esperabas y qué ha salido)</label><textarea name="texto" required minlength="3" style="height:120px"></textarea>
+    <p class="ayuda">Se envía también la pantalla en la que estás y si ha habido errores, para no tener que preguntarte.</p>
+    <div class="botones"><button type="button" class="volver-ayuda">Volver</button><button class="primario">Enviar a SuarEx</button></div>
+  </form>
+  <div id="ayuda-detalle" hidden>
+    <div class="fila-botones" style="justify-content:space-between;margin:0 0 8px"><b id="ayuda-titulo"></b><button type="button" class="volver-ayuda">Volver</button></div>
+    <p id="ayuda-estado" class="ayuda"></p>
+    <div id="ayuda-mensajes" style="max-height:340px;overflow:auto"></div>
+    <form id="ayuda-responder">
+      <label>Responder</label><textarea name="texto" required></textarea>
+      <div class="botones"><button class="primario">Enviar</button></div>
+    </form>
+  </div>
 </dialog>
 
 <dialog id="dlg-telegram">

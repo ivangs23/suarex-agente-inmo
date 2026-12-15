@@ -176,3 +176,29 @@ alter table comerciales add column if not exists calendario_url text;
 alter table comerciales add column if not exists calendario_ocupado jsonb;
 alter table comerciales add column if not exists calendario_revisado timestamptz;
 alter table comerciales add column if not exists calendario_error text;
+
+-- Incidencias de las agencias hacia SuarEx (soporte), con su hilo de mensajes
+create table if not exists incidencias (
+  id uuid primary key,
+  agencia_id uuid not null references agencias(id) on delete cascade,
+  tipo text not null check (tipo in ('fallo', 'duda', 'peticion', 'automatica')),
+  titulo text not null,
+  estado text not null default 'abierta' check (estado in ('abierta', 'en_curso', 'resuelta')),
+  autor_id uuid references usuarios(id) on delete set null,
+  autor text,
+  contexto jsonb not null default '{}'::jsonb,
+  clave text,
+  creada_en timestamptz not null,
+  actualizada_en timestamptz not null
+);
+create index if not exists incidencias_agencia on incidencias(agencia_id, actualizada_en desc);
+create table if not exists incidencia_mensajes (
+  id uuid primary key,
+  incidencia_id uuid not null references incidencias(id) on delete cascade,
+  de text not null check (de in ('agencia', 'suarex', 'sistema')),
+  autor text,
+  texto text not null,
+  en timestamptz not null,
+  n bigserial
+);
+create index if not exists incidencia_mensajes_inc on incidencia_mensajes(incidencia_id, en);
