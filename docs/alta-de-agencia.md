@@ -23,6 +23,11 @@ Lista para cada cliente, de la firma al primer lead atendido. Lo que hace SuarEx
 3. **(agencia)** En su correo, una regla que reenvíe a esa dirección los avisos de lead de cada portal (Idealista, Fotocasa, Habitaclia, pisos.com) y, si quiere, el buzón de contacto de la web.
 4. **(SuarEx)** Con los primeros 2 o 3 emails reales de cada portal, comprobar que se leen bien el nombre, el email, el teléfono y la referencia. Si no, ajustar `src/portal.ts`.
 
+## 3a. Privacidad
+
+1. **(agencia)** Firmar el contrato de encargo del tratamiento con SuarEx (`docs/contrato-encargo-tratamiento.md`).
+2. **(SuarEx)** En *Configuración > Datos legales y privacidad*, rellenar titular, NIF, dirección y email de privacidad de la agencia, y el plazo de conservación. La app genera su política en `/privacidad/<slug>` y el asistente la enlaza sola.
+
 ## 3b. Telegram (opcional, sin trámites)
 
 Sirve para probar el asistente con clientes reales sin esperar a Meta, o como canal extra.

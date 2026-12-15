@@ -25,6 +25,10 @@ export interface AgenciaConfig {
   pasarAHumanoSi: string[];
   /** Recordatorio al cliente antes de la visita. horasAntes 0 = desactivado. */
   recordatorios?: { horasAntes: number; plantilla: string };
+  /** Datos de la agencia como responsable del tratamiento, para su política de privacidad. */
+  legal?: { titular: string; nif: string; direccion: string; email: string };
+  /** Meses que se guardan los contactos desde su último mensaje (12 por defecto). */
+  conservacionMeses?: number;
   /** Opcional: recibe un POST JSON por cada visita, aviso y mensaje (Zapier, Make, n8n o el CRM). */
   crmWebhookUrl?: string;
 }

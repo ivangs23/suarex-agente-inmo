@@ -13,6 +13,7 @@ import { esquemaComercial, esquemaConfig, esquemaInmueble } from "./validacion.j
 import { normalizarEmailEntrante } from "./emailEntrante.js";
 import { calendarioIcs } from "./ical.js";
 import { tokenAleatorio } from "./cifrado.js";
+import { paginaPrivacidad } from "./legal.js";
 import { filaAComercial } from "./repo.js";
 import { filasAInmuebles, inmueblesACsv } from "./importar.js";
 import type { Lead, Rol } from "./tipos.js";
@@ -254,7 +255,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       const repo = motor.repo(agencia.id);
       const [leads, visitas, avisos, inmuebles, comerciales] = await Promise.all([repo.leads(), repo.visitas(), repo.avisos(), repo.inmuebles(), repo.comerciales()]);
       res.json({
-        agencia: { id: agencia.id, nombre: agencia.nombre, asistente: agencia.config.asistente.nombre, zonaHoraria: agencia.config.horarioVisitas.zonaHoraria, modoDemo: agencia.modoDemo },
+        agencia: { id: agencia.id, slug: agencia.slug, nombre: agencia.nombre, asistente: agencia.config.asistente.nombre, zonaHoraria: agencia.config.horarioVisitas.zonaHoraria, modoDemo: agencia.modoDemo },
         leads: leads.map(sinHistorial),
         visitas,
         avisos,
@@ -292,6 +293,15 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       } catch (e) {
         return res.status(400).json({ error: (e as Error).message });
       }
+      res.json({ ok: true });
+    }),
+  );
+  ag.delete(
+    "/leads/:leadId",
+    admin,
+    a(async (req, res) => {
+      const ok = await motor.repo(idAg(req)).borrarLead(String(req.params.leadId));
+      if (!ok) return res.sendStatus(404);
       res.json({ ok: true });
     }),
   );
@@ -565,6 +575,16 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
   // ---------- Panel ----------
 
   const publico = path.join(process.cwd(), "public");
+  // Política de privacidad pública de cada agencia (el asistente la enlaza en su primer mensaje)
+  app.get(
+    "/privacidad/:slug",
+    a(async (req, res) => {
+      const ag = await agencias.porSlug(String(req.params.slug));
+      if (!ag) return res.sendStatus(404);
+      res.type("html").send(paginaPrivacidad(ag, { canales: { whatsapp: ag.tieneWhatsapp, telegram: ag.tieneTelegram } }));
+    }),
+  );
+
   app.get("/salud", a(async (_req, res) => {
     await db.query("select 1");
     res.json({ ok: true });

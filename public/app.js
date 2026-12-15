@@ -243,8 +243,16 @@ function pintarFicha(lead) {
     <dt>Comercial</dt><dd>${esc(nombreComercial(lead.comercialId) || "–")}</dd>
     ${cual.map(([k, v]) => `<dt>${esc(etiquetas[k] ?? k)}</dt><dd>${esc(v)}</dd>`).join("")}
     ${lead.notas ? `<dt>Notas</dt><dd>${esc(lead.notas)}</dd>` : ""}
-  </dl>`;
+  </dl>${esAdmin() ? `<div class="fila-botones"><button id="borrar-lead" title="Si el contacto pide que borréis sus datos">Borrar contacto y sus datos</button></div>` : ""}`;
 }
+
+$("#ficha").addEventListener("click", seguro(async (e) => {
+  if (e.target.id !== "borrar-lead" || !actual) return;
+  if (!confirm("Se borrarán el contacto, su conversación, sus visitas y sus avisos. No se puede deshacer. ¿Seguir?")) return;
+  await A(`/leads/${actual}`, "DELETE", {});
+  actual = null;
+  cargar();
+}));
 
 $("#agenda").addEventListener("click", seguro(async (e) => {
   const id = e.target.dataset.cancelar;
@@ -507,6 +515,11 @@ const cargarConfig = seguro(async () => {
   const f = $("#form-config").elements;
   f.nombre.value = nombre;
   for (const k of ["ciudad", "telefono", "web", "politicaPrivacidadUrl", "crmWebhookUrl"]) f[k].value = c[k] ?? "";
+  for (const k of ["titular", "nif", "direccion", "email"]) f[`legal.${k}`].value = c.legal?.[k] ?? "";
+  f.conservacionMeses.value = c.conservacionMeses ?? 12;
+  const urlPriv = c.politicaPrivacidadUrl || `${location.origin}/privacidad/${estado?.agencia?.slug ?? ""}`;
+  $("#enlace-privacidad").href = urlPriv;
+  $("#enlace-privacidad").textContent = urlPriv;
   f["asistente.nombre"].value = c.asistente.nombre;
   f["asistente.idioma"].value = c.asistente.idioma;
   f["asistente.tono"].value = c.asistente.tono;
@@ -550,6 +563,8 @@ $("#form-config").addEventListener("submit", async (e) => {
       plantillas: Object.fromEntries(lineas(f.plantillas.value).map(parDe)),
     },
     crmWebhookUrl: v("crmWebhookUrl"),
+    legal: { titular: v("legal.titular"), nif: v("legal.nif"), direccion: v("legal.direccion"), email: v("legal.email") },
+    conservacionMeses: Number(v("conservacionMeses") || 12),
     recordatorios: { horasAntes: Number(v("recordatorios.horasAntes") || 0), plantilla: v("recordatorios.plantilla") },
   };
   const s = $("#estado-config");

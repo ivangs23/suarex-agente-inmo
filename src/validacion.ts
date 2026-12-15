@@ -27,6 +27,10 @@ export const esquemaConfig = z.object({
   }),
   pasarAHumanoSi: z.array(z.string().max(300)).max(15),
   recordatorios: z.object({ horasAntes: z.number().min(0).max(72), plantilla: z.string() }).optional(),
+  legal: z
+    .object({ titular: z.string().max(200), nif: z.string().max(20), direccion: z.string().max(300), email: z.string().email().or(z.literal("")) })
+    .optional(),
+  conservacionMeses: z.number().int().min(1).max(60).optional(),
   crmWebhookUrl: z.string().url().startsWith("https://").optional().or(z.literal("")),
 });
 

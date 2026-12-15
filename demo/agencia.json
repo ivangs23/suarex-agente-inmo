@@ -3,7 +3,9 @@
   "ciudad": "Valencia",
   "telefono": "+34 960 000 000",
   "web": "https://example.com",
-  "politicaPrivacidadUrl": "https://example.com/privacidad",
+  "politicaPrivacidadUrl": "",
+  "legal": { "titular": "Inmobiliaria Brisa Mediterránea, S.L. (empresa ficticia de demostración)", "nif": "B00000000", "direccion": "Calle de Ejemplo 1, 46001 Valencia", "email": "privacidad@example.com" },
+  "conservacionMeses": 12,
   "asistente": {
     "nombre": "Lucía",
     "tono": "cercano y profesional, tuteando salvo que el cliente use usted; mensajes cortos, como en WhatsApp",

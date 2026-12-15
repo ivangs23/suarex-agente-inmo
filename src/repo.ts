@@ -316,6 +316,27 @@ export class Repo {
   }
 
   /** Leads que esperan seguimiento: el último mensaje es nuestro y siguen abiertos. */
+  /** Derecho de supresión: borra el contacto con sus mensajes, visitas y avisos. */
+  async borrarLead(id: string) {
+    const r = await this.db.query("delete from leads where agencia_id = $1 and id = $2 returning id", [this.agenciaId, id]);
+    if (r.length) this.avisar("lead");
+    return r.length > 0;
+  }
+
+  /** Plazo de conservación: borra los contactos sin actividad desde `antesDe` y sin visitas pendientes. */
+  async purgarAntiguos(antesDe: Date, ahora: Date): Promise<number> {
+    const r = await this.db.query(
+      `delete from leads l
+       where l.agencia_id = $1
+         and greatest(l.creado_en, coalesce(l.ultimo_mensaje_lead_en, l.creado_en), coalesce(l.ultimo_mensaje_agente_en, l.creado_en)) < $2
+         and not exists (select 1 from visitas v where v.lead_id = l.id and v.estado = 'agendada' and v.fin > $3)
+       returning l.id`,
+      [this.agenciaId, antesDe.toISOString(), ahora.toISOString()],
+    );
+    if (r.length) this.avisar("lead");
+    return r.length;
+  }
+
   async candidatosSeguimiento(): Promise<string[]> {
     const filas = await this.db.query(
       `select l.id from leads l

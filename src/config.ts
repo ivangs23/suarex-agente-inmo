@@ -13,6 +13,14 @@ export const entorno = {
     email: process.env.SUPERADMIN_EMAIL ?? "",
     contrasena: process.env.SUPERADMIN_PASSWORD ?? "",
   },
+  // Datos de SuarEx como encargado del tratamiento (salen en la política de privacidad de cada agencia)
+  suarex: {
+    nombreComercial: process.env.SUAREX_NOMBRE_COMERCIAL ?? "SuarEx Soluciones Digitales",
+    titular: process.env.SUAREX_TITULAR ?? "",
+    nif: process.env.SUAREX_NIF ?? "",
+    direccion: process.env.SUAREX_DIRECCION ?? "",
+    email: process.env.SUAREX_EMAIL ?? "",
+  },
   whatsapp: {
     // De la app de Meta de SuarEx: sirve para todas las agencias
     verifyToken: process.env.WHATSAPP_VERIFY_TOKEN ?? "",
