@@ -1674,7 +1674,7 @@ function pintarCrm() {
   $("#crm-tablero").innerHTML = COLUMNAS.map(([etapa, titulo, ayuda]) => {
     const tarjetas = visibles.filter((l) => l.crm.etapa === etapa).sort((a, b) => (esperaLarga(b) - esperaLarga(a)) || b.crm.puntos - a.crm.puntos);
     return `<div class="col ${etapa}" data-etapa="${etapa}">
-      <div class="col-cab"><b>${titulo}</b><span class="cuenta">${tarjetas.length}</span></div>
+      <div class="col-cab"><button type="button" class="col-titulo" data-ampliar="${etapa}" title="Ver todos en lista"><b>${titulo}</b></button><span class="cuenta">${tarjetas.length}</span></div>
       <p class="col-ayuda">${ayuda}</p>
       <div class="col-lista">${tarjetas.map((l) => {
         const i = estado.inmuebles.find((x) => x.ref === l.inmuebleRef);
@@ -1692,6 +1692,7 @@ function pintarCrm() {
           </div>
         </button>`;
       }).join("") || `<div class="col-vacia">Nadie aquí</div>`}</div>
+      ${tarjetas.length > 4 ? `<button type="button" class="ver-todos" data-ampliar="${etapa}">Ver los ${tarjetas.length} en lista →</button>` : ""}
     </div>`;
   }).join("") + (bajas ? `<p class="crm-bajas">${bajas} ${bajas === 1 ? "contacto dado" : "contactos dados"} de baja no se muestran.</p>` : "");
   $$("#crm-tablero .col").forEach((c) => {
@@ -1699,6 +1700,7 @@ function pintarCrm() {
     lista.scrollTop = scrolls[c.dataset.etapa] || 0;
     marcarDesborde(lista);
   });
+  if ($("#dlg-columna").open) pintarColumna();
 }
 
 // ---------- Cruce de la cartera con los contactos ----------
@@ -1852,6 +1854,224 @@ function abrirLeadDesdeCrm(e) {
   abrirLead(b.dataset.lead);
 }
 $("#crm-tablero").addEventListener("click", abrirLeadDesdeCrm);
+
+// ---------- Vista ampliada de una columna ----------
+// Al pulsar el título de una columna (o «Ver los N en lista») se abre en grande, en forma de lista,
+// con buscador, filtros rápidos y acciones para varios contactos a la vez.
+
+const colVista = { etapa: null, filtro: "todos", limite: 50, sel: new Set() };
+const FILTROS_COL = [
+  ["todos", "Todos", () => true],
+  ["esperando", "Esperando respuesta", (l) => esperaLarga(l)],
+  ["ficha", "Ficha incompleta", (l) => l.crm.datos.tiene < l.crm.datos.total],
+  ["sincomercial", "Sin comercial", (l) => !l.comercialId],
+  ["antiguos", "Más de 7 días", (l) => Date.now() - Date.parse(l.crm.ultimaActividad) > 7 * 86400000],
+];
+const resumenBusca = (l) => Object.entries(l.cualificacion ?? {}).filter(([k, v]) => v && k !== "financiacion").map(([, v]) => v).slice(0, 3).join(" · ");
+
+function contactosColumna() {
+  const q = $("#col-buscar").value.trim().toLowerCase();
+  const c = $("#col-comercial").value;
+  return leadsVisibles().filter((l) => l.crm?.etapa === colVista.etapa).filter((l) => {
+    if (c === "_sin" ? l.comercialId : c && l.comercialId !== c) return false;
+    if (!q) return true;
+    return [l.nombre, l.telefono, l.email, l.inmuebleRef, ...Object.values(l.cualificacion ?? {})].some((x) => String(x ?? "").toLowerCase().includes(q));
+  }).sort((a, b) => (esperaLarga(b) - esperaLarga(a)) || b.crm.puntos - a.crm.puntos);
+}
+
+function abrirColumna(etapa) {
+  const [, titulo, ayuda] = COLUMNAS.find(([e]) => e === etapa);
+  Object.assign(colVista, { etapa, filtro: "todos", limite: 50, sel: new Set() });
+  $("#dlg-columna").dataset.etapa = etapa;
+  $("#col-titulo").textContent = titulo;
+  $("#col-ayuda").textContent = `${ayuda} Ordenados por quién merece atención antes.`;
+  $("#col-buscar").value = $("#crm-buscar").value;
+  const opciones = `<option value="">Todos los comerciales</option>${estado.comerciales.map((c) => `<option value="${c.id}">${esc(c.nombre)}</option>`).join("")}<option value="_sin">Sin comercial</option>`;
+  $("#col-comercial").innerHTML = opciones;
+  $("#col-comercial").value = $("#crm-comercial").value;
+  $("#col-asignar").innerHTML = `<option value="">Asignar comercial…</option>${estado.comerciales.filter((c) => c.activo).map((c) => `<option value="${c.id}">${esc(c.nombre)}</option>`).join("")}<option value="_quitar">Quitar comercial</option>`;
+  $("#col-mover").innerHTML = `<option value="">Mover a…</option>` + [["nuevo", "Nuevos"], ["conversando", "Conversando"], ["cualificado", "Cualificados"], ["persona", "Te necesitan"], ["descartado", "Dar de baja"]]
+    .filter(([e]) => e !== etapa).map(([e, t]) => `<option value="${e}">${t}</option>`).join("");
+  $("#col-lista").scrollTop = 0;
+  pintarColumna();
+  $("#dlg-columna").showModal();
+}
+
+function pintarColumna() {
+  if (!estado || !colVista.etapa) return;
+  const base = contactosColumna();
+  const total = leadsVisibles().filter((l) => l.crm?.etapa === colVista.etapa).length;
+  $("#col-cuenta").textContent = total;
+  $("#col-chips").innerHTML = FILTROS_COL.map(([id, t, f]) => {
+    const n = base.filter(f).length;
+    return id !== "todos" && !n ? "" : `<button type="button" class="chipf ${colVista.filtro === id ? "activo" : ""}" data-filtro="${id}" aria-pressed="${colVista.filtro === id}">${t} <small>${n}</small></button>`;
+  }).join("");
+  const lista = base.filter(FILTROS_COL.find(([id]) => id === colVista.filtro)?.[2] ?? (() => true));
+  // Fuera de la selección quien ya no está en la columna (se movió o lo filtró el buscador)
+  const ids = new Set(lista.map((l) => l.id));
+  for (const id of colVista.sel) if (!ids.has(id)) colVista.sel.delete(id);
+  const visibles = lista.slice(0, colVista.limite);
+  $("#col-filas").innerHTML = visibles.map((l) => {
+    const i = estado.inmuebles.find((x) => x.ref === l.inmuebleRef);
+    const com = nombreComercial(l.comercialId);
+    const d = l.crm.datos;
+    const marcado = colVista.sel.has(l.id);
+    return `<tr class="${marcado ? "sel" : ""}" data-fila="${l.id}">
+      <td class="dc-check"><input type="checkbox" data-sel="${l.id}" ${marcado ? "checked" : ""} aria-label="Seleccionar ${esc(nombreLead(l))}" /></td>
+      <td><button type="button" class="enlace dc-nombre" data-lead="${l.id}"><b>${esc(nombreLead(l))}</b></button>${esperaLarga(l) ? `<small class="ct-espera">Esperando ${haceCuanto(l.crm.esperandoDesde).replace("hace ", "")}</small>` : ""}</td>
+      <td><div class="ct-nota dc-nota">${barra(l)}<em>${l.crm.puntos} %</em></div></td>
+      <td>${i ? `${esc(i.ref)} · ${esc(i.titulo)}` : `<span class="ayuda">—</span>`}</td>
+      <td class="dc-busca">${esc(resumenBusca(l)) || `<span class="ayuda">—</span>`}</td>
+      <td><span title="${d.faltan.length ? "Falta: " + esc(d.faltan.join(", ")) : "Ficha completa"}" class="ct-datos ${d.tiene === d.total ? "ok" : ""}">Ficha ${d.tiene}/${d.total}</span></td>
+      <td class="ayuda dc-cuando">${haceCuanto(l.crm.ultimaActividad)}</td>
+      <td>${com ? `<span class="avatar mini" title="${esc(com)}">${esc(iniciales(com))}</span>` : `<span class="ayuda">—</span>`}</td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="8" class="vacio">Nadie con estos filtros.</td></tr>`;
+  $("#col-mas").hidden = lista.length <= colVista.limite;
+  $("#col-mas").textContent = `Mostrando ${visibles.length} de ${lista.length}. Baja para ver más.`;
+  $("#col-todos").checked = visibles.length > 0 && visibles.every((l) => colVista.sel.has(l.id));
+  $("#col-todos").indeterminate = !$("#col-todos").checked && visibles.some((l) => colVista.sel.has(l.id));
+  pintarSeleccionColumna();
+}
+
+function pintarSeleccionColumna() {
+  const n = colVista.sel.size;
+  $("#col-acciones").hidden = !n;
+  $("#col-seleccion").textContent = `${n} ${n === 1 ? "seleccionado" : "seleccionados"}`;
+  $("#col-acciones [data-accion=visita]").hidden = colVista.etapa === "visita";
+  $$("#col-filas tr[data-fila]").forEach((tr) => tr.classList.toggle("sel", colVista.sel.has(tr.dataset.fila)));
+}
+
+$("#crm-tablero").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-ampliar]");
+  if (b) abrirColumna(b.dataset.ampliar);
+});
+$("#dlg-columna").addEventListener("close", () => { colVista.etapa = null; colVista.sel.clear(); });
+$("#col-buscar").addEventListener("input", () => { colVista.limite = 50; pintarColumna(); });
+$("#col-comercial").addEventListener("change", () => { colVista.limite = 50; pintarColumna(); });
+$("#col-chips").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-filtro]");
+  if (!b) return;
+  colVista.filtro = b.dataset.filtro;
+  colVista.limite = 50;
+  $("#col-lista").scrollTop = 0;
+  pintarColumna();
+});
+$("#col-lista").addEventListener("scroll", (e) => {
+  const l = e.currentTarget;
+  if ($("#col-mas").hidden || l.scrollTop + l.clientHeight < l.scrollHeight - 200) return;
+  colVista.limite += 50;
+  pintarColumna();
+});
+$("#col-filas").addEventListener("click", (e) => {
+  const caja = e.target.closest("[data-sel]");
+  if (caja) {
+    if (caja.checked) colVista.sel.add(caja.dataset.sel); else colVista.sel.delete(caja.dataset.sel);
+    return pintarColumna();
+  }
+  const nombre = e.target.closest("[data-lead]");
+  if (nombre) {
+    $("#dlg-columna").close();
+    return abrirLeadDesdeCrm(e);
+  }
+  // Pulsar en cualquier otro sitio de la fila la marca o desmarca
+  const tr = e.target.closest("tr[data-fila]");
+  if (!tr) return;
+  const id = tr.dataset.fila;
+  if (colVista.sel.has(id)) colVista.sel.delete(id); else colVista.sel.add(id);
+  pintarColumna();
+});
+$("#col-todos").addEventListener("change", (e) => {
+  for (const c of $$("#col-filas [data-sel]")) if (e.target.checked) colVista.sel.add(c.dataset.sel); else colVista.sel.delete(c.dataset.sel);
+  pintarColumna();
+});
+
+const seleccionados = () => [...colVista.sel].map((id) => estado.leads.find((l) => l.id === id)).filter(Boolean);
+// Aplica una acción a cada contacto seleccionado, de uno en uno, y cuenta cuántos salen bien
+async function enBloque(fn) {
+  let bien = 0;
+  const fallos = [];
+  for (const l of seleccionados()) {
+    try { await fn(l); bien++; } catch (err) { fallos.push(`${nombreLead(l)}: ${err.message}`); }
+  }
+  return { bien, fallos };
+}
+function avisoBloque(hecho, { bien, fallos }) {
+  if (!fallos.length) return aviso(`${hecho}: ${bien} ${bien === 1 ? "contacto" : "contactos"}`);
+  aviso(`${hecho}: ${bien}. No se pudo con ${fallos.length}: ${fallos.slice(0, 3).join(" · ")}${fallos.length > 3 ? "…" : ""}`, true);
+}
+
+$("#col-asignar").addEventListener("change", seguro(async (e) => {
+  const valor = e.target.value;
+  if (!valor) return;
+  e.target.disabled = true;
+  try {
+    const comercialId = valor === "_quitar" ? null : valor;
+    const r = await enBloque((l) => A(`/leads/${l.id}`, "PATCH", { comercialId }));
+    avisoBloque(comercialId ? `Asignados a ${nombreComercial(comercialId)}` : "Sin comercial", r);
+  } finally {
+    e.target.value = "";
+    e.target.disabled = false;
+  }
+}));
+$("#col-mover").addEventListener("change", seguro(async (e) => {
+  const destino = e.target.value;
+  if (!destino) return;
+  e.target.disabled = true;
+  try {
+    const r = await enBloque((l) => destino === "persona" ? A(`/leads/${l.id}/pasar-a-persona`, "POST") : A(`/leads/${l.id}`, "PATCH", { estado: destino }));
+    avisoBloque(destino === "descartado" ? "Dados de baja" : "Movidos", r);
+    colVista.sel.clear();
+  } finally {
+    e.target.value = "";
+    e.target.disabled = false;
+  }
+}));
+$("#col-acciones").addEventListener("click", (e) => {
+  const accion = e.target.closest("[data-accion]")?.dataset.accion;
+  if (accion === "ninguno") { colVista.sel.clear(); pintarColumna(); }
+  if (accion === "csv") exportarSeleccionCsv();
+  if (accion === "visita") abrirProponerVisita();
+});
+
+function exportarSeleccionCsv() {
+  const celda = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const cab = ["Nombre", "Teléfono", "Email", "Canal", "Intención %", "Piso", "Busca", "Ficha", "Última actividad", "Comercial"];
+  const filas = seleccionados().map((l) => [nombreLead(l), l.telefono, l.email, l.canal, l.crm.puntos, l.inmuebleRef, resumenBusca(l),
+    `${l.crm.datos.tiene}/${l.crm.datos.total}`, new Date(l.crm.ultimaActividad).toLocaleString("es-ES"), nombreComercial(l.comercialId)]);
+  const csv = "﻿" + [cab, ...filas].map((f) => f.map(celda).join(";")).join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  a.download = `${colVista.etapa}-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+function abrirProponerVisita() {
+  const n = colVista.sel.size;
+  $("#proponer-quien").textContent = `Se enviará a ${n} ${n === 1 ? "contacto" : "contactos"}.`;
+  $("#proponer-texto").value ||= "Hola {nombre}, ¿te vendría bien venir a ver el piso esta semana? Dime qué día y a qué hora te viene mejor y te lo reservo.";
+  $("#error-proponer").textContent = "";
+  $("#proponer-enviar").disabled = false;
+  $("#dlg-proponer").showModal();
+}
+$("#form-proponer").addEventListener("submit", seguro(async (e) => {
+  if (e.submitter?.value !== "ok") return;
+  e.preventDefault();
+  const plantilla = $("#proponer-texto").value.trim();
+  if (!plantilla) return;
+  $("#proponer-enviar").disabled = true;
+  try {
+    const nombrePila = (l) => (l.nombre ?? "").trim().split(/\s+/)[0] ?? "";
+    const r = await enBloque((l) => A(`/leads/${l.id}/responder`, "POST", { texto: plantilla.replace(/\{nombre\}/g, nombrePila(l)).replace(/\s+,/g, ",") }));
+    $("#dlg-proponer").close();
+    avisoBloque("Propuesta de visita enviada", r);
+    colVista.sel.clear();
+    pintarColumna();
+  } finally {
+    $("#proponer-enviar").disabled = false;
+  }
+}));
 
 // Sombra arriba/abajo en las columnas largas para que se note que hay más tarjetas
 function marcarDesborde(lista) {

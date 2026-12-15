@@ -523,6 +523,43 @@
   </form>
 </dialog>
 
+<!-- Vista ampliada de una columna del tablero: todos sus contactos en lista, con filtros y acciones en bloque -->
+<dialog id="dlg-columna" class="dlg-columna" aria-labelledby="col-titulo">
+  <div class="dc-cab">
+    <h2 id="col-titulo"></h2><span class="cuenta" id="col-cuenta"></span>
+  </div>
+  <p class="dc-sub" id="col-ayuda"></p>
+  <div class="dc-filtros">
+    <input type="search" id="col-buscar" placeholder="Buscar nombre, teléfono o piso" aria-label="Buscar en esta columna" />
+    <span class="dc-chips" id="col-chips"></span>
+    <select id="col-comercial" aria-label="Comercial"></select>
+  </div>
+  <div class="dc-lista" id="col-lista">
+    <table><thead><tr><th class="dc-check"><input type="checkbox" id="col-todos" aria-label="Seleccionar todos" /></th><th>Contacto</th><th>Intención</th><th>Piso que preguntó</th><th>Busca</th><th>Ficha</th><th>Última actividad</th><th>Comercial</th></tr></thead><tbody id="col-filas"></tbody></table>
+    <p class="dc-mas" id="col-mas" hidden></p>
+  </div>
+  <div class="dc-acciones" id="col-acciones" hidden>
+    <b id="col-seleccion"></b>
+    <button type="button" class="primario" data-accion="visita">Proponer visita</button>
+    <span class="dc-menu"><select id="col-asignar" aria-label="Asignar comercial"></select></span>
+    <span class="dc-menu"><select id="col-mover" aria-label="Mover a otra etapa"></select></span>
+    <button type="button" data-accion="csv">Exportar CSV</button>
+    <button type="button" class="enlace" data-accion="ninguno">Quitar selección</button>
+  </div>
+</dialog>
+
+<dialog id="dlg-proponer" style="width:min(560px,94vw)">
+  <form method="dialog" id="form-proponer">
+    <b>Proponer visita</b>
+    <p class="ayuda" id="proponer-quien"></p>
+    <label for="proponer-texto">Mensaje (<code>{nombre}</code> se cambia por el nombre de cada uno)</label>
+    <textarea id="proponer-texto" rows="4" maxlength="1000" required></textarea>
+    <p class="ayuda">Se envía por el canal de cada contacto como si lo escribiera el equipo. Cuando conteste, el asistente le busca hueco y agenda la visita. A quien escribió por WhatsApp hace más de 24 h no se le puede enviar texto libre y se salta.</p>
+    <p class="error" id="error-proponer"></p>
+    <div class="botones"><button value="cancel" formnovalidate>Cancelar</button><button class="primario" value="ok" id="proponer-enviar">Enviar</button></div>
+  </form>
+</dialog>
+
 <dialog id="dlg-contrasena">
   <form method="dialog" id="form-contrasena">
     <b>Cambiar mi contraseña</b>
