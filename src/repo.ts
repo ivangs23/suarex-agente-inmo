@@ -63,6 +63,12 @@ function filaALead(f: any, mensajes: MensajeVisible[] = []): Lead {
 }
 
 const soloFecha = (v: unknown) => (v instanceof Date ? v.toISOString().slice(0, 10) : String(v).slice(0, 10));
+/** Contacto tal como sale en la pestaña Clientes: la ficha sin la conversación y lo que tiene asociado. */
+export type Cliente = Omit<Lead, "mensajes"> & {
+  ultimaActividad: string;
+  cuenta: { mensajes: number; visitas: number; notas: number; archivos: number; operaciones: number };
+};
+
 const filaAOperacion = (f: any): Operacion => ({
   id: f.id,
   ref: f.ref,
@@ -780,6 +786,56 @@ export class Repo {
     const r = await this.db.query("delete from leads where agencia_id = $1 and id = $2 returning id", [this.agenciaId, id]);
     if (r.length) this.avisar("lead");
     return r.length > 0;
+  }
+
+  /** Borra varios contactos de golpe (pestaña Clientes). Devuelve los ids que se han borrado. */
+  async borrarLeads(ids: string[]): Promise<string[]> {
+    if (!ids.length) return [];
+    const r = await this.db.query("delete from leads where agencia_id = $1 and id = any($2::uuid[]) and not prueba returning id", [this.agenciaId, ids]);
+    if (r.length) this.avisar("lead");
+    return r.map((f) => f.id);
+  }
+
+  /**
+   * Todos los contactos para la pestaña Clientes, sin la conversación: solo los datos de la ficha
+   * y cuántos mensajes, visitas, notas, documentos y operaciones tiene cada uno.
+   */
+  async clientes(limite = 5000): Promise<Cliente[]> {
+    const filas = await this.db.query(
+      `select ${Object.values(COLUMNAS_LEAD).map((c) => `l.${c}`).join(", ")}, l.id, l.creado_en,
+         greatest(l.creado_en, l.ultimo_mensaje_lead_en, l.ultimo_mensaje_agente_en) as ultima_actividad,
+         coalesce(m.n, 0)::int as n_mensajes, coalesce(v.n, 0)::int as n_visitas, coalesce(n.n, 0)::int as n_notas,
+         coalesce(a.n, 0)::int as n_archivos, coalesce(o.n, 0)::int as n_operaciones
+       from leads l
+       left join (select lead_id, count(*) as n from mensajes where agencia_id = $1 and de <> 'sistema' group by lead_id) m on m.lead_id = l.id
+       left join (select lead_id, count(*) as n from visitas where agencia_id = $1 and estado = 'agendada' group by lead_id) v on v.lead_id = l.id
+       left join (select lead_id, count(*) as n from notas_lead where agencia_id = $1 group by lead_id) n on n.lead_id = l.id
+       left join (select lead_id, count(*) as n from archivos_lead where agencia_id = $1 group by lead_id) a on a.lead_id = l.id
+       left join (select lead_id, count(*) as n from operaciones where agencia_id = $1 and lead_id is not null group by lead_id) o on o.lead_id = l.id
+       where l.agencia_id = $1 and not l.prueba
+       order by ultima_actividad desc nulls last limit $2`,
+      [this.agenciaId, limite],
+    );
+    return filas.map((f) => {
+      const { mensajes: _, ...lead } = filaALead(f);
+      return {
+        ...lead,
+        ultimaActividad: f.ultima_actividad ?? f.creado_en,
+        cuenta: { mensajes: f.n_mensajes, visitas: f.n_visitas, notas: f.n_notas, archivos: f.n_archivos, operaciones: f.n_operaciones },
+      };
+    });
+  }
+
+  /** Todas las visitas de un contacto, también las canceladas (ficha de la pestaña Clientes). */
+  async visitasDe(leadId: string): Promise<Visita[]> {
+    const filas = await this.db.query("select * from visitas where agencia_id = $1 and lead_id = $2 order by inicio desc", [this.agenciaId, leadId]);
+    return filas.map(filaAVisita);
+  }
+
+  /** Fotos y documentos que ha mandado un contacto, sin el contenido. */
+  async archivosDe(leadId: string): Promise<{ id: string; tipo: string; nombre: string | null; en: string }[]> {
+    const filas = await this.db.query("select id, tipo, nombre, en from archivos_lead where agencia_id = $1 and lead_id = $2 order by en desc", [this.agenciaId, leadId]);
+    return filas.map((f) => ({ id: f.id, tipo: f.tipo, nombre: f.nombre, en: f.en }));
   }
 
   /** Plazo de conservación: borra los contactos sin actividad desde `antesDe` y sin visitas pendientes. */

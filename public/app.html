@@ -30,6 +30,7 @@
 </header>
 <nav class="pestanas" id="pestanas">
   <button data-vista="crm" class="activa">CRM</button>
+  <button data-vista="clientes">Clientes</button>
   <button data-vista="conversaciones">Conversaciones</button>
   <button data-vista="inmuebles">Inmuebles</button>
   <button data-vista="equipo" data-admin>Equipo</button>
@@ -188,6 +189,54 @@
         </div>
       </div>
       <div class="crm-tablero" id="crm-tablero"></div>
+    </div>
+  </div>
+
+  <div class="vista" id="v-clientes" hidden>
+    <div class="contenedor clientes">
+      <div class="cl-cab">
+        <div><h2>Clientes <span class="cuenta" id="cl-cuenta"></span></h2>
+        <p class="ayuda">Todos los contactos de la agencia, con sus datos desglosados. Pulsa en uno para ver su ficha completa.</p></div>
+        <span class="fila-botones" style="margin:0">
+          <button type="button" id="cl-exportar">Descargar en CSV</button>
+          <button type="button" class="primario" id="cl-nuevo" title="Apunta a alguien que ha llamado o ha venido a la oficina">+ Nuevo cliente</button>
+        </span>
+      </div>
+      <div class="cl-filtros">
+        <input type="search" id="cl-buscar" placeholder="Buscar nombre, teléfono, email, piso o lo que busca" aria-label="Buscar clientes" />
+        <select id="cl-etapa" aria-label="Etapa">
+          <option value="">Todas las etapas</option>
+          <option value="nuevo">Nuevos</option>
+          <option value="conversando">Conversando</option>
+          <option value="cualificado">Cualificados</option>
+          <option value="visita_agendada">Con visita</option>
+          <option value="humano">Los lleva una persona</option>
+          <option value="descartado">Bajas</option>
+        </select>
+        <select id="cl-comercial" aria-label="Comercial"></select>
+        <select id="cl-canal" aria-label="Canal">
+          <option value="">Todos los canales</option>
+          <option value="whatsapp">WhatsApp</option>
+          <option value="telegram">Telegram</option>
+          <option value="email">Email</option>
+        </select>
+        <select id="cl-orden" aria-label="Ordenar">
+          <option value="actividad">Última actividad</option>
+          <option value="alta">Alta más reciente</option>
+          <option value="antiguos">Más antiguos primero</option>
+          <option value="nombre">Nombre (A-Z)</option>
+        </select>
+      </div>
+      <div class="tabla-scroll cl-tabla">
+        <table><thead><tr><th class="dc-check"><input type="checkbox" id="cl-todos" aria-label="Seleccionar todos" /></th><th>Cliente</th><th>Contacto</th><th>Etapa</th><th>Piso</th><th>Busca</th><th>Comercial</th><th>Historial</th><th>Alta</th><th>Última actividad</th></tr></thead><tbody id="cl-filas"></tbody></table>
+      </div>
+      <p class="dc-mas" id="cl-mas" hidden><button type="button" class="enlace" id="cl-ver-mas"></button></p>
+      <div class="dc-acciones cl-acciones" id="cl-acciones" hidden>
+        <b id="cl-seleccion"></b>
+        <button type="button" data-accion="csv">Exportar CSV</button>
+        <button type="button" class="peligro" data-accion="borrar" data-admin>Borrar seleccionados</button>
+        <button type="button" class="enlace" data-accion="ninguno">Quitar selección</button>
+      </div>
     </div>
   </div>
 
@@ -586,6 +635,21 @@
 </dialog>
 
 <!-- Vista ampliada de una columna del tablero: todos sus contactos en lista, con filtros y acciones en bloque -->
+<dialog id="dlg-cliente" class="dlg-cliente" aria-labelledby="cli-nombre">
+  <div class="cli-cab">
+    <span class="avatar grande" id="cli-avatar"></span>
+    <div><h2 id="cli-nombre"></h2><p class="ayuda" id="cli-sub"></p></div>
+  </div>
+  <div class="cli-cuerpo" id="cli-cuerpo"></div>
+  <div class="cli-pie">
+    <button type="button" class="peligro" id="cli-borrar" data-admin>Borrar cliente</button>
+    <span class="fila-botones" style="margin:0 0 0 auto">
+      <button type="button" id="cli-editar">Editar datos</button>
+      <button type="button" class="primario" id="cli-conversacion">Abrir conversación</button>
+    </span>
+  </div>
+</dialog>
+
 <dialog id="dlg-columna" class="dlg-columna" aria-labelledby="col-titulo">
   <div class="dc-cab">
     <h2 id="col-titulo"></h2><span class="cuenta" id="col-cuenta"></span>
