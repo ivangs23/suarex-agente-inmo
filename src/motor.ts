@@ -874,7 +874,22 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
   }
 
   async devolverAlAgente(agenciaId: string, leadId: string) {
-    await this.repo(agenciaId).actualizarLead(leadId, { estado: "conversando" });
+    const repo = this.repo(agenciaId);
+    await repo.actualizarLead(leadId, { estado: "conversando" });
+    // Lo que el contacto escribió mientras lo llevaba una persona y nadie le contestó:
+    // el asistente le responde ahora, en vez de dejarlo esperando.
+    const lead = await repo.lead(leadId);
+    const sinContestar: string[] = [];
+    for (const m of [...(lead?.mensajes ?? [])].reverse()) {
+      if (m.de === "sistema") continue;
+      if (m.de !== "lead") break;
+      sinContestar.unshift(m.texto);
+    }
+    if (!sinContestar.length) return;
+    const p = this.pendientes.get(leadId) ?? { agenciaId, textos: [], archivos: [] };
+    p.textos.unshift(...sinContestar.filter((t) => !p.textos.includes(t)));
+    this.pendientes.set(leadId, p);
+    this.procesar(leadId).catch((err) => console.error("[motor]", err));
   }
 
   async pasarAPersona(agenciaId: string, leadId: string) {
