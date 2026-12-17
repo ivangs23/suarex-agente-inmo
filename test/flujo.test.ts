@@ -129,6 +129,26 @@ test("paso a persona: el agente se calla, avisa y el comercial puede responder y
   assert.match(JSON.stringify(t.modelo.peticiones[2].messages), /Admin Brisa, de la agencia, ha escrito al contacto/);
 });
 
+test("al devolverlo al asistente, contesta lo que el contacto escribió mientras lo llevaba una persona", async (tc) => {
+  const t = await montar(tc, [
+    [{ herramienta: { nombre: "pasar_a_humano", entrada: { motivo: "Pide un comercial", resumen: "Quiere hablar con alguien" } } }],
+    [{ texto: "Un compañero te escribe en breve." }],
+    [{ texto: "¡Hola de nuevo! ¿En qué te ayudo?" }],
+  ]);
+  const { leadId } = await t.post(t.A + "/sim/whatsapp", { telefono: "600333444", nombre: "Lola", texto: "Quiero hablar con un comercial" });
+  await t.motor.esperar();
+  assert.equal((await t.repo.lead(leadId))!.estado, "humano");
+  await t.post(t.A + "/sim/whatsapp", { telefono: "600333444", texto: "hola" });
+  await t.motor.esperar();
+  assert.equal(t.modelo.consumidos(), 2);
+
+  await t.post(`${t.A}/leads/${leadId}/devolver`, {});
+  await t.motor.esperar();
+  assert.equal(t.modelo.consumidos(), 3, "el asistente contesta el mensaje pendiente");
+  assert.match(JSON.stringify(t.modelo.peticiones[2].messages.at(-1)), /hola/);
+  assert.equal((await t.repo.lead(leadId))!.mensajes.at(-1)!.de, "agente");
+});
+
 test("seguimientos: email con el modelo; WhatsApp fuera de 24 h con plantilla", async (tc) => {
   const t = await montar(tc, [
     [{ texto: "Hola, te cuento..." }], // respuesta al email
