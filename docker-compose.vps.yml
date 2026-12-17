@@ -1,5 +1,6 @@
 # Para un VPS con Coolify sin crear el recurso en su interfaz: el Traefik de Coolify
-# enruta por estas etiquetas. Uso (en /opt/suarex-inmo, con DOMINIO en .env):
+# enruta por estas etiquetas. Uso (en /opt/suarex-inmo, con DOMINIO en .env; DOMINIO_ANTIGUO
+# es opcional y mantiene vivo un dominio anterior mientras se cambia de uno a otro):
 #   docker compose -p suarex-inmo -f docker-compose.yml -f docker-compose.vps.yml up -d --build
 services:
   app:
@@ -7,11 +8,11 @@ services:
     labels:
       - traefik.enable=true
       - traefik.docker.network=coolify
-      - traefik.http.routers.suarex-inmo.rule=Host(`${DOMINIO:?}`)
+      - traefik.http.routers.suarex-inmo.rule=Host(`${DOMINIO:?}`) || Host(`${DOMINIO_ANTIGUO:-${DOMINIO}}`)
       - traefik.http.routers.suarex-inmo.entrypoints=https
       - traefik.http.routers.suarex-inmo.tls=true
       - traefik.http.routers.suarex-inmo.tls.certresolver=letsencrypt
-      - traefik.http.routers.suarex-inmo-http.rule=Host(`${DOMINIO:?}`)
+      - traefik.http.routers.suarex-inmo-http.rule=Host(`${DOMINIO:?}`) || Host(`${DOMINIO_ANTIGUO:-${DOMINIO}}`)
       - traefik.http.routers.suarex-inmo-http.entrypoints=http
       - traefik.http.routers.suarex-inmo-http.middlewares=suarex-inmo-https
       - traefik.http.middlewares.suarex-inmo-https.redirectscheme.scheme=https
