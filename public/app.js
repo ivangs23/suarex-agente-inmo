@@ -46,7 +46,39 @@ function aviso(texto, error = false) {
   setTimeout(() => t.remove(), 3500);
 }
 
+// Botón que la persona acaba de pulsar: mientras dura la petición que dispara, se marca
+// como ocupado (rueda y sin poder pulsarlo otra vez), para que se vea que algo está pasando.
+let botonPulsado = null;
+document.addEventListener("click", (e) => {
+  const b = e.target.closest?.("button");
+  if (b && !b.closest("dialog") && !b.classList.contains("enlace")) botonPulsado = { b, t: Date.now() };
+}, true);
+function tomarBotonPulsado() {
+  const p = botonPulsado;
+  botonPulsado = null;
+  // 15 s dan margen para el «¿Seguro?» que algunas acciones piden antes de llamar
+  return p && Date.now() - p.t < 15000 && p.b.isConnected && !p.b.classList.contains("ocupado") && !p.b.classList.contains("cargando") ? p.b : null;
+}
+
 async function api(ruta, metodo = "GET", cuerpo) {
+  const boton = tomarBotonPulsado();
+  if (boton) {
+    boton.classList.add("ocupado");
+    boton.setAttribute("aria-busy", "true");
+    boton.setAttribute("aria-disabled", "true");
+  }
+  try {
+    return await peticion(ruta, metodo, cuerpo);
+  } finally {
+    if (boton) {
+      boton.classList.remove("ocupado");
+      boton.removeAttribute("aria-busy");
+      boton.removeAttribute("aria-disabled");
+    }
+  }
+}
+
+async function peticion(ruta, metodo, cuerpo) {
   const r = await fetch(ruta, {
     method: metodo,
     headers: metodo === "GET" ? undefined : { "Content-Type": "application/json" },
@@ -1581,9 +1613,9 @@ $("#wa-registro").addEventListener("click", seguro(async () => {
 
 function filaPlantilla(p, enMeta) {
   const [etq, clase] = ESTADOS_PLANTILLA[p.estado] ?? (p.estado ? [p.estado, ""] : ["No está en Meta", "error"]);
-  const acciones = enMeta
-    ? `<button data-borrar-plantilla="${esc(p.nombre)}">Borrar en Meta</button>`
-    : `<button class="primario" data-publicar-plantilla="${esc(p.nombre)}" data-categoria="${esc(p.categoria)}">Enviar a Meta</button> <button data-quitar-plantilla="${esc(p.nombre)}">Borrar</button>`;
+  const acciones = `<div class="botones-celda apiladas">${enMeta
+    ? `<button class="pequeno" data-borrar-plantilla="${esc(p.nombre)}">Borrar en Meta</button>`
+    : `<button class="pequeno primario" data-publicar-plantilla="${esc(p.nombre)}" data-categoria="${esc(p.categoria)}">Enviar a Meta</button><button class="pequeno" data-quitar-plantilla="${esc(p.nombre)}">Borrar</button>`}</div>`;
   return `<tr><td><b>${esc(p.nombre)}</b>${p.categoria ? `<br><small>${p.categoria === "MARKETING" ? "Marketing" : "Servicio"}</small>` : ""}</td>
     <td><span class="${clase}">${esc(etq)}</span>${p.motivoRechazo ? `<br><small class="error">${esc(p.motivoRechazo)}</small>` : ""}</td>
     <td style="white-space:pre-wrap">${esc(p.texto)}</td><td>${acciones}</td></tr>`;
