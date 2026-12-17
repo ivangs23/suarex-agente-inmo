@@ -1583,7 +1583,7 @@ function filaPlantilla(p, enMeta) {
   const [etq, clase] = ESTADOS_PLANTILLA[p.estado] ?? (p.estado ? [p.estado, ""] : ["No está en Meta", "error"]);
   const acciones = enMeta
     ? `<button data-borrar-plantilla="${esc(p.nombre)}">Borrar en Meta</button>`
-    : `<button class="primario" data-publicar-plantilla="${esc(p.nombre)}" data-categoria="${esc(p.categoria)}">Enviar a Meta</button>`;
+    : `<button class="primario" data-publicar-plantilla="${esc(p.nombre)}" data-categoria="${esc(p.categoria)}">Enviar a Meta</button> <button data-quitar-plantilla="${esc(p.nombre)}">Borrar</button>`;
   return `<tr><td><b>${esc(p.nombre)}</b>${p.categoria ? `<br><small>${p.categoria === "MARKETING" ? "Marketing" : "Servicio"}</small>` : ""}</td>
     <td><span class="${clase}">${esc(etq)}</span>${p.motivoRechazo ? `<br><small class="error">${esc(p.motivoRechazo)}</small>` : ""}</td>
     <td style="white-space:pre-wrap">${esc(p.texto)}</td><td>${acciones}</td></tr>`;
@@ -1612,7 +1612,14 @@ $("#wa-plantillas-actualizar").addEventListener("click", () => cargarPlantillasW
 $("#wa-plantillas-lista").addEventListener("click", seguro(async (e) => {
   const pub = e.target.closest("[data-publicar-plantilla]");
   const bor = e.target.closest("[data-borrar-plantilla]");
-  if (pub) {
+  const qui = e.target.closest("[data-quitar-plantilla]");
+  if (qui) {
+    const nombre = qui.dataset.quitarPlantilla;
+    if (!confirm(`¿Borrar la plantilla «${nombre}» de la app? No está en Meta, así que allí no cambia nada.`)) return;
+    await A(`/whatsapp/plantillas/${encodeURIComponent(nombre)}?soloApp=1`, "DELETE");
+    aviso(`«${nombre}» borrada`);
+    cargarPlantillasWa(true);
+  } else if (pub) {
     const nombre = pub.dataset.publicarPlantilla;
     pub.disabled = true;
     await A("/whatsapp/plantillas", "POST", { nombre, texto: textosPlantillasApp[nombre], categoria: pub.dataset.categoria });
