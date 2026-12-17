@@ -122,6 +122,17 @@ test("whatsapp: plantillas se listan, se crean con ejemplos y se borran en Meta"
 
   assert.equal((await t.pedir("DELETE", t.A + "/whatsapp/plantillas/seguimiento_busqueda", {})).status, 200);
   assert.ok(!plantillas.some((p) => p.name === "seguimiento_busqueda"));
+  const tras = (await t.pedir("GET", t.A + "/config")).json.config.whatsapp.plantillas;
+  assert.equal(tras.seguimiento_busqueda, undefined, "borrada en Meta, desaparece también de la app");
+
+  // Las que solo están en la app se pueden borrar sin tocar Meta, salvo las que usa el asistente
+  const antes = llamadas.length;
+  assert.equal((await t.pedir("DELETE", t.A + "/whatsapp/plantillas/novedad_inmueble?soloApp=1", {})).status, 200);
+  assert.equal(llamadas.length, antes, "no llama a Meta");
+  assert.equal((await t.pedir("GET", t.A + "/config")).json.config.whatsapp.plantillas.novedad_inmueble, undefined);
+  const enUso = await t.pedir("DELETE", t.A + "/whatsapp/plantillas/primer_contacto_lead?soloApp=1", {});
+  assert.equal(enUso.status, 409);
+  assert.ok((await t.pedir("GET", t.A + "/config")).json.config.whatsapp.plantillas.primer_contacto_lead);
 });
 
 test("whatsapp: ejemplos de plantilla según las variables", () => {

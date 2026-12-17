@@ -1184,16 +1184,30 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     "/whatsapp/plantillas/:nombre",
     admin,
     a(async (req, res) => {
-      const cred = await credPlantillas(req, res);
-      if (!cred) return;
       const nombre = String(req.params.nombre);
       if (!canales.nombrePlantillaValido(nombre)) return res.status(400).json({ error: "Nombre de plantilla no válido" });
-      try {
-        await canales.borrarPlantilla(cred, nombre);
-      } catch (e) {
-        return res.status(400).json({ error: (e as Error).message });
+      const ag0 = (await agencias.porId(idAg(req)))!;
+      const enUso = [ag0.config.whatsapp.plantillaPrimerContacto, ag0.config.seguimientos.plantillaFueraDeVentana].includes(nombre);
+      // soloApp: la plantilla no está en Meta (nunca se envió o ya se borró allí); solo se quita de la app
+      const soloApp = req.query.soloApp === "1";
+      if (soloApp && enUso) {
+        return res.status(409).json({ error: "El asistente usa esta plantilla en los seguimientos o en el primer contacto. Cambia esa opción en Configuración antes de quitarla." });
       }
-      res.json({ ok: true });
+      if (!soloApp) {
+        const cred = await credPlantillas(req, res);
+        if (!cred) return;
+        try {
+          await canales.borrarPlantilla(cred, nombre);
+        } catch (e) {
+          return res.status(400).json({ error: (e as Error).message });
+        }
+      }
+      // Las que usa el asistente se quedan en la app para poder volver a enviarlas a Meta
+      if (!enUso && nombre in ag0.config.whatsapp.plantillas) {
+        const { [nombre]: _quitada, ...resto } = ag0.config.whatsapp.plantillas;
+        await agencias.actualizar(ag0.id, { config: { ...ag0.config, whatsapp: { ...ag0.config.whatsapp, plantillas: resto } } });
+      }
+      res.json({ ok: true, quitadaDeLaApp: !enUso });
     }),
   );
   ag.put(
