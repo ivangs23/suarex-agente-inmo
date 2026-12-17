@@ -134,15 +134,15 @@ export class Agencias {
     return this.porId(id);
   }
 
-  async guardarWhatsApp(id: string, d: { phoneNumberId: string; token: string } | null) {
+  async guardarWhatsApp(id: string, d: { phoneNumberId: string; token: string; wabaId?: string; pin?: string } | null) {
     await this.db.query("update agencias set whatsapp_phone_number_id = $2, whatsapp_credenciales = $3 where id = $1", [
       id,
       d?.phoneNumberId ?? null,
-      d ? cifrar(JSON.stringify({ token: d.token })) : null,
+      d ? cifrar(JSON.stringify({ token: d.token, ...(d.wabaId ? { wabaId: d.wabaId } : {}), ...(d.pin ? { pin: d.pin } : {}) })) : null,
     ]);
   }
 
-  async credencialesWhatsApp(id: string): Promise<{ phoneNumberId: string; token: string } | null> {
+  async credencialesWhatsApp(id: string): Promise<{ phoneNumberId: string; token: string; wabaId?: string; pin?: string } | null> {
     const [f] = await this.db.query("select whatsapp_phone_number_id, whatsapp_credenciales from agencias where id = $1", [id]);
     if (!f?.whatsapp_credenciales || !f.whatsapp_phone_number_id) return null;
     return { phoneNumberId: f.whatsapp_phone_number_id, ...JSON.parse(descifrar(f.whatsapp_credenciales)) };

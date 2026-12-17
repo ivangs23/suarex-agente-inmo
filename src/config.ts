@@ -25,6 +25,9 @@ export const entorno = {
     // De la app de Meta de SuarEx: sirve para todas las agencias
     verifyToken: process.env.WHATSAPP_VERIFY_TOKEN ?? "",
     appSecret: process.env.WHATSAPP_APP_SECRET ?? "",
+    // Embedded Signup: ID de la app de Meta y de la configuración de «Inicio de sesión con Facebook para empresas»
+    appId: process.env.META_APP_ID ?? "",
+    configId: process.env.META_ES_CONFIG_ID ?? "",
     apiVersion: process.env.WHATSAPP_API_VERSION ?? "v23.0",
     idiomaPlantillas: process.env.WHATSAPP_IDIOMA_PLANTILLAS ?? "es",
   },

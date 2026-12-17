@@ -91,14 +91,14 @@ Una sola vez, para todas las agencias **(SuarEx)**:
 
 - App en developers.facebook.com con el producto WhatsApp, a nombre de SuarEx Soluciones Digitales.
 - Webhook `https://TU-DOMINIO/webhooks/whatsapp`, campo `messages`, con el mismo `WHATSAPP_VERIFY_TOKEN` que en el servidor. `WHATSAPP_APP_SECRET` = el secreto de la app.
+- Registro integrado (*Embedded Signup*): en la app, **Inicio de sesión con Facebook para empresas → Configuraciones → Crear configuración** con el tipo *WhatsApp Embedded Signup*. Su ID va en `META_ES_CONFIG_ID` y el ID de la app en `META_APP_ID`. En **Configuración de la app → Básica**, añade tu dominio en *Dominios de la app*, y en *Inicio de sesión con Facebook → Configuración* añade `https://TU-DOMINIO/` como dominio permitido para el SDK de JavaScript.
 
 Por cada agencia:
 
-1. **(agencia)** Un número que no esté en la app normal de WhatsApp (una SIM nueva vale) y una cuenta de Meta Business a su nombre, verificada con los datos de la empresa.
-2. **(agencia + SuarEx)** Dar de alta el número en WhatsApp Business dentro de su cuenta de Meta y dar acceso a la app de SuarEx. Mientras haya pocos clientes se hace a mano en una videollamada; con más, toca el registro integrado (*Embedded Signup*) como Tech Provider.
-3. **(SuarEx)** Crear un usuario del sistema con permiso sobre ese número y generar un token permanente. En el panel de la agencia: *phone number id* + token → **Conectar número**.
-4. **(SuarEx)** Dar de alta las plantillas de la configuración (por defecto `primer_contacto_lead`, `seguimiento_visita`, `recordatorio_visita` y `novedad_inmueble`, la que se usa para proponer un piso nuevo o rebajado a quien escribió hace más de 24 h) con el mismo texto, y esperar a que Meta las apruebe.
-5. **(agencia)** Método de pago en su cuenta de Meta para las plantillas fuera de la ventana de 24 h.
+1. **(agencia)** Un número que no esté en la app normal de WhatsApp (una SIM nueva vale).
+2. **(agencia)** En **Canales → WhatsApp → Conectar con Meta**: se abre la ventana de Meta, entra con su Facebook, elige o crea su cuenta de Meta Business y de WhatsApp Business y verifica el número con un código. Al terminar, la app canjea el código por un token, suscribe la app de SuarEx a su cuenta y registra el número en la Cloud API. Sin `META_APP_ID` y `META_ES_CONFIG_ID` el botón no sale y queda **Conectar a mano** (*phone number id*, ID de la cuenta de WhatsApp Business y token permanente de un usuario del sistema).
+3. **(agencia o SuarEx)** En **Canales → Plantillas de WhatsApp**, **Enviar a Meta** cada plantilla de la configuración (por defecto `primer_contacto_lead`, `seguimiento_visita`, `recordatorio_visita`, `opinion_visita` y `novedad_inmueble`) y esperar a que salgan como *Aprobada*. Desde ahí también se crean plantillas nuevas y se borran; las aprobadas en Meta que la app no conocía se añaden solas.
+4. **(agencia)** Método de pago en su cuenta de Meta para las plantillas fuera de la ventana de 24 h.
 
 ## 5. Prueba antes de abrir
 
