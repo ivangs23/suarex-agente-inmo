@@ -1454,6 +1454,13 @@ const cargarIntegraciones = seguro(async () => {
     : `Sin conectar. Mientras tanto los WhatsApp salientes se simulan en el panel.`;
   $("#wa-desconectar").hidden = !i.whatsappConectado;
   $("#form-wa-conectar").elements.phoneNumberId.value = i.whatsappPhoneNumberId ?? "";
+  const reg = await A("/whatsapp/registro").catch(() => ({ disponible: false }));
+  registroMeta = reg;
+  $("#wa-registro-fila").hidden = $("#wa-registro-ayuda").hidden = !reg.disponible;
+  $("#wa-registro").textContent = i.whatsappConectado ? "Cambiar de número con Meta" : "Conectar con Meta";
+  $("#wa-manual").open = !reg.disponible && !i.whatsappConectado;
+  $("#wa-plantillas-tarjeta").hidden = !i.whatsappConectado;
+  if (i.whatsappConectado) cargarPlantillasWa(i.whatsappGestionPlantillas);
   $("#tg-estado").innerHTML = i.telegramConectado
     ? `<span class="ok">Conectado</span> · <a href="https://t.me/${esc(i.telegramBot)}" target="_blank" rel="noopener">t.me/${esc(i.telegramBot)}</a>`
     : `Sin conectar.`;
@@ -1509,6 +1516,125 @@ $("#form-wa-conectar").addEventListener("submit", seguro(async (e) => {
   cargarIntegraciones();
   cargar();
 }));
+// ---------- WhatsApp: alta con Embedded Signup y plantillas ----------
+
+let registroMeta = { disponible: false };
+const ESTADOS_PLANTILLA = { APPROVED: ["Aprobada", "ok"], PENDING: ["En revisión", ""], IN_APPEAL: ["En apelación", ""], REJECTED: ["Rechazada", "error"], PAUSED: ["Pausada", "error"], DISABLED: ["Desactivada", "error"] };
+
+function cargarSdkMeta() {
+  if (window.FB) return Promise.resolve(window.FB);
+  return new Promise((ok, mal) => {
+    window.fbAsyncInit = () => {
+      window.FB.init({ appId: registroMeta.appId, autoLogAppEvents: true, xfbml: false, version: registroMeta.version });
+      ok(window.FB);
+    };
+    const s = document.createElement("script");
+    s.src = "https://connect.facebook.net/es_ES/sdk.js";
+    s.async = true;
+    s.crossOrigin = "anonymous";
+    s.onerror = () => mal(new Error("No se pudo cargar el SDK de Meta. Revisa el bloqueador de anuncios."));
+    document.head.append(s);
+  });
+}
+
+/** Abre la ventana de Meta y espera a la vez el código (FB.login) y el número y la WABA (postMessage). */
+async function registroEmbebido() {
+  const FB = await cargarSdkMeta();
+  let datos = null;
+  const alMensaje = (ev) => {
+    if (!/(^|\.)facebook\.com$/.test(new URL(ev.origin).hostname)) return;
+    try {
+      const d = typeof ev.data === "string" ? JSON.parse(ev.data) : ev.data;
+      if (d?.type !== "WA_EMBEDDED_SIGNUP") return;
+      if (d.event === "FINISH" || d.event === "FINISH_ONLY_WABA") datos = d.data;
+      else if (d.event === "CANCEL") datos = { cancelado: true, paso: d.data?.current_step };
+    } catch {}
+  };
+  window.addEventListener("message", alMensaje);
+  try {
+    const codigo = await new Promise((ok) => {
+      FB.login((r) => ok(r?.authResponse?.code ?? null), {
+        config_id: registroMeta.configId,
+        response_type: "code",
+        override_default_response_type: true,
+        extras: { setup: {}, featureType: "", sessionInfoVersion: "3" },
+      });
+    });
+    // El postMessage puede llegar justo después del callback
+    for (let i = 0; i < 20 && !datos; i++) await new Promise((r) => setTimeout(r, 150));
+    if (!codigo || datos?.cancelado) throw new Error("Has cerrado la ventana de Meta antes de terminar");
+    if (!datos?.phone_number_id || !datos?.waba_id) throw new Error("Meta no devolvió el número. Vuelve a intentarlo y termina todos los pasos.");
+    return { codigo, phoneNumberId: datos.phone_number_id, wabaId: datos.waba_id };
+  } finally {
+    window.removeEventListener("message", alMensaje);
+  }
+}
+
+$("#wa-registro").addEventListener("click", seguro(async () => {
+  const d = await registroEmbebido();
+  aviso("Conectando el número…");
+  const r = await A("/whatsapp/registro", "POST", d);
+  aviso(`Conectado: ${r.numero}${r.nombre ? " · " + r.nombre : ""}`);
+  cargarIntegraciones();
+  cargar();
+}));
+
+function filaPlantilla(p, enMeta) {
+  const [etq, clase] = ESTADOS_PLANTILLA[p.estado] ?? (p.estado ? [p.estado, ""] : ["No está en Meta", "error"]);
+  const acciones = enMeta
+    ? `<button data-borrar-plantilla="${esc(p.nombre)}">Borrar en Meta</button>`
+    : `<button class="primario" data-publicar-plantilla="${esc(p.nombre)}" data-categoria="${esc(p.categoria)}">Enviar a Meta</button>`;
+  return `<tr><td><b>${esc(p.nombre)}</b>${p.categoria ? `<br><small>${p.categoria === "MARKETING" ? "Marketing" : "Servicio"}</small>` : ""}</td>
+    <td><span class="${clase}">${esc(etq)}</span>${p.motivoRechazo ? `<br><small class="error">${esc(p.motivoRechazo)}</small>` : ""}</td>
+    <td style="white-space:pre-wrap">${esc(p.texto)}</td><td>${acciones}</td></tr>`;
+}
+
+let textosPlantillasApp = {};
+const cargarPlantillasWa = seguro(async (gestion = true) => {
+  const caja = $("#wa-plantillas-lista");
+  if (!gestion) {
+    caja.innerHTML = `<p class="ayuda">Para gestionar plantillas hace falta el ID de la cuenta de WhatsApp Business. Vuelve a conectar con «Conectar con Meta» o añádelo en «Conectar a mano».</p>`;
+    $("#form-wa-plantilla").hidden = true;
+    return;
+  }
+  $("#form-wa-plantilla").hidden = false;
+  caja.innerHTML = `<p class="ayuda">Consultando Meta…</p>`;
+  const r = await A("/whatsapp/plantillas");
+  textosPlantillasApp = Object.fromEntries(r.app.map((p) => [p.nombre, p.texto]));
+  const nombresMeta = new Set(r.meta.map((p) => p.nombre));
+  const soloApp = r.app.filter((p) => !nombresMeta.has(p.nombre));
+  caja.innerHTML = `<div class="tabla-scroll"><table><thead><tr><th>Plantilla</th><th>Estado en Meta</th><th>Texto</th><th></th></tr></thead><tbody>
+    ${r.meta.map((p) => filaPlantilla(p, true)).join("")}
+    ${soloApp.map((p) => filaPlantilla(p, false)).join("")}
+    </tbody></table></div>` + (r.importadas.length ? `<p class="ayuda">Añadidas a la app desde Meta: ${r.importadas.map(esc).join(", ")}</p>` : "");
+});
+$("#wa-plantillas-actualizar").addEventListener("click", () => cargarPlantillasWa(true));
+$("#wa-plantillas-lista").addEventListener("click", seguro(async (e) => {
+  const pub = e.target.closest("[data-publicar-plantilla]");
+  const bor = e.target.closest("[data-borrar-plantilla]");
+  if (pub) {
+    const nombre = pub.dataset.publicarPlantilla;
+    pub.disabled = true;
+    await A("/whatsapp/plantillas", "POST", { nombre, texto: textosPlantillasApp[nombre], categoria: pub.dataset.categoria });
+    aviso(`«${nombre}» enviada a Meta para revisión`);
+    cargarPlantillasWa(true);
+  } else if (bor) {
+    const nombre = bor.dataset.borrarPlantilla;
+    if (!confirm(`¿Borrar la plantilla «${nombre}» en Meta? No se podrá volver a crear con el mismo nombre durante 30 días.`)) return;
+    await A(`/whatsapp/plantillas/${encodeURIComponent(nombre)}`, "DELETE");
+    aviso(`«${nombre}» borrada en Meta`);
+    cargarPlantillasWa(true);
+  }
+}));
+$("#form-wa-plantilla").addEventListener("submit", seguro(async (e) => {
+  e.preventDefault();
+  const d = Object.fromEntries(new FormData(e.target));
+  const r = await A("/whatsapp/plantillas", "POST", d);
+  aviso(`«${d.nombre}» enviada a Meta (${ESTADOS_PLANTILLA[r.estado]?.[0] ?? r.estado})`);
+  e.target.reset();
+  cargarPlantillasWa(true);
+}));
+
 $("#wa-desconectar").addEventListener("click", seguro(async () => {
   if (!confirm("¿Desconectar el número de WhatsApp? El asistente dejará de recibir y enviar por WhatsApp.")) return;
   await A("/whatsapp", "DELETE");

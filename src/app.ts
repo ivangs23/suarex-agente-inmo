@@ -10,7 +10,7 @@ import { bus } from "./repo.js";
 import * as canales from "./canales.js";
 import { emailDePortalDeEjemplo, esEmailDePortal, leerEmailPortal } from "./portal.js";
 import { esquemaBusquedas, esquemaComercial, esquemaConfig, esquemaEdicionLead, esquemaInmueble, esquemaNuevoLead } from "./validacion.js";
-import { randomUUID } from "node:crypto";
+import crypto, { randomUUID } from "node:crypto";
 import { normalizarEmailEntrante } from "./emailEntrante.js";
 import { calendarioIcs } from "./ical.js";
 import { tokenAleatorio } from "./cifrado.js";
@@ -849,6 +849,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
           whatsappWebhook: `${entorno.urlBase}/webhooks/whatsapp`,
           whatsappPhoneNumberId: x.whatsappPhoneNumberId,
           whatsappConectado: x.tieneWhatsapp,
+          whatsappGestionPlantillas: Boolean((await agencias.credencialesWhatsApp(x.id))?.wabaId),
           telegramConectado: x.tieneTelegram,
           telegramBot: x.telegramBot,
           buzon: x.buzon,
@@ -1054,11 +1055,13 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     "/whatsapp",
     admin,
     a(async (req, res) => {
-      const { phoneNumberId, token } = req.body ?? {};
+      const { phoneNumberId, token, wabaId } = req.body ?? {};
       if (!phoneNumberId || !token) return res.status(400).json({ error: "Faltan el phone number id y el token" });
       const otra = await agencias.porNumeroWhatsApp(String(phoneNumberId));
       if (otra && otra.id !== idAg(req)) return res.status(409).json({ error: "Ese número ya está en otra agencia" });
-      const cred = { phoneNumberId: String(phoneNumberId).trim(), token: String(token).trim() };
+      const waba = String(wabaId ?? "").trim();
+      if (waba && !/^\d{5,30}$/.test(waba)) return res.status(400).json({ error: "El ID de la cuenta de WhatsApp Business son solo números" });
+      const cred = { phoneNumberId: String(phoneNumberId).trim(), token: String(token).trim(), ...(waba ? { wabaId: waba } : {}) };
       let meta;
       try {
         meta = await canales.comprobarWhatsApp(cred);
@@ -1074,6 +1077,122 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     admin,
     a(async (req, res) => {
       await agencias.guardarWhatsApp(idAg(req), null);
+      res.json({ ok: true });
+    }),
+  );
+  // Alta del número con Embedded Signup: la ventana de Meta devuelve un código, el número y la WABA
+  ag.get(
+    "/whatsapp/registro",
+    admin,
+    a(async (_req, res) => {
+      const { appId, configId, appSecret, apiVersion } = entorno.whatsapp;
+      res.json({ disponible: Boolean(appId && configId && appSecret), appId, configId, version: apiVersion });
+    }),
+  );
+  ag.post(
+    "/whatsapp/registro",
+    admin,
+    a(async (req, res) => {
+      const codigo = String(req.body?.codigo ?? "").trim();
+      const phoneNumberId = String(req.body?.phoneNumberId ?? "").trim();
+      const wabaId = String(req.body?.wabaId ?? "").trim();
+      if (!codigo || !/^\d{5,30}$/.test(phoneNumberId) || !/^\d{5,30}$/.test(wabaId)) {
+        return res.status(400).json({ error: "La ventana de Meta no devolvió el número y la cuenta. Vuelve a intentarlo y termina todos los pasos." });
+      }
+      const otra = await agencias.porNumeroWhatsApp(phoneNumberId);
+      if (otra && otra.id !== idAg(req)) return res.status(409).json({ error: "Ese número ya está en otra agencia" });
+      try {
+        const token = await canales.canjearCodigoMeta(codigo);
+        const pin = String(crypto.randomInt(100000, 1000000));
+        const cred = { phoneNumberId, wabaId, token, pin };
+        await canales.suscribirApp(cred);
+        // Si el número ya estaba registrado en la Cloud API, Meta lo rechaza: no es un fallo
+        await canales.registrarNumero(cred, pin).catch((e) => console.warn("[whatsapp] register:", (e as Error).message));
+        const meta = await canales.comprobarWhatsApp(cred);
+        await agencias.guardarWhatsApp(idAg(req), cred);
+        res.json({ ok: true, ...meta });
+      } catch (e) {
+        res.status(400).json({ error: (e as Error).message });
+      }
+    }),
+  );
+  // Plantillas de mensaje en la cuenta de WhatsApp Business de la agencia
+  const credPlantillas = async (req: Request, res: Response) => {
+    const cred = await agencias.credencialesWhatsApp(idAg(req));
+    if (!cred) {
+      res.status(409).json({ error: "Conecta primero el número de WhatsApp" });
+      return null;
+    }
+    if (!cred.wabaId) {
+      res.status(409).json({ error: "Falta el ID de la cuenta de WhatsApp Business. Vuelve a conectar el número con «Conectar con Meta» o añádelo en el formulario." });
+      return null;
+    }
+    return cred;
+  };
+  ag.get(
+    "/whatsapp/plantillas",
+    admin,
+    a(async (req, res) => {
+      const cred = await credPlantillas(req, res);
+      if (!cred) return;
+      let meta;
+      try {
+        meta = await canales.listarPlantillas(cred);
+      } catch (e) {
+        return res.status(400).json({ error: (e as Error).message });
+      }
+      // Las aprobadas en Meta que la app aún no conoce pasan a estar disponibles para enviarlas
+      const ag0 = (await agencias.porId(idAg(req)))!;
+      const locales = { ...ag0.config.whatsapp.plantillas };
+      const nuevas = meta.filter((p) => p.estado === "APPROVED" && p.texto && !(p.nombre in locales));
+      if (nuevas.length) {
+        for (const p of nuevas) locales[p.nombre] = p.texto;
+        await agencias.actualizar(ag0.id, { config: { ...ag0.config, whatsapp: { ...ag0.config.whatsapp, plantillas: locales } } });
+      }
+      const enMeta = new Map(meta.map((p) => [p.nombre, p]));
+      res.json({
+        meta,
+        app: Object.entries(locales).map(([nombre, texto]) => ({ nombre, texto, estado: enMeta.get(nombre)?.estado ?? null, categoria: categoriaPorDefecto(nombre) })),
+        importadas: nuevas.map((p) => p.nombre),
+      });
+    }),
+  );
+  ag.post(
+    "/whatsapp/plantillas",
+    admin,
+    a(async (req, res) => {
+      const cred = await credPlantillas(req, res);
+      if (!cred) return;
+      const nombre = String(req.body?.nombre ?? "").trim();
+      const texto = String(req.body?.texto ?? "").trim();
+      const categoria = req.body?.categoria === "MARKETING" ? "MARKETING" : "UTILITY";
+      if (!canales.nombrePlantillaValido(nombre)) return res.status(400).json({ error: "El nombre solo puede llevar minúsculas, números y guiones bajos (por ejemplo: aviso_visita)" });
+      if (!texto || texto.length > 1024) return res.status(400).json({ error: "El texto es obligatorio y como mucho de 1024 caracteres" });
+      if (/^\s*\{\{\d+\}\}|\{\{\d+\}\}\s*$/.test(texto)) return res.status(400).json({ error: "Meta no admite plantillas que empiecen o terminen con una variable {{n}}" });
+      let r;
+      try {
+        r = await canales.crearPlantilla(cred, { nombre, texto, categoria });
+      } catch (e) {
+        return res.status(400).json({ error: (e as Error).message });
+      }
+      const ag0 = (await agencias.porId(idAg(req)))!;
+      await agencias.actualizar(ag0.id, { config: { ...ag0.config, whatsapp: { ...ag0.config.whatsapp, plantillas: { ...ag0.config.whatsapp.plantillas, [nombre]: texto } } } });
+      res.json({ ok: true, ...r });
+    }),
+  );
+  ag.delete(
+    "/whatsapp/plantillas/:nombre",
+    admin,
+    a(async (req, res) => {
+      const cred = await credPlantillas(req, res);
+      if (!cred) return;
+      const nombre = String(req.params.nombre);
+      if (!canales.nombrePlantillaValido(nombre)) return res.status(400).json({ error: "Nombre de plantilla no válido" });
+      try {
+        await canales.borrarPlantilla(cred, nombre);
+      } catch (e) {
+        return res.status(400).json({ error: (e as Error).message });
+      }
       res.json({ ok: true });
     }),
   );
@@ -1551,4 +1670,9 @@ export function metricas(leads: Lead[], visitas: number) {
     visitas,
     calientes: leads.filter((l) => l.temperatura === "caliente").length,
   };
+}
+
+/** Categoría que se propone al publicar en Meta una plantilla de la app. */
+function categoriaPorDefecto(nombre: string): "UTILITY" | "MARKETING" {
+  return /novedad|primer_contacto|promo|oferta/.test(nombre) ? "MARKETING" : "UTILITY";
 }

@@ -360,14 +360,36 @@
       </div>
       <div class="tarjeta"><h3>WhatsApp Business (Cloud API)</h3>
         <p id="wa-estado"></p>
-        <p class="ayuda">Webhook (el mismo para todas las agencias): <span class="copiar" id="wa-webhook"></span></p>
-        <form id="form-wa-conectar" class="rejilla" style="margin-top:10px">
-          <div class="campo"><label>Phone number ID</label><input name="phoneNumberId" required /></div>
-          <div class="campo"><label>Token de acceso permanente</label><input name="token" type="password" required autocomplete="off" /></div>
-          <div class="campo" style="align-self:end"><button class="primario">Conectar número</button></div>
-        </form>
+        <div class="fila-botones" id="wa-registro-fila" hidden>
+          <button class="primario" id="wa-registro">Conectar con Meta</button>
+        </div>
+        <p class="ayuda" id="wa-registro-ayuda" hidden>Se abre una ventana de Meta: entra con tu Facebook, elige o crea la cuenta de WhatsApp Business de la agencia y verifica el número. Al terminar queda conectado aquí.</p>
+        <details id="wa-manual" style="margin-top:10px">
+          <summary>Conectar a mano (phone number ID y token)</summary>
+          <p class="ayuda">Webhook (el mismo para todas las agencias): <span class="copiar" id="wa-webhook"></span></p>
+          <form id="form-wa-conectar" class="rejilla" style="margin-top:10px">
+            <div class="campo"><label>Phone number ID</label><input name="phoneNumberId" required /></div>
+            <div class="campo"><label>ID de la cuenta de WhatsApp Business (para las plantillas)</label><input name="wabaId" inputmode="numeric" /></div>
+            <div class="campo"><label>Token de acceso permanente</label><input name="token" type="password" required autocomplete="off" /></div>
+            <div class="campo" style="align-self:end"><button class="primario">Conectar número</button></div>
+          </form>
+        </details>
         <div class="fila-botones"><button id="wa-desconectar">Desconectar</button></div>
         <p class="ayuda">El token se guarda cifrado y no se vuelve a mostrar.</p>
+      </div>
+      <div class="tarjeta" id="wa-plantillas-tarjeta" hidden><h3>Plantillas de WhatsApp</h3>
+        <p class="ayuda">Pasadas 24 h desde el último mensaje de un cliente, WhatsApp solo deja escribirle con plantillas aprobadas por Meta. Desde aquí las creas, ves si Meta las ha aprobado y las borras. Las aprobadas se pueden enviar desde la ficha de cada contacto.</p>
+        <div class="fila-botones"><button id="wa-plantillas-actualizar">Actualizar estado</button></div>
+        <div id="wa-plantillas-lista" style="margin-top:10px"></div>
+        <h4 style="margin-top:16px">Nueva plantilla</h4>
+        <form id="form-wa-plantilla" class="rejilla">
+          <div class="campo"><label>Nombre (minúsculas y _)</label><input name="nombre" required pattern="[a-z0-9_]{1,512}" placeholder="aviso_visita" /></div>
+          <div class="campo"><label>Categoría</label>
+            <select name="categoria"><option value="UTILITY">Servicio (avisos y citas)</option><option value="MARKETING">Marketing (novedades)</option></select></div>
+          <div class="campo" style="grid-column:1/-1"><label>Texto. Usa {{1}} para el nombre del cliente y {{2}} para el inmueble</label>
+            <textarea name="texto" rows="3" required maxlength="1024" placeholder="Hola {{1}}, te escribimos de la agencia por {{2}}. ¿Te viene bien que te llamemos?"></textarea></div>
+          <div class="campo" style="align-self:end"><button class="primario">Enviar a Meta para aprobar</button></div>
+        </form>
       </div>
       <div class="tarjeta"><h3>Telegram</h3>
         <p id="tg-estado"></p>

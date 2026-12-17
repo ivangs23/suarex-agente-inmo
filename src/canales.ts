@@ -12,6 +12,8 @@ import { normalizarTelefono } from "./repo.js";
 export interface CredWhatsApp {
   phoneNumberId: string;
   token: string;
+  /** Cuenta de WhatsApp Business (WABA): hace falta para gestionar plantillas. */
+  wabaId?: string;
 }
 
 export async function whatsappTexto(cred: CredWhatsApp | null, telefono: string, texto: string) {
@@ -33,7 +35,7 @@ export async function whatsappPlantilla(cred: CredWhatsApp | null, telefono: str
     template: {
       name: nombre,
       language: { code: entorno.whatsapp.idiomaPlantillas },
-      components: [{ type: "body", parameters: parametros.map((p) => ({ type: "text", text: p })) }],
+      ...(parametros.length ? { components: [{ type: "body", parameters: parametros.map((p) => ({ type: "text", text: p })) }] } : {}),
     },
   });
 }
@@ -59,6 +61,108 @@ export async function comprobarWhatsApp(cred: CredWhatsApp): Promise<{ numero: s
     throw new Error(/token/i.test(m) ? `Meta rechaza el token: ${m}` : `Meta no reconoce ese número para este token: ${m}`);
   }
   return { numero: j.display_phone_number ?? cred.phoneNumberId, nombre: j.verified_name ?? "", calidad: j.quality_rating };
+}
+
+// ---------- Plantillas de mensaje (gestión en la cuenta de WhatsApp Business) ----------
+
+export type CategoriaPlantilla = "UTILITY" | "MARKETING";
+
+export interface PlantillaMeta {
+  id: string;
+  nombre: string;
+  idioma: string;
+  categoria: string;
+  estado: string;
+  texto: string;
+  motivoRechazo?: string;
+}
+
+const urlGraph = (ruta: string) => `https://graph.facebook.com/${entorno.whatsapp.apiVersion}/${ruta}`;
+
+async function graphJson(token: string, ruta: string, init: { method?: string; cuerpo?: unknown } = {}) {
+  const r = await fetch(urlGraph(ruta), {
+    method: init.method ?? "GET",
+    headers: { Authorization: `Bearer ${token}`, ...(init.cuerpo !== undefined ? { "Content-Type": "application/json" } : {}) },
+    body: init.cuerpo !== undefined ? JSON.stringify(init.cuerpo) : undefined,
+  });
+  const j: any = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const e = j?.error;
+    throw new Error(e?.error_user_msg || e?.message || `Meta respondió ${r.status}`);
+  }
+  return j;
+}
+
+function exigirWaba(cred: CredWhatsApp): string {
+  if (!cred.wabaId) throw new Error("Falta el ID de la cuenta de WhatsApp Business. Vuelve a conectar el número con «Conectar con Meta» o indícalo en el formulario.");
+  return cred.wabaId;
+}
+
+/** Nombre válido para Meta: minúsculas, números y guiones bajos. */
+export const nombrePlantillaValido = (n: string) => /^[a-z0-9_]{1,512}$/.test(n);
+
+/** Valores de ejemplo que Meta exige para revisar una plantilla con variables {{1}}, {{2}}… */
+export function ejemplosPlantilla(texto: string): string[] {
+  const n = Math.max(0, ...[...texto.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1])));
+  const ejemplos = ["Marta", "el piso de la calle Mayor 12", "250.000 € en el centro", "jueves 18 a las 17:00", "Almendralejo"];
+  return Array.from({ length: n }, (_, i) => ejemplos[i] ?? `dato ${i + 1}`);
+}
+
+export async function listarPlantillas(cred: CredWhatsApp): Promise<PlantillaMeta[]> {
+  const waba = exigirWaba(cred);
+  const j = await graphJson(cred.token, `${encodeURIComponent(waba)}/message_templates?fields=id,name,language,category,status,rejected_reason,components&limit=200`);
+  return (j.data ?? []).map((t: any) => ({
+    id: String(t.id),
+    nombre: String(t.name),
+    idioma: String(t.language ?? ""),
+    categoria: String(t.category ?? ""),
+    estado: String(t.status ?? ""),
+    texto: String((t.components ?? []).find((c: any) => c.type === "BODY")?.text ?? ""),
+    ...(t.rejected_reason && t.rejected_reason !== "NONE" ? { motivoRechazo: String(t.rejected_reason) } : {}),
+  }));
+}
+
+export async function crearPlantilla(cred: CredWhatsApp, d: { nombre: string; texto: string; categoria: CategoriaPlantilla; idioma?: string }) {
+  const waba = exigirWaba(cred);
+  const ejemplos = ejemplosPlantilla(d.texto);
+  const j = await graphJson(cred.token, `${encodeURIComponent(waba)}/message_templates`, {
+    method: "POST",
+    cuerpo: {
+      name: d.nombre,
+      language: d.idioma ?? entorno.whatsapp.idiomaPlantillas,
+      category: d.categoria,
+      components: [{ type: "BODY", text: d.texto, ...(ejemplos.length ? { example: { body_text: [ejemplos] } } : {}) }],
+    },
+  });
+  return { id: String(j.id ?? ""), estado: String(j.status ?? "PENDING"), categoria: String(j.category ?? d.categoria) };
+}
+
+export async function borrarPlantilla(cred: CredWhatsApp, nombre: string) {
+  const waba = exigirWaba(cred);
+  await graphJson(cred.token, `${encodeURIComponent(waba)}/message_templates?name=${encodeURIComponent(nombre)}`, { method: "DELETE" });
+}
+
+// ---------- Alta del número con Embedded Signup ----------
+
+/** Cambia el código que devuelve la ventana de Meta por un token de empresa de la agencia. */
+export async function canjearCodigoMeta(codigo: string): Promise<string> {
+  const { appId, appSecret } = entorno.whatsapp;
+  if (!appId || !appSecret) throw new Error("Falta configurar META_APP_ID y WHATSAPP_APP_SECRET en el servidor");
+  const qs = new URLSearchParams({ client_id: appId, client_secret: appSecret, code: codigo });
+  const r = await fetch(urlGraph(`oauth/access_token?${qs}`));
+  const j: any = await r.json().catch(() => ({}));
+  if (!r.ok || !j.access_token) throw new Error(`Meta no aceptó el código de alta: ${j?.error?.message ?? `HTTP ${r.status}`}`);
+  return String(j.access_token);
+}
+
+/** Suscribe la app de SuarEx a la WABA para recibir sus mensajes en el webhook. */
+export async function suscribirApp(cred: CredWhatsApp) {
+  await graphJson(cred.token, `${encodeURIComponent(exigirWaba(cred))}/subscribed_apps`, { method: "POST", cuerpo: {} });
+}
+
+/** Registra el número en la Cloud API con un PIN de verificación en dos pasos. */
+export async function registrarNumero(cred: CredWhatsApp, pin: string) {
+  await graphJson(cred.token, `${encodeURIComponent(cred.phoneNumberId)}/register`, { method: "POST", cuerpo: { messaging_product: "whatsapp", pin } });
 }
 
 async function graph(cred: CredWhatsApp, cuerpo: unknown) {
