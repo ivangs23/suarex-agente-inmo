@@ -213,3 +213,15 @@ test("al devolverlo, el asistente sabe que vuelve a atender al contacto", async 
   assert.match(JSON.stringify(t.modelo.peticiones[2].messages), /la agencia te devuelve la conversación/);
   assert.equal((await t.repo.lead(leadId))!.mensajes.at(-1)!.texto, "Perfecto, entonces buscas en Valencia. ¿Qué presupuesto tienes?");
 });
+
+test("envía lo que el modelo escribe junto a una herramienta aunque luego responda «[sin respuesta]»", async (tc) => {
+  const t = await montar(tc, [
+    [{ texto: "Hola, soy Lucía. ¿Qué zona y presupuesto buscas?" }, { herramienta: { nombre: "guardar_datos_lead", entrada: { operacion: "compra" } } }],
+    [{ texto: "[sin respuesta]" }],
+  ]);
+  const { leadId } = await t.post(t.A + "/sim/whatsapp", { telefono: "600999000", nombre: "Iván", texto: "hola me gustaria comprar un piso en valencia" });
+  await t.motor.esperar();
+  const lead = (await t.repo.lead(leadId))!;
+  assert.equal(lead.cualificacion.operacion, "compra");
+  assert.deepEqual(lead.mensajes.filter((m) => m.de === "agente").map((m) => m.texto), ["Hola, soy Lucía. ¿Qué zona y presupuesto buscas?"]);
+});
