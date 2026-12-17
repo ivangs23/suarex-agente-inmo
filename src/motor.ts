@@ -876,6 +876,11 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
   async devolverAlAgente(agenciaId: string, leadId: string) {
     const repo = this.repo(agenciaId);
     await repo.actualizarLead(leadId, { estado: "conversando" });
+    await repo.anadirHistorial(
+      leadId,
+      { role: "user", content: [{ type: "text", text: "[Evento interno: la agencia te devuelve la conversación. Vuelves a atender tú al contacto: contesta a lo que te escriba, aunque responda a algo que le preguntó una persona de la agencia.]" }] },
+      { role: "assistant", content: [{ type: "text", text: "(Anotado.)" }] },
+    );
     // Lo que el contacto escribió mientras lo llevaba una persona y nadie le contestó:
     // el asistente le responde ahora, en vez de dejarlo esperando.
     const lead = await repo.lead(leadId);

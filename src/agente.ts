@@ -25,6 +25,23 @@ export interface ResultadoTurno {
 
 const MAX_VUELTAS = 8;
 
+/**
+ * Deja solo lo que va dirigido al contacto. Quita la marca de «no contestar» y los
+ * párrafos que son enteros una nota entre paréntesis (razonamientos internos del
+ * modelo, como los «(Anotado…)» del historial), que nunca deben llegarle al cliente.
+ * Devuelve null si no queda nada que enviar.
+ */
+export function soloParaElContacto(texto: string): string | null {
+  const limpio = texto
+    .replaceAll(/\[\s*sin respuesta\s*\]/gi, "")
+    .split(/\n\s*\n/)
+    .map((p) => p.trim())
+    .filter((p) => p && !/^\([\s\S]*\)$/.test(p))
+    .join("\n\n")
+    .trim();
+  return limpio || null;
+}
+
 /** Envuelve la llamada al modelo para apuntar los tokens que gasta cada agencia (sin frenar nunca la respuesta). */
 export function conConsumo(llamar: LlamadaModelo, repo: { registrarConsumo(modelo: string, u: Beta["usage"] | undefined): Promise<void> }): LlamadaModelo {
   return async (params) => {
@@ -146,7 +163,7 @@ ${conversacion || "(sin mensajes)"}`;
           .map((b) => b.text)
           .join("\n")
           .trim();
-        return { texto: textoFinal || null, herramientas: usadas };
+        return { texto: soloParaElContacto(textoFinal), herramientas: usadas };
       }
 
       // En orden, no en paralelo: varias herramientas pueden tocar la misma ficha

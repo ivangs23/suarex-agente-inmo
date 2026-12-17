@@ -179,3 +179,37 @@ test("BAJA en WhatsApp descarta el contacto y no responde", async (tc) => {
   assert.equal((await t.repo.lead(leadId))!.estado, "descartado");
   assert.equal(t.modelo.consumidos(), 1);
 });
+
+test("las notas internas del modelo entre paréntesis o «[sin respuesta]» no se envían al contacto", async (tc) => {
+  const t = await montar(tc, [
+    [{ texto: "Hola, soy Lucía. ¿Buscas compra o alquiler?" }],
+    [{ texto: "(Este «si» responde a la pregunta de Iván, así que no le escribo para no pisarle la conversación.)" }],
+    [{ texto: "[sin respuesta]" }],
+    [{ texto: "Genial, ¿qué presupuesto manejas?\n\n(Nota: todavía falta saber la zona.)" }],
+  ]);
+  const { leadId } = await t.post(t.A + "/sim/whatsapp", { telefono: "600555666", nombre: "Iván", texto: "hola" });
+  await t.motor.esperar();
+  for (const texto of ["si", "vale", "compra"]) {
+    await t.post(t.A + "/sim/whatsapp", { telefono: "600555666", texto });
+    await t.motor.esperar();
+  }
+  assert.equal(t.modelo.consumidos(), 4);
+  const delAsistente = (await t.repo.lead(leadId))!.mensajes.filter((m) => m.de === "agente").map((m) => m.texto);
+  assert.deepEqual(delAsistente, ["Hola, soy Lucía. ¿Buscas compra o alquiler?", "Genial, ¿qué presupuesto manejas?"]);
+});
+
+test("al devolverlo, el asistente sabe que vuelve a atender al contacto", async (tc) => {
+  const t = await montar(tc, [
+    [{ herramienta: { nombre: "pasar_a_humano", entrada: { motivo: "Pide un comercial", resumen: "Quiere hablar con alguien" } } }],
+    [{ texto: "Un compañero te escribe en breve." }],
+    [{ texto: "Perfecto, entonces buscas en Valencia. ¿Qué presupuesto tienes?" }],
+  ]);
+  const { leadId } = await t.post(t.A + "/sim/whatsapp", { telefono: "600777888", nombre: "Iván", texto: "Quiero hablar con alguien" });
+  await t.motor.esperar();
+  await t.post(`${t.A}/leads/${leadId}/responder`, { texto: "¿Eres de España?" });
+  await t.post(`${t.A}/leads/${leadId}/devolver`, {});
+  await t.post(t.A + "/sim/whatsapp", { telefono: "600777888", texto: "si" });
+  await t.motor.esperar();
+  assert.match(JSON.stringify(t.modelo.peticiones[2].messages), /la agencia te devuelve la conversación/);
+  assert.equal((await t.repo.lead(leadId))!.mensajes.at(-1)!.texto, "Perfecto, entonces buscas en Valencia. ¿Qué presupuesto tienes?");
+});
