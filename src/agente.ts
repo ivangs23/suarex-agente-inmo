@@ -134,6 +134,9 @@ ${conversacion || "(sin mensajes)"}`;
       : [];
     await repo.anadirHistorial(leadId, { role: "user", content: [...notaArchivos, { type: "text", text: texto }] });
     const usadas: string[] = [];
+    // Lo que el modelo escribe al contacto puede ir junto a una llamada a herramienta
+    // (p. ej. responde y a la vez guarda datos): se junta el texto de todas las vueltas.
+    const escrito: string[] = [];
 
     for (let vuelta = 0; vuelta < MAX_VUELTAS; vuelta++) {
       const resp = await this.llamar({
@@ -156,14 +159,16 @@ ${conversacion || "(sin mensajes)"}`;
         return { texto: null, herramientas: usadas, rechazado: true };
       }
 
+      const textoVuelta = resp.content
+        .filter((b): b is Anthropic.Beta.Messages.BetaTextBlock => b.type === "text")
+        .map((b) => b.text)
+        .join("\n")
+        .trim();
+      const util = soloParaElContacto(textoVuelta);
+      if (util) escrito.push(util);
       const usos = resp.content.filter((b): b is Anthropic.Beta.Messages.BetaToolUseBlock => b.type === "tool_use");
       if (resp.stop_reason !== "tool_use" || usos.length === 0) {
-        const textoFinal = resp.content
-          .filter((b): b is Anthropic.Beta.Messages.BetaTextBlock => b.type === "text")
-          .map((b) => b.text)
-          .join("\n")
-          .trim();
-        return { texto: soloParaElContacto(textoFinal), herramientas: usadas };
+        return { texto: escrito.join("\n\n") || null, herramientas: usadas };
       }
 
       // En orden, no en paralelo: varias herramientas pueden tocar la misma ficha
@@ -183,6 +188,6 @@ ${conversacion || "(sin mensajes)"}`;
       historial.push(msgResultados);
       await repo.anadirHistorial(leadId, msgResultados);
     }
-    return { texto: null, herramientas: usadas };
+    return { texto: escrito.join("\n\n") || null, herramientas: usadas };
   }
 }
