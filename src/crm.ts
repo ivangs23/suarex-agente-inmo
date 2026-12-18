@@ -80,7 +80,7 @@ export function fichaCrm(
   // Datos de la ficha: contacto, piso y las preguntas de cualificación de la agencia.
   const campos: [string, boolean][] = [
     ["nombre", Boolean(lead.nombre)],
-    ["teléfono o email", Boolean(lead.telefono || lead.email || lead.telegramChatId)],
+    ["teléfono o email", Boolean(lead.telefono || lead.email || lead.telegramChatId || lead.messengerId || lead.instagramId)],
     ["piso de interés", Boolean(lead.inmuebleRef)],
     ...preguntas.map((p): [string, boolean] => [p.id, Boolean(lead.cualificacion?.[p.id]?.trim())]),
   ];

@@ -102,11 +102,37 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     else res.sendStatus(403);
   });
 
+  /** Messenger (object "page") e Instagram (object "instagram"): cada mensaje va a la agencia de esa página o cuenta. */
+  const webhookSocial = async (payload: any) => {
+    for (const m of canales.mensajesSociales(payload)) {
+      const ag = await agencias.porPaginaMeta(m.destinoId, m.canal);
+      if (!ag) {
+        console.warn(`[${m.canal}] ${m.destinoId} sin agencia asignada`);
+        continue;
+      }
+      if (!(await motor.primeraVez(`${m.canal}:${m.idMeta}`))) continue; // Meta lo ha reenviado
+      await motor.recibirSocial(ag.id, m);
+    }
+  };
+
+  // Webhook de la app de Meta para Messenger e Instagram (se puede usar también la URL de WhatsApp)
+  app.get("/webhooks/meta", (req, res) => {
+    const ok = entorno.whatsapp.verifyToken && req.query["hub.mode"] === "subscribe" && req.query["hub.verify_token"] === entorno.whatsapp.verifyToken;
+    if (ok) res.send(String(req.query["hub.challenge"] ?? ""));
+    else res.sendStatus(403);
+  });
+  app.post("/webhooks/meta", express.raw({ type: "application/json", limit: "1mb" }), (req, res) => {
+    if (!canales.firmaWhatsAppValida(req.body as Buffer, req.header("x-hub-signature-256"))) return res.sendStatus(401);
+    res.sendStatus(200);
+    webhookSocial(JSON.parse((req.body as Buffer).toString("utf8"))).catch((e) => console.error("[meta-social]", e));
+  });
+
   app.post("/webhooks/whatsapp", express.raw({ type: "application/json", limit: "1mb" }), (req, res) => {
     if (!canales.firmaWhatsAppValida(req.body as Buffer, req.header("x-hub-signature-256"))) return res.sendStatus(401);
     res.sendStatus(200); // Meta espera respuesta rápida; el trabajo sigue en segundo plano
     (async () => {
       const payload = JSON.parse((req.body as Buffer).toString("utf8"));
+      if (payload?.object === "page" || payload?.object === "instagram") return webhookSocial(payload);
       for (const m of canales.mensajesWhatsApp(payload)) {
         const ag = await agencias.porNumeroWhatsApp(m.phoneNumberId);
         if (!ag) {
@@ -739,6 +765,8 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
           ...resumenLead(l),
           // Pasadas 24 h desde su último WhatsApp, Meta solo deja escribirle con plantilla
           fueraDeVentana: l.canal === "whatsapp" && motor.fueraDeVentana(l),
+          // Messenger e Instagram no tienen plantillas: pasadas 24 h no se le puede contestar por ahí
+          ventanaCerrada: (l.canal === "messenger" || l.canal === "instagram") && motor.fueraDeVentana(l),
           notasEquipo: notas.get(l.id) ?? 0,
           crm: fichaCrm(l, visitas, agencia.config.cualificacion ?? [], new Date(), agencia.config.horarioVisitas.zonaHoraria, !tiene(agencia, "ia_autonoma")),
         })),
@@ -748,7 +776,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
         comerciales,
         propuestas: await conBorrador(agencia.id, pendientes, leads, inmuebles),
         metricas: metricas(leads, visitas.length),
-        modo: { whatsappReal: agencia.tieneWhatsapp, telegramBot: agencia.telegramBot, emailReal: entorno.email.activo, modelo: entorno.modelo },
+        modo: { whatsappReal: agencia.tieneWhatsapp, telegramBot: agencia.telegramBot, paginaFacebook: agencia.metaPagina?.nombre ?? null, instagram: agencia.metaPagina?.instagramUsuario ?? null, emailReal: entorno.email.activo, modelo: entorno.modelo },
       });
     }),
   );
@@ -906,7 +934,12 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     a(async (req, res) => {
       const lead = await motor.repo(idAg(req)).lead(String(req.params.leadId));
       if (!lead) return res.sendStatus(404);
-      res.json({ ...sinHistorial(lead), fueraDeVentana: lead.canal === "whatsapp" && motor.fueraDeVentana(lead), version: resumenLead(lead).version });
+      res.json({
+        ...sinHistorial(lead),
+        fueraDeVentana: lead.canal === "whatsapp" && motor.fueraDeVentana(lead),
+        ventanaCerrada: (lead.canal === "messenger" || lead.canal === "instagram") && motor.fueraDeVentana(lead),
+        version: resumenLead(lead).version,
+      });
     }),
   );
   ag.delete(
@@ -1126,6 +1159,18 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     }),
   );
   ag.post(
+    "/sim/social",
+    lectura,
+    demo,
+    a(async (req, res) => {
+      const { canal, id, nombre, texto } = req.body ?? {};
+      if (canal !== "messenger" && canal !== "instagram") return res.status(400).json({ error: "Canal no válido" });
+      if (!texto) return res.status(400).json({ error: "Falta el texto" });
+      const lead = await motor.recibirSocial(idAg(req), { canal, remitenteId: String(id || `demo-${crypto.randomUUID()}`), nombre, texto });
+      res.json({ leadId: lead.id });
+    }),
+  );
+  ag.post(
     "/sim/email",
     lectura,
     demo,
@@ -1180,6 +1225,8 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
           whatsappGestionPlantillas: Boolean((await agencias.credencialesWhatsApp(x.id))?.wabaId),
           telegramConectado: x.tieneTelegram,
           telegramBot: x.telegramBot,
+          metaPagina: x.metaPagina,
+          metaWebhook: `${entorno.urlBase}/webhooks/meta`,
           buzon: x.buzon,
         },
       });
@@ -1573,6 +1620,64 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       const cred = await agencias.credencialesTelegram(idAg(req));
       if (cred) await canales.quitarWebhookTelegram(cred.token).catch((e) => console.warn("[telegram] deleteWebhook:", (e as Error).message));
       await agencias.guardarTelegram(idAg(req), null);
+      res.json({ ok: true });
+    }),
+  );
+  // Facebook Messenger e Instagram: la agencia entra con Facebook, elige su página y queda conectada
+  // (con la cuenta de Instagram profesional vinculada a esa página, si la tiene)
+  ag.get(
+    "/meta-social",
+    admin,
+    a(async (_req, res) => {
+      const { appId, appSecret, apiVersion, loginConfigId } = entorno.whatsapp;
+      res.json({ disponible: Boolean(appId && appSecret), appId, configId: loginConfigId || null, permisos: canales.PERMISOS_PAGINA, version: apiVersion });
+    }),
+  );
+  /** Con el token del inicio de sesión: las páginas que se pueden conectar. Si hay una sola, se conecta ya. */
+  ag.post(
+    "/meta-social",
+    admin,
+    a(async (req, res) => {
+      const tokenCorto = String(req.body?.token ?? "").trim();
+      const paginaId = String(req.body?.paginaId ?? "").trim();
+      if (!tokenCorto) return res.status(400).json({ error: "Falta el inicio de sesión de Facebook. Vuelve a pulsar «Conectar Facebook e Instagram»." });
+      if (paginaId && !/^\d{5,30}$/.test(paginaId)) return res.status(400).json({ error: "Página no válida" });
+      let paginas: canales.PaginaMeta[];
+      try {
+        paginas = await canales.paginasMeta(await canales.tokenLargoMeta(tokenCorto));
+      } catch (e) {
+        return res.status(400).json({ error: `Meta no ha dado acceso a las páginas: ${(e as Error).message}` });
+      }
+      if (!paginas.length) {
+        return res.status(400).json({ error: "No has dado acceso a ninguna página de Facebook. Vuelve a intentarlo y marca la página de la agencia (y su cuenta de Instagram)." });
+      }
+      const elegida = paginaId ? paginas.find((p) => p.id === paginaId) : paginas.length === 1 ? paginas[0] : undefined;
+      if (!elegida) {
+        if (paginaId) return res.status(400).json({ error: "No tienes acceso a esa página" });
+        return res.json({ elegir: paginas.map((p) => ({ id: p.id, nombre: p.nombre, instagram: p.instagramUsuario })) });
+      }
+      const otra = await agencias.conPaginaMeta(elegida.id, elegida.instagramId);
+      if (otra && otra.id !== idAg(req)) return res.status(409).json({ error: "Esa página o su cuenta de Instagram ya está conectada en otra agencia" });
+      const cred = { paginaId: elegida.id, token: elegida.token, instagramId: elegida.instagramId };
+      try {
+        await canales.suscribirPagina(cred);
+      } catch (e) {
+        return res.status(400).json({ error: `Meta no deja recibir los mensajes de la página: ${(e as Error).message}` });
+      }
+      const anterior = await agencias.credencialesPaginaMeta(idAg(req));
+      if (anterior && anterior.paginaId !== elegida.id) await canales.desuscribirPagina(anterior).catch((e) => console.warn("[meta-social] unsubscribe:", (e as Error).message));
+      await agencias.guardarPaginaMeta(idAg(req), { paginaId: elegida.id, nombre: elegida.nombre, token: elegida.token, instagramId: elegida.instagramId, instagramUsuario: elegida.instagramUsuario });
+      await motor.arreglado(idAg(req), "meta-social");
+      res.json({ ok: true, pagina: elegida.nombre, instagram: elegida.instagramUsuario });
+    }),
+  );
+  ag.delete(
+    "/meta-social",
+    admin,
+    a(async (req, res) => {
+      const cred = await agencias.credencialesPaginaMeta(idAg(req));
+      if (cred) await canales.desuscribirPagina(cred).catch((e) => console.warn("[meta-social] unsubscribe:", (e as Error).message));
+      await agencias.guardarPaginaMeta(idAg(req), null);
       res.json({ ok: true });
     }),
   );
@@ -1996,7 +2101,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     a(async (req, res) => {
       const ag = await agencias.porSlug(String(req.params.slug));
       if (!ag) return res.sendStatus(404);
-      res.type("html").send(paginaPrivacidad(ag, { canales: { whatsapp: ag.tieneWhatsapp, telegram: ag.tieneTelegram } }));
+      res.type("html").send(paginaPrivacidad(ag, { canales: { whatsapp: ag.tieneWhatsapp, telegram: ag.tieneTelegram, messenger: Boolean(ag.metaPagina), instagram: Boolean(ag.metaPagina?.instagramId) } }));
     }),
   );
 

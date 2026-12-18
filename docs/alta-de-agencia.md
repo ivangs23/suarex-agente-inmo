@@ -100,6 +100,22 @@ Por cada agencia:
 3. **(agencia o SuarEx)** En **Canales → Plantillas de WhatsApp**, **Enviar a Meta** cada plantilla de la configuración (por defecto `primer_contacto_lead`, `seguimiento_visita`, `recordatorio_visita`, `opinion_visita` y `novedad_inmueble`) y esperar a que salgan como *Aprobada*. Desde ahí también se crean plantillas nuevas y se borran; las aprobadas en Meta que la app no conocía se añaden solas.
 4. **(agencia)** Método de pago en su cuenta de Meta para las plantillas fuera de la ventana de 24 h.
 
+## 4 bis. Facebook Messenger e Instagram
+
+Usan la misma app de Meta que WhatsApp (mismo `META_APP_ID`, `WHATSAPP_APP_SECRET` y `WHATSAPP_VERIFY_TOKEN`).
+
+**Una vez, SuarEx en su app de Meta:**
+1. Añadir los productos **Messenger** e **Instagram** (API de Instagram «con inicio de sesión de Facebook»).
+2. **Webhooks**: en *Page* y en *Instagram*, URL de devolución `https://TU-DOMINIO/webhooks/meta` (también vale la de WhatsApp) con el mismo token de verificación. Suscribir los campos `messages` y `messaging_postbacks`.
+3. Pedir en **Revisión de la app** los permisos `pages_show_list`, `pages_manage_metadata`, `pages_messaging`, `pages_read_engagement`, `instagram_basic`, `instagram_manage_messages` y `business_management`, con un vídeo del flujo (conectar en Canales, mensaje que entra, respuesta del asistente). Mientras no estén aprobados solo funciona con cuentas que tengan un rol en la app.
+4. Opcional: una configuración de *Inicio de sesión con Facebook para empresas* con esos permisos; su ID va en `META_LOGIN_CONFIG_ID`. Sin ella se piden los permisos directamente.
+
+**Cada agencia:**
+1. Página de Facebook y cuenta de Instagram **profesional vinculada a esa página** (en Meta Business Suite) y, en Instagram, *Configuración → Mensajes → Permitir acceso a los mensajes* activado.
+2. En **Canales → Facebook e Instagram → Conectar Facebook e Instagram**: entra con quien administra la página y marca la página y su Instagram. Si tiene varias páginas, elige la de la agencia.
+
+Igual que en WhatsApp, Meta solo deja contestar en las 24 h siguientes al último mensaje del cliente; aquí no hay plantillas, así que pasado ese plazo el panel lo indica y hay que contactar por otra vía.
+
 ## 5. Prueba antes de abrir
 
 - [ ] Un lead de prueba desde cada portal (o reenviando un email real antiguo) recibe respuesta por email en menos de un minuto.
@@ -107,6 +123,7 @@ Por cada agencia:
 - [ ] La visita aparece en la agenda del comercial y le llega el aviso.
 - [ ] «Tomar la conversación» y «Devolver al asistente» funcionan.
 - [ ] Responder «BAJA» por WhatsApp da de baja al contacto.
+- [ ] Un mensaje a la página de Facebook y otro por Instagram aparecen en Conversaciones y el asistente los contesta por el mismo canal.
 
 ## Soporte: incidencias hacia SuarEx
 

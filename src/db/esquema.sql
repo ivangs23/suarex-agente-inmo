@@ -368,3 +368,18 @@ create table if not exists registro_seguridad (
   navegador text
 );
 create index if not exists registro_seguridad_en on registro_seguridad(en desc);
+
+-- Facebook Messenger e Instagram: cada agencia conecta su página de Facebook (y la cuenta de
+-- Instagram profesional vinculada a ella) con la app de Meta de SuarEx. El token de la página va cifrado.
+alter table agencias add column if not exists meta_pagina_id text;
+alter table agencias add column if not exists meta_pagina_nombre text;
+alter table agencias add column if not exists meta_pagina_credenciales text;
+alter table agencias add column if not exists instagram_id text;
+alter table agencias add column if not exists instagram_usuario text;
+create unique index if not exists agencias_meta_pagina on agencias(meta_pagina_id);
+create unique index if not exists agencias_instagram on agencias(instagram_id);
+-- Id del contacto en la página (PSID) o en la cuenta de Instagram (IGSID)
+alter table leads add column if not exists messenger_id text;
+alter table leads add column if not exists instagram_id text;
+create index if not exists leads_messenger on leads(agencia_id, messenger_id);
+create index if not exists leads_instagram on leads(agencia_id, instagram_id);
