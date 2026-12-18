@@ -14,6 +14,7 @@ import { llamadaReal, type LlamadaModelo } from "./agente.js";
 import { bus } from "./repo.js";
 import * as canales from "./canales.js";
 import { emailDePortalDeEjemplo, esEmailDePortal, leerEmailPortal } from "./portal.js";
+import { portalDelEmail } from "./portalIA.js";
 import { esquemaBusquedas, esquemaComercial, esquemaConfig, esquemaEdicionLead, esquemaInmueble, esquemaNuevoLead, esquemaPlanAgencia } from "./validacion.js";
 import { PLANES, planDe, planMinimo, resumenPlan, tiene, type Funcion } from "./planes.js";
 import crypto, { randomUUID } from "node:crypto";
@@ -26,6 +27,7 @@ import { filasAInmuebles, inmueblesACsv } from "./importar.js";
 import { convertirInmopc, esFotoInmopc } from "./importarInmopc.js";
 import { normalizarTelefono } from "./repo.js";
 import { esquemaOperacion, informeACsv, informeMensual } from "./informe.js";
+import { metricasMes } from "./metricas.js";
 import { fechaLocal, legible } from "./tiempo.js";
 import { esquemaIncidencia, esquemaRespuesta } from "./incidencias.js";
 import { usoDelMes } from "./consumo.js";
@@ -202,7 +204,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       }
       const e = normalizarEmailEntrante(req.body);
       if (!e) return res.status(400).json({ error: "No se reconoce el remitente del email" });
-      if (!esEmailDePortal(e.asunto, e.completo)) {
+      if (!esEmailDePortal(e.asunto, e.completo) && !portalDelEmail(e)) {
         // Rebotes y respuestas automáticas no se contestan: evita bucles entre contestadores
         if (e.automatico) return res.status(202).json({ ignorado: "respuesta automática" });
         if (!e.texto) return res.status(202).json({ ignorado: "sin texto" });
@@ -1421,6 +1423,15 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
         return res.send("\ufeff" + informeACsv(inf));
       }
       res.json(inf);
+    }),
+  );
+  // Métricas: lo que SuarEx ha hecho por la agencia en el mes (pestaña Métricas)
+  ag.get(
+    "/metricas",
+    admin,
+    a(async (req, res) => {
+      const ag2 = (await agencias.porId(idAg(req)))!;
+      res.json(await metricasMes({ agencia: ag2, repo: motor.repo(ag2.id), mes: mesDe(req, ag2.config.horarioVisitas.zonaHoraria), ahora: reloj() }));
     }),
   );
   ag.post(

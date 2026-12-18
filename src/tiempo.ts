@@ -41,6 +41,12 @@ export function fechaLocal(fecha: Date, zona: string): string {
   return `${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`;
 }
 
+/** Hora local "HH:MM" en la zona de la agencia. */
+export function horaLocal(fecha: Date, zona: string): string {
+  const p = partes(fecha, zona);
+  return `${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")}`;
+}
+
 export function diaSemana(ymd: string): string {
   const [y, m, d] = ymd.split("-").map(Number);
   return DIAS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
