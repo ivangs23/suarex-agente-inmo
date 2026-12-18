@@ -145,6 +145,13 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
         if (m.idMeta && !(await motor.primeraVez(`wa:${m.idMeta}`))) continue; // Meta lo ha reenviado
         await motor.recibirWhatsApp(ag.id, m);
       }
+      // Lo que el dueño escribe desde la app del móvil (número compartido)
+      for (const e of canales.ecosWhatsApp(payload)) {
+        const ag = await agencias.porNumeroWhatsApp(e.phoneNumberId);
+        if (ag?.whatsappModo !== "compartido") continue;
+        if (e.idMeta && !(await motor.primeraVez(`wa-eco:${e.idMeta}`))) continue;
+        await motor.ecoWhatsApp(ag.id, e);
+      }
       // Agenda del móvil (número compartido con la app WhatsApp Business)
       for (const c of canales.contactosAgendaWhatsApp(payload)) {
         const ag = await agencias.porNumeroWhatsApp(c.phoneNumberId);
@@ -1328,6 +1335,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
           whatsappConectado: x.tieneWhatsapp,
           whatsappModo: x.whatsappModo,
           whatsappContactosPendientes: x.whatsappModo === "compartido" ? await motor.repo(x.id).contarContactosPendientes() : 0,
+          whatsappPorRevisar: x.whatsappModo === "compartido" ? await motor.repo(x.id).contarPorRevisar() : 0,
           whatsappGestionPlantillas: Boolean((await agencias.credencialesWhatsApp(x.id))?.wabaId),
           telegramConectado: x.tieneTelegram,
           telegramBot: x.telegramBot,
@@ -1636,7 +1644,8 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     "/whatsapp/contactos",
     admin,
     a(async (req, res) => {
-      res.json({ contactos: await motor.repo(idAg(req)).contactosWhatsApp() });
+      const repo = motor.repo(idAg(req));
+      res.json({ contactos: await repo.contactosWhatsApp(), porRevisar: await repo.listaPorRevisar() });
     }),
   );
   const telefonoValido = (t: unknown) => typeof t === "string" && /^\d{6,20}$/.test(normalizarTelefono(t));
@@ -1658,6 +1667,27 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       const { telefono, nombre } = req.body ?? {};
       if (!telefonoValido(telefono)) return res.status(400).json({ error: "Escribe un teléfono válido, con prefijo si no es español" });
       await motor.repo(idAg(req)).clasificarContactosWhatsApp([{ telefono, nombre: typeof nombre === "string" ? nombre.slice(0, 120) : null }], "personal");
+      res.json({ ok: true });
+    }),
+  );
+  // «Por revisar»: números desconocidos que no van de inmuebles o a los que contestó el dueño
+  ag.post(
+    "/whatsapp/por-revisar/:telefono/cliente",
+    admin,
+    a(async (req, res) => {
+      const lead = await motor.porRevisarACliente(idAg(req), String(req.params.telefono));
+      if (!lead) return res.sendStatus(404);
+      res.json({ ok: true, leadId: lead.id });
+    }),
+  );
+  ag.post(
+    "/whatsapp/por-revisar/:telefono/personal",
+    admin,
+    a(async (req, res) => {
+      const repo = motor.repo(idAg(req));
+      const p = await repo.quitarPorRevisar(String(req.params.telefono));
+      if (!p) return res.sendStatus(404);
+      await repo.clasificarContactosWhatsApp([{ telefono: p.telefono, nombre: p.nombre }], "personal", "conversacion");
       res.json({ ok: true });
     }),
   );

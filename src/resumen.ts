@@ -29,6 +29,8 @@ export interface DatosResumen {
   urlPanel: string;
   /** Quejas y peticiones de privacidad sin resolver. */
   solicitudes?: Solicitud[];
+  /** WhatsApp compartido: números desconocidos en «Por revisar» y contactos de la agenda sin clasificar. */
+  whatsapp?: { porRevisar: number; sinClasificar: number };
 }
 
 const hora = (d: Date, zona: string) =>
@@ -106,6 +108,14 @@ export function construirResumen(d: DatosResumen): { asunto: string; texto: stri
     L.push("");
   }
 
+  const wa = d.whatsapp;
+  if (wa && (wa.porRevisar || wa.sinClasificar)) {
+    L.push("WHATSAPP COMPARTIDO (Canales → Contactos personales)");
+    if (wa.porRevisar) L.push(`- ${wa.porRevisar} número${wa.porRevisar === 1 ? "" : "s"} por revisar: el asistente no les contesta hasta que digas si son clientes o personales`);
+    if (wa.sinClasificar) L.push(`- ${wa.sinClasificar} contacto${wa.sinClasificar === 1 ? "" : "s"} de tu agenda sin clasificar`);
+    L.push("");
+  }
+
   L.push(`TE NECESITAN: ${teNecesitan.length}`);
   for (const l of teNecesitan.slice(0, 10)) L.push(`- ${quien(l)}${l.inmuebleRef ? ` · ${l.inmuebleRef}` : ""}`);
   if (sinRespuesta.length) {
@@ -127,7 +137,7 @@ export function construirResumen(d: DatosResumen): { asunto: string; texto: stri
 
   L.push(`Abrir el panel: ${d.urlPanel}`);
 
-  const hayNovedades = nuevos.length > 0 || deHoy.length > 0 || teNecesitan.length > 0 || sinRespuesta.length > 0 || pendientes.length > 0;
+  const hayNovedades = nuevos.length > 0 || deHoy.length > 0 || teNecesitan.length > 0 || sinRespuesta.length > 0 || pendientes.length > 0 || Boolean(wa?.porRevisar);
   const partes = [
     `${nuevos.length} nuevo${nuevos.length === 1 ? "" : "s"}`,
     `${deHoy.length} visita${deHoy.length === 1 ? "" : "s"} hoy`,

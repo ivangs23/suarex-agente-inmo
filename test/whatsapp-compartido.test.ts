@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { montar } from "./montaje.js";
 import { entorno } from "../src/config.js";
+import { finDelDia } from "../src/tiempo.js";
 
 const TOKEN = "EAAG-token-compartido";
 const PHONE = "1234567890123";
@@ -108,7 +109,7 @@ test("whatsapp compartido: si Meta no da la agenda, queda conectado y se abre un
 });
 
 test("whatsapp compartido: la agenda se clasifica y el asistente no contesta a los personales", async (tc) => {
-  const t = await montar(tc, [[{ texto: "¡Hola! Sí, sigue disponible. ¿Quieres verlo?" }]]);
+  const t = await montar(tc, [[{ texto: "inmobiliario" }], [{ texto: "¡Hola! Sí, sigue disponible. ¿Quieres verlo?" }]]);
   const llamadas = simularMeta(tc);
   await t.pedir("POST", t.A + "/whatsapp/registro", { codigo: "codigo", phoneNumberId: PHONE, wabaId: WABA, modo: "compartido" });
   await t.repo.crearLead({ canal: "whatsapp", origen: "whatsapp", telefono: CLIENTE, nombre: "Lola Cliente" });
@@ -144,7 +145,7 @@ test("whatsapp compartido: la agenda se clasifica y el asistente no contesta a l
   assert.equal((await t.repo.leads()).length, 1, "personal: no entra en el CRM");
   assert.equal((await t.db.query("select count(*)::int as n from mensajes where agencia_id = $1", [t.demo.id]))[0].n, 0, "ni se guarda su mensaje");
 
-  // Un número que no está en la agenda se atiende como siempre
+  // Un número que no está en la agenda y escribe de inmuebles se atiende como siempre
   await webhook(t, mensaje(DESCONOCIDO, "Hola, ¿sigue disponible el piso de la calle Mayor?", "wamid.3"));
   const nuevo = (await t.repo.buscarLead({ telefono: DESCONOCIDO }))!;
   assert.ok(nuevo);
@@ -189,4 +190,150 @@ test("whatsapp independiente: la agenda del móvil no se usa y se contesta a tod
   await webhook(t, mensaje(MAMA, "Hola", "wamid.20"));
   assert.ok(await t.repo.buscarLead({ telefono: MAMA }));
   assert.equal((await t.pedir("GET", t.A + "/estado")).json.modo.whatsappCompartido, false);
+});
+
+const eco = (a: string, texto: string, id: string) => ({
+  object: "whatsapp_business_account",
+  entry: [{ id: WABA, changes: [{ field: "smb_message_echoes", value: { messaging_product: "whatsapp", metadata: { phone_number_id: PHONE }, message_echoes: [{ from: "34600000000", to: a, id, timestamp: "1734530000", type: "text", text: { body: texto } }] } }] }],
+});
+
+const enviadosA = (llamadas: { ruta: string; cuerpo: any }[], tel: string) => llamadas.filter((l) => l.ruta === `${PHONE}/messages` && l.cuerpo.to === tel);
+
+async function compartido(t: Awaited<ReturnType<typeof montar>>) {
+  const r = await t.pedir("POST", t.A + "/whatsapp/registro", { codigo: "codigo", phoneNumberId: PHONE, wabaId: WABA, modo: "compartido" });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+}
+
+test("tiempo: fin del día en la hora de la agencia, con horario de invierno y de verano", () => {
+  assert.equal(finDelDia(new Date("2026-12-18T14:00:00Z"), "Europe/Madrid").toISOString(), "2026-12-18T23:00:00.000Z");
+  assert.equal(finDelDia(new Date("2026-07-01T10:00:00Z"), "Europe/Madrid").toISOString(), "2026-07-01T22:00:00.000Z");
+  assert.equal(finDelDia(new Date("2026-12-18T23:30:00Z"), "Europe/Madrid").toISOString(), "2026-12-19T23:00:00.000Z", "pasada la medianoche ya es el día siguiente");
+});
+
+test("whatsapp compartido: si el dueño contesta desde el móvil, el asistente calla con ese cliente el resto del día", async (tc) => {
+  const t = await montar(tc, [[{ texto: "¡Buenos días, Lola! Te cuento." }]]);
+  const llamadas = simularMeta(tc);
+  await compartido(t);
+  const lola = await t.repo.crearLead({ canal: "whatsapp", origen: "whatsapp", telefono: CLIENTE, nombre: "Lola" });
+
+  // Escribe la clienta y, antes de que conteste el asistente, contesta el dueño desde el móvil
+  await t.motor.recibirWhatsApp(t.demo.id, { telefono: CLIENTE, texto: "¿Puedo ir a verlo esta tarde?" });
+  await webhook(t, eco(CLIENTE, "Claro Lola, te espero a las 18:00", "wamid.eco1"));
+  await webhook(t, eco(CLIENTE, "Claro Lola, te espero a las 18:00", "wamid.eco1")); // Meta lo reenvía
+  assert.equal(enviadosA(llamadas, CLIENTE).length, 0, "la respuesta que iba a salir se cancela");
+  let l = (await t.repo.lead(lola.id))!;
+  assert.deepEqual(l.mensajes.map((m) => [m.de, m.texto]), [["lead", "¿Puedo ir a verlo esta tarde?"], ["comercial", "Claro Lola, te espero a las 18:00"]]);
+  assert.equal(l.pausaHasta, "2026-12-14T23:00:00.000Z", "hasta la medianoche de Madrid");
+
+  // Durante el día, lo que escriba se guarda y avisa, pero el asistente no contesta
+  await webhook(t, mensaje(CLIENTE, "Perfecto, allí estaré", "wamid.c2"));
+  assert.equal(enviadosA(llamadas, CLIENTE).length, 0);
+  assert.equal(t.modelo.consumidos(), 0);
+  const avisos = (await t.pedir("GET", t.A + "/estado")).json.avisos;
+  assert.ok(avisos.some((a: any) => /hoy lo llevas tú desde el móvil/.test(a.texto)));
+  assert.equal(await t.motor.seguimientos(t.demo.id, true).then((x) => x.length), 0, "tampoco salen seguimientos");
+
+  // Al día siguiente vuelve a contestar el asistente
+  t.mover(15 * 3_600_000);
+  await webhook(t, mensaje(CLIENTE, "Buenos días, ¿me mandas la dirección?", "wamid.c3"));
+  assert.equal(enviadosA(llamadas, CLIENTE).length, 1);
+  const peticion = JSON.stringify(t.modelo.peticiones.at(-1));
+  assert.match(peticion, /desde el WhatsApp del móvil/, "el asistente sabe lo que escribió el dueño");
+
+  // Los mensajes del dueño a personales o a quien no es cliente no tocan el CRM
+  await webhook(t, eco(MAMA, "Ahora te llamo", "wamid.eco2"));
+  assert.equal((await t.repo.leads()).length, 1);
+});
+
+test("whatsapp compartido: «Devolver al asistente» quita la pausa", async (tc) => {
+  const t = await montar(tc, [[{ texto: "Te paso la dirección ahora mismo." }]]);
+  const llamadas = simularMeta(tc);
+  await compartido(t);
+  const lola = await t.repo.crearLead({ canal: "whatsapp", origen: "whatsapp", telefono: CLIENTE, nombre: "Lola" });
+  await webhook(t, eco(CLIENTE, "Hola Lola", "wamid.eco3"));
+  await webhook(t, mensaje(CLIENTE, "¿Me pasas la dirección?", "wamid.c4"));
+  assert.equal(enviadosA(llamadas, CLIENTE).length, 0);
+  assert.equal((await t.pedir("POST", t.A + `/leads/${lola.id}/devolver`, {})).status, 200);
+  await t.motor.esperar();
+  assert.equal((await t.repo.lead(lola.id))!.pausaHasta, undefined);
+  assert.equal(enviadosA(llamadas, CLIENTE).length, 1, "contesta lo que quedó sin respuesta");
+});
+
+test("whatsapp compartido: la IA aparta a «Por revisar» lo que no va de inmuebles", async (tc) => {
+  const t = await montar(tc, [[{ texto: "personal" }], [{ texto: "inmobiliario" }], [{ texto: "Hola Pepe, ¿qué piso te interesa?" }]]);
+  const llamadas = simularMeta(tc);
+  await compartido(t);
+
+  await webhook(t, mensaje(DESCONOCIDO, "Papá, ¿vienes a comer?", "wamid.p1"));
+  assert.equal(t.modelo.peticiones[0].model, entorno.modeloRapido, "la clasificación usa el modelo rápido");
+  await webhook(t, mensaje(DESCONOCIDO, "Que hay paella", "wamid.p2"));
+  assert.equal(t.modelo.consumidos(), 1, "solo se clasifica el primer mensaje");
+  assert.equal((await t.repo.leads()).length, 0, "no entra en el CRM");
+  assert.equal(enviadosA(llamadas, DESCONOCIDO).length, 0);
+  let lista = (await t.pedir("GET", t.A + "/whatsapp/contactos")).json.porRevisar;
+  assert.equal(lista.length, 1);
+  assert.deepEqual([lista[0].motivo, lista[0].mensajes.map((m: any) => m.texto)], ["personal", ["Papá, ¿vienes a comer?", "Que hay paella"]]);
+  assert.equal((await t.pedir("GET", t.A + "/config")).json.integraciones.whatsappPorRevisar, 1);
+
+  // «Es personal»: pasa a la lista de personales
+  assert.equal((await t.pedir("POST", t.A + `/whatsapp/por-revisar/${DESCONOCIDO}/personal`, {})).status, 200);
+  const c = (await t.pedir("GET", t.A + "/whatsapp/contactos")).json;
+  assert.equal(c.porRevisar.length, 0);
+  assert.equal(c.contactos.find((x: any) => x.telefono === DESCONOCIDO).estado, "personal");
+
+  // Si la IA dice que va de inmuebles, entra en el CRM y contesta el asistente
+  const PEPE = "34677000111";
+  await webhook(t, mensaje(PEPE, "Buenas, ¿el piso de la calle Mayor sigue libre?", "wamid.p3"));
+  assert.equal(t.modelo.peticiones[1].model, entorno.modeloRapido);
+  assert.equal(t.modelo.peticiones[2].model, entorno.modelo, "la respuesta la escribe el asistente de siempre");
+  const pepe = await t.repo.buscarLead({ telefono: PEPE });
+  assert.ok(pepe, "la IA dijo inmobiliario");
+  assert.equal(enviadosA(llamadas, PEPE).length, 1);
+  assert.equal((await t.pedir("POST", t.A + `/whatsapp/por-revisar/${PEPE}/cliente`, {})).status, 404);
+});
+
+test("whatsapp compartido: «Es cliente» pasa al CRM lo que estaba por revisar", async (tc) => {
+  const t = await montar(tc, [[{ texto: "personal" }], [{ texto: "¡Hola! Te cuento lo del piso." }]]);
+  const llamadas = simularMeta(tc);
+  await compartido(t);
+  await webhook(t, mensaje(DESCONOCIDO, "Te paso la factura del mes", "wamid.r1"));
+  const r = await t.pedir("POST", t.A + `/whatsapp/por-revisar/${DESCONOCIDO}/cliente`, {});
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  const lead = (await t.repo.lead(r.json.leadId))!;
+  assert.deepEqual(lead.mensajes.map((m) => m.texto), ["Te paso la factura del mes"]);
+  assert.equal(enviadosA(llamadas, DESCONOCIDO).length, 0, "a los mensajes viejos contesta el equipo");
+  assert.equal((await t.pedir("GET", t.A + "/whatsapp/contactos")).json.contactos.find((x: any) => x.telefono === DESCONOCIDO).estado, "cliente");
+
+  await webhook(t, mensaje(DESCONOCIDO, "¿Y lo del piso de la playa?", "wamid.r2"));
+  assert.equal(t.modelo.consumidos(), 2, "ya es cliente: no se vuelve a clasificar");
+  assert.equal(enviadosA(llamadas, DESCONOCIDO).length, 1);
+});
+
+test("whatsapp compartido: un «hola» a secas espera; si contesta el dueño es suyo, si no, contesta el asistente", async (tc) => {
+  const t = await montar(tc, [[{ texto: "dudoso" }], [{ texto: "dudoso" }], [{ texto: "¡Hola! ¿En qué te puedo ayudar?" }]]);
+  const llamadas = simularMeta(tc);
+  await compartido(t);
+  t.motor.esperaDudosoMs = 300;
+
+  // Contesta el dueño antes de que pase la espera: la conversación es suya
+  await webhook(t, mensaje(DESCONOCIDO, "Hola", "wamid.d1"));
+  await webhook(t, eco(DESCONOCIDO, "¡Hombre! ¿Qué tal?", "wamid.eco4"));
+  await new Promise((r) => setTimeout(r, 400));
+  await t.motor.esperar();
+  assert.equal((await t.repo.leads()).length, 0);
+  const [p] = (await t.pedir("GET", t.A + "/whatsapp/contactos")).json.porRevisar;
+  assert.deepEqual([p.telefono, p.motivo, p.mensajes[0].texto], [DESCONOCIDO, "contestado", "Hola"]);
+
+  // Nadie contesta: pasada la espera, el asistente saluda
+  const OTRO = "34688000222";
+  await webhook(t, mensaje(OTRO, "Hola", "wamid.d2"));
+  await webhook(t, mensaje(OTRO, "¿Estás?", "wamid.d3"));
+  assert.equal((await t.repo.leads()).length, 0, "durante la espera no entra en el CRM");
+  assert.equal(t.modelo.consumidos(), 2, "el segundo mensaje no se clasifica");
+  await new Promise((r) => setTimeout(r, 400));
+  await new Promise((r) => setTimeout(r, 100));
+  await t.motor.esperar();
+  const lead = (await t.repo.buscarLead({ telefono: OTRO }))!;
+  assert.deepEqual(lead.mensajes.filter((m) => m.de === "lead").map((m) => m.texto), ["Hola", "¿Estás?"]);
+  assert.equal(enviadosA(llamadas, OTRO).length, 1);
 });

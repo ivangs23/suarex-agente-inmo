@@ -262,6 +262,33 @@ export function mensajesWhatsApp(payload: any): MensajeEntranteWA[] {
   return res;
 }
 
+/** Lo que el dueño escribe desde la app WhatsApp Business del móvil (webhook `smb_message_echoes`). */
+export interface EcoWA {
+  phoneNumberId: string;
+  /** Contacto al que escribe el dueño. */
+  telefono: string;
+  texto: string;
+  idMeta: string;
+}
+
+export function ecosWhatsApp(payload: any): EcoWA[] {
+  const res: EcoWA[] = [];
+  for (const entry of payload?.entry ?? []) {
+    for (const change of entry?.changes ?? []) {
+      if (change?.field && change.field !== "smb_message_echoes") continue;
+      const v = change?.value;
+      const phoneNumberId = String(v?.metadata?.phone_number_id ?? "");
+      for (const m of v?.message_echoes ?? []) {
+        if (!m?.to) continue;
+        const cuerpo = m[m.type] ?? {};
+        const texto = m.type === "text" ? m.text?.body : cuerpo.caption || `[${m.type === "image" ? "Foto" : m.type === "document" ? "Documento" : "Mensaje"} enviado desde el móvil]`;
+        res.push({ phoneNumberId, telefono: String(m.to), texto: String(texto ?? ""), idMeta: String(m.id ?? "") });
+      }
+    }
+  }
+  return res;
+}
+
 /** Tamaño máximo que se descarga de un archivo del cliente. */
 export const MAX_ARCHIVO = 10 * 1024 * 1024;
 

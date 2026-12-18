@@ -107,6 +107,8 @@ const seguro = (fn) => async (...args) => {
   try { return await fn(...args); } catch (e) { aviso(e.message, true); }
 };
 const esAdmin = () => yo.usuario.rol !== "comercial";
+// WhatsApp compartido: el dueño ha contestado desde el móvil y el asistente calla hasta medianoche
+const enPausa = (l) => Boolean(l?.pausaHasta && Date.parse(l.pausaHasta) > Date.now());
 
 // «Solo mis contactos»: lo puede usar quien tiene ficha de comercial. Se recuerda por usuario;
 // a los comerciales les sale marcado de entrada.
@@ -470,9 +472,9 @@ function pintarChat(lead) {
   const demo = estado.agencia.modoDemo;
   // Sin respuesta automática en el plan, siempre contesta una persona (con la respuesta sugerida)
   const manual = !tieneF("ia_autonoma");
-  const humano = lead.estado === "humano" || manual;
+  const humano = lead.estado === "humano" || manual || enPausa(lead);
   $("#chat-nombre").textContent = nombreLead(lead);
-  $("#chat-sub").textContent = [lead.telefono, lead.email, "desde " + lead.origen].filter(Boolean).join(" · ");
+  $("#chat-sub").textContent = [lead.telefono, lead.email, "desde " + lead.origen, enPausa(lead) ? "hoy lo llevas tú desde el móvil" : ""].filter(Boolean).join(" · ");
   $("#chat-acciones").innerHTML = manual
     ? ""
     : humano
@@ -898,7 +900,7 @@ const enviar = seguro(async () => {
   if (!texto || !lead) return;
   $("#texto").value = "";
   textoPorLead.delete(lead.id);
-  if (lead.estado === "humano" || !tieneF("ia_autonoma")) return A(`/leads/${lead.id}/responder`, "POST", { texto, canal: canalDeRespuesta(leadAbierto() ?? lead) });
+  if (lead.estado === "humano" || enPausa(lead) || !tieneF("ia_autonoma")) return A(`/leads/${lead.id}/responder`, "POST", { texto, canal: canalDeRespuesta(leadAbierto() ?? lead) });
   if ($("#canal").value === "whatsapp") await A("/sim/whatsapp", "POST", { telefono: lead.telefono, nombre: lead.nombre, texto });
   else if ($("#canal").value === "telegram") await A("/sim/telegram", "POST", { chatId: lead.telegramChatId, nombre: lead.nombre, texto });
   else if ($("#canal").value === "messenger") await A("/sim/social", "POST", { canal: "messenger", id: lead.messengerId, nombre: lead.nombre, texto });
@@ -1921,11 +1923,17 @@ $("#wa-registro-compartido").addEventListener("click", conectarWhatsApp(true));
 // ---------- WhatsApp compartido: contactos personales ----------
 
 const cargarContactosWa = seguro(async () => {
-  const { contactos } = await A("/whatsapp/contactos");
+  const { contactos, porRevisar = [] } = await A("/whatsapp/contactos");
   const etiqueta = (c) => `<span title="${esc(c.telefono)}">${esc(c.nombre || "+" + c.telefono)}${c.nombre ? ` <small>+${esc(c.telefono)}</small>` : ""}</span>`;
   const pendientes = contactos.filter((c) => c.estado === "pendiente");
   $("#wa-pendientes").hidden = !pendientes.length;
   $("#wa-pend-lista").innerHTML = pendientes.map((c) => `<label><input type="checkbox" value="${esc(c.telefono)}" checked />${etiqueta(c)}</label>`).join("");
+  $("#wa-revisar").hidden = !porRevisar.length;
+  $("#wa-revisar-lista").innerHTML = porRevisar.map((p) => `<div class="wa-revisar">
+      <div>${etiqueta(p)} <small>${p.motivo === "contestado" ? "le contestaste desde el móvil" : "no parece de inmuebles"} · ${new Date(p.en).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" })}</small></div>
+      <blockquote>${p.mensajes.map((m) => esc(m.texto)).join("<br>")}</blockquote>
+      <div class="fila-botones"><button type="button" data-revisar="${esc(p.telefono)}" data-como="personal">Es personal</button><button type="button" class="primario" data-revisar="${esc(p.telefono)}" data-como="cliente">Es cliente</button></div>
+    </div>`).join("");
   const personales = contactos.filter((c) => c.estado === "personal");
   $("#wa-personales").innerHTML = personales.length
     ? personales.map((c) => `<div class="wa-contacto">${etiqueta(c)}<button type="button" data-quitar="${esc(c.telefono)}" title="Deja de ser personal: el asistente le contestará">Quitar</button></div>`).join("")
@@ -1941,6 +1949,14 @@ $("#wa-pend-guardar").addEventListener("click", seguro(async () => {
   await A("/whatsapp/contactos/clasificar", "POST", { personales, clientes });
   aviso(`Guardado: ${personales.length} personales y ${clientes.length} clientes`);
   cargarContactosWa();
+}));
+$("#wa-revisar-lista").addEventListener("click", seguro(async (e) => {
+  const b = e.target.closest("[data-revisar]");
+  if (!b) return;
+  const r = await A(`/whatsapp/por-revisar/${encodeURIComponent(b.dataset.revisar)}/${b.dataset.como}`, "POST", {});
+  aviso(b.dataset.como === "cliente" ? "Pasa al CRM como cliente. Contéstale tú; lo siguiente que escriba lo atiende el asistente." : "Marcado como personal");
+  cargarContactosWa();
+  if (r.leadId) cargar();
 }));
 $("#wa-personales").addEventListener("click", seguro(async (e) => {
   const tel = e.target.closest("[data-quitar]")?.dataset.quitar;

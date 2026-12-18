@@ -85,3 +85,8 @@ export function diaYHora(fecha: Date, zona: string): string {
   const p = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("es-ES", { timeZone: zona, ...o }).format(fecha);
   return `${p({ weekday: "long" })} ${p({ day: "numeric" })} de ${p({ month: "long" })} a las ${p({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}`;
 }
+
+/** Medianoche siguiente (inicio del día de mañana) en la zona horaria indicada. */
+export function finDelDia(ahora: Date, zona: string): Date {
+  return localAUtc(sumarDias(fechaLocal(ahora, zona), 1), "00:00", zona);
+}

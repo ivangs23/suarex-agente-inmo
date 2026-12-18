@@ -4,6 +4,8 @@ export const entorno = {
   urlBase: process.env.URL_BASE ?? `http://localhost:${process.env.PORT ?? 3000}`,
   baseDatos: process.env.DATABASE_URL ?? "pglite:./datos/pglite",
   modelo: process.env.CLAUDE_MODEL ?? "claude-opus-5-5",
+  /** Para tareas cortas y baratas, como decidir si un mensaje va de inmuebles. */
+  modeloRapido: process.env.CLAUDE_MODEL_RAPIDO ?? "claude-haiku-5-5",
   esfuerzo: (process.env.CLAUDE_EFFORT ?? "low") as "low" | "medium" | "high",
   // Espera para agrupar varios mensajes seguidos del mismo contacto antes de responder
   agruparMs: Number(process.env.AGRUPAR_MS ?? 3000),
