@@ -981,3 +981,10 @@ dialog.dlg-cliente[open] { display: flex; }
 .candado { font-size: 11px; font-weight: 500; color: var(--muted); border-radius: 999px; padding: 1px 8px; background: rgba(15, 44, 38, .06); white-space: nowrap; }
 .aviso-borrador { margin: 0 12px 6px; padding: 7px 11px; border-radius: 10px; font-size: 12.5px; background: #fef9c3; color: #713f12; }
 .cl-acciones .cl-lote { width: auto; }
+
+/* Agenda del WhatsApp compartido */
+.wa-contactos { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 14px; max-height: 320px; overflow: auto; }
+.wa-contactos label, .wa-contactos .wa-contacto { display: flex; align-items: center; gap: 8px; font-size: 13px; min-width: 0; }
+.wa-contactos .wa-contacto span, .wa-contactos label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.wa-contactos small { color: var(--muted); }
+.wa-contactos .wa-contacto button { padding: 2px 8px; font-size: 12px; }

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Db } from "./db/index.js";
-import type { Agencia, AgenciaConfig, PlanId, PlazoId } from "./tipos.js";
+import type { Agencia, AgenciaConfig, ModoWhatsApp, PlanId, PlazoId } from "./tipos.js";
 import type { CredencialesBuzon, PosicionBuzon } from "./buzon.js";
 import type { CredPaginaMeta } from "./canales.js";
 import { cifrar, descifrar, tokenAleatorio } from "./cifrado.js";
@@ -76,6 +76,7 @@ const filaAAgencia = (f: any): Agencia => ({
   emailToken: f.email_token,
   whatsappPhoneNumberId: f.whatsapp_phone_number_id,
   tieneWhatsapp: Boolean(f.whatsapp_credenciales),
+  whatsappModo: f.whatsapp_modo === "compartido" ? "compartido" : "independiente",
   telegramBot: f.telegram_bot ?? null,
   tieneTelegram: Boolean(f.telegram_credenciales),
   metaPagina: f.meta_pagina_credenciales && f.meta_pagina_id
@@ -162,11 +163,13 @@ export class Agencias {
     return this.porId(id);
   }
 
-  async guardarWhatsApp(id: string, d: { phoneNumberId: string; token: string; wabaId?: string; pin?: string } | null) {
-    await this.db.query("update agencias set whatsapp_phone_number_id = $2, whatsapp_credenciales = $3 where id = $1", [
+  /** Al desconectar (null) el modo vuelve a independiente; la agenda se conserva por si se reconecta. */
+  async guardarWhatsApp(id: string, d: { phoneNumberId: string; token: string; wabaId?: string; pin?: string } | null, modo: ModoWhatsApp = "independiente") {
+    await this.db.query("update agencias set whatsapp_phone_number_id = $2, whatsapp_credenciales = $3, whatsapp_modo = $4 where id = $1", [
       id,
       d?.phoneNumberId ?? null,
       d ? cifrar(JSON.stringify({ token: d.token, ...(d.wabaId ? { wabaId: d.wabaId } : {}), ...(d.pin ? { pin: d.pin } : {}) })) : null,
+      d ? modo : "independiente",
     ]);
   }
 

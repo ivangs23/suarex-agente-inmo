@@ -63,6 +63,8 @@ export interface Agencia {
   emailToken: string;
   whatsappPhoneNumberId: string | null;
   tieneWhatsapp: boolean;
+  /** independiente: número solo del asistente · compartido: la agencia lo sigue usando en la app del móvil. */
+  whatsappModo: ModoWhatsApp;
   /** Usuario del bot de Telegram conectado (sin @), o null. */
   telegramBot: string | null;
   tieneTelegram: boolean;
@@ -332,4 +334,15 @@ export interface PropuestaCruce {
   creadaEn: string;
   resueltaEn: string | null;
   resueltaPor: string | null;
+}
+
+export type ModoWhatsApp = "independiente" | "compartido";
+
+/** Número de la agenda del WhatsApp compartido y cómo lo ha clasificado la agencia. */
+export interface ContactoWhatsApp {
+  telefono: string;
+  nombre: string | null;
+  /** personal: el asistente no le contesta · pendiente: sin clasificar (tampoco) · cliente: normal. */
+  estado: "personal" | "pendiente" | "cliente";
+  origen: "agenda" | "manual" | "conversacion";
 }

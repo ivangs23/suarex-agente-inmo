@@ -527,7 +527,7 @@ function pintarFicha(lead) {
     <dt>Comercial</dt><dd>${esc(nombreComercial(lead.comercialId) || "–")}</dd>
     ${cual.map(([k, v]) => `<dt>${esc(etiquetaPregunta(k))}</dt><dd>${esc(v)}</dd>`).join("")}
     ${lead.notas ? `<dt>Notas del asistente</dt><dd>${esc(lead.notas)}</dd>` : ""}
-  </dl><div class="fila-botones">${esAdmin() ? `<button id="operacion-lead" title="Venta o alquiler cerrado con este contacto">Registrar operación</button><button id="borrar-lead" title="Si el contacto pide que borréis sus datos">Borrar contacto y sus datos</button>` : ""}</div>`;
+  </dl><div class="fila-botones">${esAdmin() ? `<button id="operacion-lead" title="Venta o alquiler cerrado con este contacto">Registrar operación</button>${lead.telefono && estado.modo?.whatsappCompartido ? `<button id="personal-lead" title="Familia, amigos o proveedores: el asistente deja de contestarle y la conversación sale del CRM">Es personal</button>` : ""}<button id="borrar-lead" title="Si el contacto pide que borréis sus datos">Borrar contacto y sus datos</button>` : ""}</div>`;
   pintarVisitasLead(lead);
   cargarNotas(lead);
   pintarBusquedas(lead);
@@ -641,6 +641,14 @@ $("#notas-lead").addEventListener("click", seguro(async (e) => {
 
 $("#ficha").addEventListener("click", seguro(async (e) => {
   if (e.target.id === "operacion-lead" && actual) return abrirOperacion(estado.leads.find((l) => l.id === actual));
+  if (e.target.id === "personal-lead" && actual) {
+    if (!confirm("El asistente no volverá a contestar a este número y su conversación se borra del CRM. Podrás quitarlo de los contactos personales en Canales. ¿Seguir?")) return;
+    await A(`/leads/${actual}/personal`, "POST", {});
+    aviso("Marcado como personal");
+    actual = null;
+    irAPaso("lista");
+    return cargar();
+  }
   if (e.target.id !== "borrar-lead" || !actual) return;
   if (!confirm("Se borrarán el contacto, su conversación, sus visitas y sus avisos. No se puede deshacer. ¿Seguir?")) return;
   await A(`/leads/${actual}`, "DELETE", {});
@@ -938,6 +946,7 @@ $("#btn-wa").addEventListener("click", () => $("#dlg-wa").showModal());
 $("#dlg-wa").addEventListener("close", seguro(async () => {
   if ($("#dlg-wa").returnValue !== "ok") return;
   const { leadId } = await A("/sim/whatsapp", "POST", Object.fromEntries(new FormData($("#form-wa"))));
+  if (!leadId) return aviso("Es un contacto personal: el asistente no le contesta y no entra en el CRM.");
   mostrarVista("conversaciones");
   abrirLead(leadId);
   cargar();
@@ -1589,7 +1598,9 @@ const cargarIntegraciones = seguro(async () => {
   const reg = await A("/whatsapp/registro").catch(() => ({ disponible: false }));
   registroMeta = reg;
   $("#wa-registro-fila").hidden = $("#wa-registro-ayuda").hidden = !reg.disponible;
-  $("#wa-registro").textContent = i.whatsappConectado ? "Cambiar de número con Meta" : "Conectar con Meta";
+  $("#wa-estado").innerHTML += i.whatsappConectado && i.whatsappModo === "compartido" ? ` · compartido con tu WhatsApp Business del móvil` : "";
+  $("#wa-contactos-tarjeta").hidden = !(i.whatsappConectado && i.whatsappModo === "compartido");
+  if (i.whatsappConectado && i.whatsappModo === "compartido") cargarContactosWa();
   $("#wa-manual").open = !reg.disponible && !i.whatsappConectado;
   $("#wa-plantillas-tarjeta").hidden = !i.whatsappConectado;
   if (i.whatsappConectado) cargarPlantillasWa(i.whatsappGestionPlantillas);
@@ -1670,8 +1681,11 @@ function cargarSdkMeta(conf = registroMeta) {
   });
 }
 
-/** Abre la ventana de Meta y espera a la vez el código (FB.login) y el número y la WABA (postMessage). */
-async function registroEmbebido() {
+/**
+ * Abre la ventana de Meta y espera a la vez el código (FB.login) y el número y la WABA (postMessage).
+ * compartido: alta en coexistencia, el número sigue funcionando en la app WhatsApp Business del móvil.
+ */
+async function registroEmbebido(compartido = false) {
   const FB = await cargarSdkMeta();
   let datos = null;
   const alMensaje = (ev) => {
@@ -1679,7 +1693,8 @@ async function registroEmbebido() {
     try {
       const d = typeof ev.data === "string" ? JSON.parse(ev.data) : ev.data;
       if (d?.type !== "WA_EMBEDDED_SIGNUP") return;
-      if (d.event === "FINISH" || d.event === "FINISH_ONLY_WABA") datos = d.data;
+      if (d.event === "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING") datos = { ...d.data, compartido: true };
+      else if (d.event === "FINISH" || d.event === "FINISH_ONLY_WABA") datos = d.data;
       else if (d.event === "CANCEL") datos = { cancelado: true, paso: d.data?.current_step };
     } catch {}
   };
@@ -1690,26 +1705,71 @@ async function registroEmbebido() {
         config_id: registroMeta.configId,
         response_type: "code",
         override_default_response_type: true,
-        extras: { setup: {}, featureType: "", sessionInfoVersion: "3" },
+        extras: { setup: {}, featureType: compartido ? "whatsapp_business_app_onboarding" : "", sessionInfoVersion: "3" },
       });
     });
     // El postMessage puede llegar justo después del callback
     for (let i = 0; i < 20 && !datos; i++) await new Promise((r) => setTimeout(r, 150));
     if (!codigo || datos?.cancelado) throw new Error("Has cerrado la ventana de Meta antes de terminar");
     if (!datos?.phone_number_id || !datos?.waba_id) throw new Error("Meta no devolvió el número. Vuelve a intentarlo y termina todos los pasos.");
-    return { codigo, phoneNumberId: datos.phone_number_id, wabaId: datos.waba_id };
+    // El modo lo decide el evento que devuelve Meta, no el botón
+    return { codigo, phoneNumberId: datos.phone_number_id, wabaId: datos.waba_id, modo: datos.compartido ? "compartido" : "independiente" };
   } finally {
     window.removeEventListener("message", alMensaje);
   }
 }
 
-$("#wa-registro").addEventListener("click", seguro(async () => {
-  const d = await registroEmbebido();
+const conectarWhatsApp = (compartido) => seguro(async () => {
+  const d = await registroEmbebido(compartido);
   aviso("Conectando el número…");
   const r = await A("/whatsapp/registro", "POST", d);
-  aviso(`Conectado: ${r.numero}${r.nombre ? " · " + r.nombre : ""}`);
-  cargarIntegraciones();
+  if (r.modo === "compartido") {
+    aviso(r.agenda === false
+      ? `Conectado: ${r.numero}. No se ha podido traer tu agenda: añade a mano los contactos personales.`
+      : `Conectado: ${r.numero}. En unos minutos llega tu agenda: revisa abajo qué contactos son personales.`);
+  } else aviso(`Conectado: ${r.numero}${r.nombre ? " · " + r.nombre : ""}`);
+  await cargarIntegraciones();
   cargar();
+  if (r.modo === "compartido") $("#wa-contactos-tarjeta").scrollIntoView({ behavior: "smooth", block: "start" });
+});
+$("#wa-registro").addEventListener("click", conectarWhatsApp(false));
+$("#wa-registro-compartido").addEventListener("click", conectarWhatsApp(true));
+
+// ---------- WhatsApp compartido: contactos personales ----------
+
+const cargarContactosWa = seguro(async () => {
+  const { contactos } = await A("/whatsapp/contactos");
+  const etiqueta = (c) => `<span title="${esc(c.telefono)}">${esc(c.nombre || "+" + c.telefono)}${c.nombre ? ` <small>+${esc(c.telefono)}</small>` : ""}</span>`;
+  const pendientes = contactos.filter((c) => c.estado === "pendiente");
+  $("#wa-pendientes").hidden = !pendientes.length;
+  $("#wa-pend-lista").innerHTML = pendientes.map((c) => `<label><input type="checkbox" value="${esc(c.telefono)}" checked />${etiqueta(c)}</label>`).join("");
+  const personales = contactos.filter((c) => c.estado === "personal");
+  $("#wa-personales").innerHTML = personales.length
+    ? personales.map((c) => `<div class="wa-contacto">${etiqueta(c)}<button type="button" data-quitar="${esc(c.telefono)}" title="Deja de ser personal: el asistente le contestará">Quitar</button></div>`).join("")
+    : `<p class="ayuda">Todavía no hay ninguno.</p>`;
+});
+const marcarPendientes = (v) => $$("#wa-pend-lista input").forEach((x) => (x.checked = v));
+$("#wa-pend-todos").addEventListener("click", () => marcarPendientes(true));
+$("#wa-pend-ninguno").addEventListener("click", () => marcarPendientes(false));
+$("#wa-pend-guardar").addEventListener("click", seguro(async () => {
+  const cajas = $$("#wa-pend-lista input");
+  const personales = cajas.filter((x) => x.checked).map((x) => x.value);
+  const clientes = cajas.filter((x) => !x.checked).map((x) => x.value);
+  await A("/whatsapp/contactos/clasificar", "POST", { personales, clientes });
+  aviso(`Guardado: ${personales.length} personales y ${clientes.length} clientes`);
+  cargarContactosWa();
+}));
+$("#wa-personales").addEventListener("click", seguro(async (e) => {
+  const tel = e.target.closest("[data-quitar]")?.dataset.quitar;
+  if (!tel) return;
+  await A(`/whatsapp/contactos/${encodeURIComponent(tel)}`, "DELETE", {});
+  cargarContactosWa();
+}));
+$("#form-wa-personal").addEventListener("submit", seguro(async (e) => {
+  e.preventDefault();
+  await A("/whatsapp/contactos", "POST", Object.fromEntries(new FormData(e.target)));
+  e.target.reset();
+  cargarContactosWa();
 }));
 
 // ---------- Facebook Messenger e Instagram ----------

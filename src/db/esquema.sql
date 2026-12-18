@@ -383,3 +383,20 @@ alter table leads add column if not exists messenger_id text;
 alter table leads add column if not exists instagram_id text;
 create index if not exists leads_messenger on leads(agencia_id, messenger_id);
 create index if not exists leads_instagram on leads(agencia_id, instagram_id);
+
+-- WhatsApp: «independiente» = número solo para el asistente; «compartido» = el mismo número que la
+-- agencia sigue usando en la app WhatsApp Business del móvil (coexistencia de Meta).
+alter table agencias add column if not exists whatsapp_modo text not null default 'independiente' check (whatsapp_modo in ('independiente', 'compartido'));
+
+-- Agenda del WhatsApp compartido. personal: familia y amigos, el asistente no les contesta y sus
+-- mensajes no se guardan; pendiente: llegó de la agenda del móvil y la agencia aún no lo ha
+-- clasificado (tampoco se le contesta); cliente: la agencia dice que es cliente. Solo número y nombre.
+create table if not exists contactos_whatsapp (
+  agencia_id uuid not null references agencias(id) on delete cascade,
+  telefono_norm text not null,
+  nombre text,
+  estado text not null check (estado in ('personal', 'pendiente', 'cliente')),
+  origen text not null check (origen in ('agenda', 'manual', 'conversacion')),
+  creado_en timestamptz not null default now(),
+  primary key (agencia_id, telefono_norm)
+);

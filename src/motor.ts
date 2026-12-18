@@ -470,8 +470,13 @@ export class Motor {
     }
   }
 
-  async recibirWhatsApp(agenciaId: string, e: { telefono: string; nombre?: string; texto: string; archivo?: canales.MensajeEntranteWA["archivo"] }) {
+  /**
+   * Mensaje que entra por WhatsApp. Con el número compartido con la app del móvil, lo que escribe un
+   * contacto personal (o uno de la agenda aún sin clasificar) no se guarda ni se contesta: devuelve null.
+   */
+  async recibirWhatsApp(agenciaId: string, e: { telefono: string; nombre?: string; texto: string; archivo?: canales.MensajeEntranteWA["archivo"] }): Promise<Lead | null> {
     const repo = this.repo(agenciaId);
+    if (await this.esChatPersonal(agenciaId, e.telefono)) return null;
     let lead = await repo.buscarLead({ telefono: e.telefono }, { incluirDescartados: true });
     if (!lead) lead = await repo.crearLead({ canal: "whatsapp", origen: "whatsapp", telefono: e.telefono, nombre: e.nombre });
     else if (lead.canal !== "whatsapp") lead = await repo.actualizarLead(lead.id, { canal: "whatsapp" });
@@ -488,6 +493,17 @@ export class Motor {
     }
     await this.trasMensajeDelContacto(agenciaId, lead, e.texto + (a?.nota ?? ""), a?.paraModelo);
     return lead;
+  }
+
+  /** Un contacto marcado como personal, o de la agenda del móvil sin clasificar si el número es compartido. */
+  private async esChatPersonal(agenciaId: string, telefono: string) {
+    const c = await this.repo(agenciaId).contactoWhatsApp(telefono);
+    if (!c || c.estado === "cliente") return false;
+    if (c.estado === "personal") return true;
+    // Pendiente: mientras la agencia no lo clasifique, no se le contesta (salvo que ya sea cliente)
+    const ag = await this.agencias.porId(agenciaId);
+    if (ag?.whatsappModo !== "compartido") return false;
+    return !(await this.repo(agenciaId).buscarLead({ telefono }, { incluirDescartados: true }));
   }
 
   /**

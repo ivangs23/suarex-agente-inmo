@@ -424,9 +424,10 @@
       <div class="tarjeta"><h3>WhatsApp Business (Cloud API)</h3>
         <p id="wa-estado"></p>
         <div class="fila-botones" id="wa-registro-fila" hidden>
-          <button class="primario" id="wa-registro">Conectar con Meta</button>
+          <button id="wa-registro">Número nuevo solo para el asistente</button>
+          <button class="primario" id="wa-registro-compartido">Usar mi WhatsApp Business (lo sigo usando en el móvil)</button>
         </div>
-        <p class="ayuda" id="wa-registro-ayuda" hidden>Se abre una ventana de Meta: entra con tu Facebook, elige o crea la cuenta de WhatsApp Business de la agencia y verifica el número. Al terminar queda conectado aquí.</p>
+        <p class="ayuda" id="wa-registro-ayuda" hidden>Se abre una ventana de Meta: entra con tu Facebook, elige la cuenta de WhatsApp Business de la agencia y el número. <b>Número nuevo</b>: el asistente contesta a todo el que escriba. <b>Mi WhatsApp Business</b>: sigues usándolo en el móvil y el asistente solo atiende a clientes; necesitas la app actualizada, el número con más de 7 días de uso y abrir la app al menos cada 13 días. Lo que escribas desde WhatsApp para Windows no llega aquí.</p>
         <details id="wa-manual" style="margin-top:10px">
           <summary>Conectar a mano (phone number ID y token)</summary>
           <p class="ayuda">Webhook (el mismo para todas las agencias): <span class="copiar" id="wa-webhook"></span></p>
@@ -439,6 +440,23 @@
         </details>
         <div class="fila-botones"><button id="wa-desconectar">Desconectar</button></div>
         <p class="ayuda">El token se guarda cifrado y no se vuelve a mostrar.</p>
+      </div>
+      <div class="tarjeta" id="wa-contactos-tarjeta" hidden><h3>Contactos personales del WhatsApp</h3>
+        <p class="ayuda">El número es el mismo que usas en el móvil. A los contactos personales (familia, amigos, proveedores) el asistente no les contesta y sus mensajes no se guardan ni entran en el CRM.</p>
+        <div id="wa-pendientes" hidden style="margin-top:12px">
+          <h4>Contactos de tu agenda sin clasificar</h4>
+          <p class="ayuda">Marca los personales y guarda. Los desmarcados se tratan como clientes. Mientras estén sin clasificar, el asistente no les contesta.</p>
+          <div class="fila-botones" style="justify-content:flex-start"><button type="button" id="wa-pend-todos">Marcar todos</button><button type="button" id="wa-pend-ninguno">Desmarcar todos</button></div>
+          <div id="wa-pend-lista" class="wa-contactos" style="margin-top:8px"></div>
+          <div class="fila-botones"><button class="primario" id="wa-pend-guardar">Guardar</button></div>
+        </div>
+        <h4 style="margin-top:16px">Personales</h4>
+        <div id="wa-personales" class="wa-contactos"></div>
+        <form id="form-wa-personal" class="rejilla" style="margin-top:10px">
+          <div class="campo"><label>Teléfono</label><input name="telefono" required inputmode="tel" placeholder="600 123 456" /></div>
+          <div class="campo"><label>Nombre (opcional)</label><input name="nombre" maxlength="120" /></div>
+          <div class="campo" style="align-self:end"><button class="primario">Añadir como personal</button></div>
+        </form>
       </div>
       <div class="tarjeta" id="wa-plantillas-tarjeta" hidden><h3>Plantillas de WhatsApp</h3>
         <p class="ayuda">Pasadas 24 h desde el último mensaje de un cliente, WhatsApp solo deja escribirle con plantillas aprobadas por Meta. Desde aquí las creas, ves si Meta las ha aprobado y las borras. Las aprobadas se pueden enviar desde la ficha de cada contacto.</p>

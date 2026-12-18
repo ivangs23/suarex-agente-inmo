@@ -142,6 +142,11 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
         if (m.idMeta && !(await motor.primeraVez(`wa:${m.idMeta}`))) continue; // Meta lo ha reenviado
         await motor.recibirWhatsApp(ag.id, m);
       }
+      // Agenda del móvil (número compartido con la app WhatsApp Business)
+      for (const c of canales.contactosAgendaWhatsApp(payload)) {
+        const ag = await agencias.porNumeroWhatsApp(c.phoneNumberId);
+        if (ag?.whatsappModo === "compartido") await motor.repo(ag.id).contactoDeAgenda(c);
+      }
       for (const e of canales.estadosWhatsApp(payload)) {
         if (e.estado !== "failed") continue;
         const ag = await agencias.porNumeroWhatsApp(e.phoneNumberId);
@@ -776,7 +781,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
         comerciales,
         propuestas: await conBorrador(agencia.id, pendientes, leads, inmuebles),
         metricas: metricas(leads, visitas.length),
-        modo: { whatsappReal: agencia.tieneWhatsapp, telegramBot: agencia.telegramBot, paginaFacebook: agencia.metaPagina?.nombre ?? null, instagram: agencia.metaPagina?.instagramUsuario ?? null, emailReal: entorno.email.activo, modelo: entorno.modelo },
+        modo: { whatsappReal: agencia.tieneWhatsapp, whatsappCompartido: agencia.tieneWhatsapp && agencia.whatsappModo === "compartido", telegramBot: agencia.telegramBot, paginaFacebook: agencia.metaPagina?.nombre ?? null, instagram: agencia.metaPagina?.instagramUsuario ?? null, emailReal: entorno.email.activo, modelo: entorno.modelo },
       });
     }),
   );
@@ -940,6 +945,20 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
         ventanaCerrada: (lead.canal === "messenger" || lead.canal === "instagram") && motor.fueraDeVentana(lead),
         version: resumenLead(lead).version,
       });
+    }),
+  );
+  // «Es personal»: el número pasa a la lista de contactos personales y su conversación sale del CRM
+  ag.post(
+    "/leads/:leadId/personal",
+    admin,
+    a(async (req, res) => {
+      const repo = motor.repo(idAg(req));
+      const lead = await repo.lead(String(req.params.leadId));
+      if (!lead) return res.sendStatus(404);
+      if (!lead.telefono) return res.status(400).json({ error: "Este contacto no tiene teléfono" });
+      await repo.clasificarContactosWhatsApp([{ telefono: lead.telefono, nombre: lead.nombre }], "personal", "conversacion");
+      await repo.borrarLead(lead.id);
+      res.json({ ok: true });
     }),
   );
   ag.delete(
@@ -1144,7 +1163,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       const { telefono, nombre, texto } = req.body ?? {};
       if (!telefono || !texto) return res.status(400).json({ error: "Faltan teléfono o texto" });
       const lead = await motor.recibirWhatsApp(idAg(req), { telefono, nombre, texto });
-      res.json({ leadId: lead.id });
+      res.json({ leadId: lead?.id ?? null, personal: !lead });
     }),
   );
   ag.post(
@@ -1222,6 +1241,8 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
           whatsappWebhook: `${entorno.urlBase}/webhooks/whatsapp`,
           whatsappPhoneNumberId: x.whatsappPhoneNumberId,
           whatsappConectado: x.tieneWhatsapp,
+          whatsappModo: x.whatsappModo,
+          whatsappContactosPendientes: x.whatsappModo === "compartido" ? await motor.repo(x.id).contarContactosPendientes() : 0,
           whatsappGestionPlantillas: Boolean((await agencias.credencialesWhatsApp(x.id))?.wabaId),
           telegramConectado: x.tieneTelegram,
           telegramBot: x.telegramBot,
@@ -1482,10 +1503,26 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       if (!codigo || !/^\d{5,30}$/.test(phoneNumberId) || !/^\d{5,30}$/.test(wabaId)) {
         return res.status(400).json({ error: "La ventana de Meta no devolvió el número y la cuenta. Vuelve a intentarlo y termina todos los pasos." });
       }
+      // compartido: la agencia sigue usando el número en la app WhatsApp Business (coexistencia)
+      const modo = req.body?.modo === "compartido" ? "compartido" : "independiente";
       const otra = await agencias.porNumeroWhatsApp(phoneNumberId);
       if (otra && otra.id !== idAg(req)) return res.status(409).json({ error: "Ese número ya está en otra agencia" });
       try {
         const token = await canales.canjearCodigoMeta(codigo);
+        if (modo === "compartido") {
+          // El número ya está registrado en la app del móvil: no se registra con PIN
+          const cred = { phoneNumberId, wabaId, token };
+          await canales.suscribirApp(cred);
+          const meta = await canales.comprobarWhatsApp(cred);
+          await agencias.guardarWhatsApp(idAg(req), cred, "compartido");
+          // La agenda solo se puede pedir una vez y en las 24 h siguientes: se pide ya
+          let agenda = true;
+          await canales.sincronizarContactosApp(cred).catch(async (e) => {
+            agenda = false;
+            await motor.fallo(idAg(req), "whatsapp-agenda", "No se ha podido traer la agenda del WhatsApp compartido", `${(e as Error).message}. Hay 24 h desde el alta para pedirla; si pasa el plazo, hay que desconectar y volver a conectar el número.`);
+          });
+          return res.json({ ok: true, ...meta, modo, agenda });
+        }
         const pin = String(crypto.randomInt(100000, 1000000));
         const cred = { phoneNumberId, wabaId, token, pin };
         await canales.suscribirApp(cred);
@@ -1493,12 +1530,53 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
         await canales.registrarNumero(cred, pin).catch((e) => console.warn("[whatsapp] register:", (e as Error).message));
         const meta = await canales.comprobarWhatsApp(cred);
         await agencias.guardarWhatsApp(idAg(req), cred);
-        res.json({ ok: true, ...meta });
+        res.json({ ok: true, ...meta, modo });
       } catch (e) {
         res.status(400).json({ error: (e as Error).message });
       }
     }),
   );
+  // Agenda del WhatsApp compartido: contactos personales (el asistente no les contesta) y los que
+  // llegan de la agenda del móvil sin clasificar
+  ag.get(
+    "/whatsapp/contactos",
+    admin,
+    a(async (req, res) => {
+      res.json({ contactos: await motor.repo(idAg(req)).contactosWhatsApp() });
+    }),
+  );
+  const telefonoValido = (t: unknown) => typeof t === "string" && /^\d{6,20}$/.test(normalizarTelefono(t));
+  ag.post(
+    "/whatsapp/contactos/clasificar",
+    admin,
+    a(async (req, res) => {
+      const lista = (v: unknown) => (Array.isArray(v) ? v.filter(telefonoValido).slice(0, 5000).map((telefono) => ({ telefono: String(telefono) })) : []);
+      const repo = motor.repo(idAg(req));
+      await repo.clasificarContactosWhatsApp(lista(req.body?.personales), "personal");
+      await repo.clasificarContactosWhatsApp(lista(req.body?.clientes), "cliente");
+      res.json({ ok: true, pendientes: await repo.contarContactosPendientes() });
+    }),
+  );
+  ag.post(
+    "/whatsapp/contactos",
+    admin,
+    a(async (req, res) => {
+      const { telefono, nombre } = req.body ?? {};
+      if (!telefonoValido(telefono)) return res.status(400).json({ error: "Escribe un teléfono válido, con prefijo si no es español" });
+      await motor.repo(idAg(req)).clasificarContactosWhatsApp([{ telefono, nombre: typeof nombre === "string" ? nombre.slice(0, 120) : null }], "personal");
+      res.json({ ok: true });
+    }),
+  );
+  ag.delete(
+    "/whatsapp/contactos/:telefono",
+    admin,
+    a(async (req, res) => {
+      const ok = await motor.repo(idAg(req)).quitarContactoWhatsApp(String(req.params.telefono));
+      if (!ok) return res.sendStatus(404);
+      res.json({ ok: true });
+    }),
+  );
+
   // Plantillas de mensaje en la cuenta de WhatsApp Business de la agencia
   const credPlantillas = async (req: Request, res: Response) => {
     const cred = await agencias.credencialesWhatsApp(idAg(req));
