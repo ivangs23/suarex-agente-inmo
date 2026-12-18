@@ -2,6 +2,7 @@ import { Agente, type LlamadaModelo } from "./agente.js";
 import type { Contexto } from "./herramientas.js";
 import { REF_VALORACION } from "./herramientas.js";
 import type { Agencia, Aviso, Canal, Inmueble, Lead, PropuestaCruce, Usuario } from "./tipos.js";
+import { CANALES_VENTANA_24H } from "./tipos.js";
 import { Repo } from "./repo.js";
 import type { Db } from "./db/index.js";
 import { Agencias } from "./agencias.js";
@@ -29,9 +30,15 @@ const PLANTILLA_OPINION = "opinion_visita";
 
 export const urlFoto = (id: string) => `${entorno.urlBase}/fotos/${id}.jpg`;
 
-const VENTANA_WHATSAPP_MS = 24 * 3_600_000;
+const VENTANA_24H_MS = 24 * 3_600_000;
 
-type Ctx = Contexto & { cred: canales.CredWhatsApp | null; tg: string | null };
+type Ctx = Contexto & { cred: canales.CredWhatsApp | null; tg: string | null; meta: canales.CredPaginaMeta | null };
+
+/** Messenger e Instagram: como WhatsApp, solo dejan contestar en las 24 h siguientes al último mensaje, pero sin plantillas. */
+const esSocial = (c: Canal): c is canales.CanalSocial => c === "messenger" || c === "instagram";
+const NOMBRE_SOCIAL: Record<canales.CanalSocial, string> = { messenger: "Messenger", instagram: "Instagram" };
+/** Id del contacto en Messenger o Instagram. */
+const idSocial = (lead: Lead, c: canales.CanalSocial) => (c === "instagram" ? lead.instagramId : lead.messengerId);
 
 /** El webhook de eventos solo se llama si el plan lo incluye. */
 const urlWebhook = (a: Agencia) => (tiene(a, "webhook") ? a.config.crmWebhookUrl : undefined);
@@ -215,11 +222,12 @@ export class Motor {
     const agencia = await this.agencias.porId(agenciaId);
     if (!agencia) throw new Error(`Agencia ${agenciaId} no existe`);
     const repo = this.repo(agenciaId);
-    const [comerciales, inmuebles, cred, tg] = await Promise.all([
+    const [comerciales, inmuebles, cred, tg, meta] = await Promise.all([
       repo.comerciales(),
       repo.inmuebles(),
       this.agencias.credencialesWhatsApp(agenciaId),
       this.agencias.credencialesTelegram(agenciaId),
+      this.agencias.credencialesPaginaMeta(agenciaId),
     ]);
     return {
       agencia,
@@ -228,15 +236,16 @@ export class Motor {
       repo,
       cred,
       tg: tg?.token ?? null,
+      meta,
       ahora: this.opciones.ahora,
       alNotificar: (evento, datos) => canales.notificarCrm(urlWebhook(agencia), evento, datos),
       refrescarCalendario: (comercialId) => this.refrescarCalendarios(agencia, { soloComercial: comercialId, edadMaxMs: 2 * 60_000 }).then(() => {}),
-      enviarFotos: (lead, i, ids) => this.enviarFotos({ agencia, repo, cred, tg: tg?.token ?? null }, lead, i, ids),
+      enviarFotos: (lead, i, ids) => this.enviarFotos({ agencia, repo, cred, tg: tg?.token ?? null, meta }, lead, i, ids),
     };
   }
 
   /** Fotos del inmueble por el canal del contacto. En email no se adjuntan: el modelo pone los enlaces en su respuesta. */
-  private async enviarFotos(ctx: Pick<Ctx, "agencia" | "repo" | "cred" | "tg">, lead: Lead, i: Inmueble, ids: string[]): Promise<Record<string, unknown>> {
+  private async enviarFotos(ctx: Pick<Ctx, "agencia" | "repo" | "cred" | "tg" | "meta">, lead: Lead, i: Inmueble, ids: string[]): Promise<Record<string, unknown>> {
     const urls = ids.map(urlFoto);
     const pie = `${i.titulo} (${i.ref})`;
     let idExterno: string | undefined;
@@ -249,6 +258,14 @@ export class Motor {
       for (const [n, u] of urls.entries()) {
         const r = await canales.whatsappImagen(ctx.cred, lead.telefono, u, n === 0 ? pie : undefined);
         idExterno ??= canales.idEnviado(r);
+      }
+    } else if (esSocial(lead.canal)) {
+      const destino = idSocial(lead, lead.canal);
+      if (!destino) throw new Error(`El contacto no tiene chat de ${NOMBRE_SOCIAL[lead.canal]}`);
+      if (this.fueraDeVentana(lead)) throw new Error(`Han pasado más de 24 h desde su último mensaje por ${NOMBRE_SOCIAL[lead.canal]}: ahora no se pueden enviar fotos`);
+      for (const u of urls) {
+        const r = await canales.socialImagen(ctx.meta, destino, u);
+        idExterno ??= canales.idEnviadoSocial(r);
       }
     } else {
       if (!lead.telegramChatId) throw new Error("El contacto no tiene chat de Telegram");
@@ -323,6 +340,9 @@ export class Motor {
     texto = texto.trim();
     await this.encolar(lead.id, async () => {
       let enviado = texto;
+      if (esSocial(lead.canal) && this.fueraDeVentana(lead)) {
+        throw new Error(`Han pasado más de 24 h desde su último mensaje por ${NOMBRE_SOCIAL[lead.canal]} y Meta ya no deja escribirle por ahí. Llámale o escríbele por otra vía.`);
+      }
       if (lead.canal === "whatsapp" && this.fueraDeVentana(lead)) {
         if (!ctx.agencia.config.whatsapp.plantillas[PLANTILLA_NOVEDAD]) {
           throw new Error(`Han pasado más de 24 h desde su último WhatsApp. Para escribirle hace falta la plantilla «${PLANTILLA_NOVEDAD}» aprobada en Meta.`);
@@ -570,6 +590,33 @@ export class Motor {
     return lead;
   }
 
+  /**
+   * Mensaje por Messenger (página de Facebook) o por Instagram. Entra en el mismo panel que
+   * WhatsApp y el asistente contesta igual, por el mismo canal y dentro de las 24 h que deja Meta.
+   */
+  async recibirSocial(agenciaId: string, e: { canal: canales.CanalSocial; remitenteId: string; nombre?: string; texto: string; archivo?: canales.MensajeEntranteSocial["archivo"] }) {
+    const repo = this.repo(agenciaId);
+    const campo = e.canal === "instagram" ? "instagramId" : "messengerId";
+    let lead = await repo.buscarLead({ [campo]: e.remitenteId }, { incluirDescartados: true });
+    if (!lead) {
+      // El nombre se pide a Meta solo la primera vez (en la demo llega ya en el mensaje)
+      const nombre = e.nombre ?? (await canales.perfilSocial(await this.agencias.credencialesPaginaMeta(agenciaId), e.canal, e.remitenteId));
+      lead = await repo.crearLead({ canal: e.canal, origen: e.canal, [campo]: e.remitenteId, nombre });
+    } else if (lead.canal !== e.canal) lead = await repo.actualizarLead(lead.id, { canal: e.canal });
+    const a = e.archivo
+      ? await this.recogerArchivo(agenciaId, lead.id, e.archivo, async () => {
+          const r = await canales.descargarAdjuntoSocial(e.archivo!.url);
+          return { datos: r.datos, mime: r.mime === "application/octet-stream" ? e.archivo!.mime : r.mime };
+        })
+      : null;
+    await repo.anadirMensaje(lead.id, { de: "lead", canal: e.canal, texto: e.texto, adjuntos: a?.adjunto ? [a.adjunto] : undefined });
+    if (/^\s*(baja|stop)\s*$/i.test(e.texto)) {
+      return repo.actualizarLead(lead.id, { estado: "descartado", notas: "Pidió no recibir más mensajes" });
+    }
+    await this.trasMensajeDelContacto(agenciaId, lead, e.texto + (a?.nota ?? ""), a?.paraModelo);
+    return lead;
+  }
+
   /** Un email ya normalizado (webhook o buzón): aviso de portal, respuesta de un cliente o nada. */
   async entradaEmail(agenciaId: string, e: EmailEntrante, soloConocidos = false): Promise<"portal" | "cliente" | "ignorado"> {
     // Los avisos de portales se leen del cuerpo entero (también si llegan reenviados)
@@ -769,7 +816,9 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
     } catch (err) {
       console.error(`[agente ${ctx.agencia.slug}] error:`, err);
       const m = (err as Error).message;
-      if (/WhatsApp API (401|403)|OAuthException|access token/i.test(m)) {
+      if (/^Meta \(Messenger\/Instagram\).*(token|OAuth|sesión|session)/i.test(m)) {
+        await this.fallo(ctx.agencia.id, "meta-social", "Meta rechaza el token de la página de Facebook", `${m}\n\nHay que volver a conectar Facebook e Instagram en Canales.`);
+      } else if (/WhatsApp API (401|403)|OAuthException|access token/i.test(m)) {
         await this.fallo(ctx.agencia.id, "whatsapp", "WhatsApp rechaza el token de la agencia", `${m}\n\nHay que generar un token nuevo en Meta y volver a conectarlo en Canales.`);
       } else {
         await this.fallo(ctx.agencia.id, "asistente", "El asistente falla al responder", m);
@@ -792,6 +841,14 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
       if (!lead.telegramChatId) throw new Error("El contacto no tiene chat de Telegram");
       await canales.telegramTexto(ctx.tg, lead.telegramChatId, texto);
       await ctx.repo.anadirMensaje(leadId, { de, canal, texto });
+    } else if (esSocial(canal)) {
+      const destino = idSocial(lead, canal);
+      if (!destino) throw new Error(`El contacto no tiene chat de ${NOMBRE_SOCIAL[canal]}`);
+      // Messenger e Instagram no tienen negrita: se quitan los asteriscos del estilo WhatsApp
+      const plano = texto.replace(/\*([^*\n]+)\*/g, "$1");
+      const r = await canales.socialTexto(ctx.meta, canal, destino, plano);
+      if (ctx.meta) await this.arreglado(ctx.agencia.id, "meta-social");
+      await ctx.repo.anadirMensaje(leadId, { de, canal, texto: plano, idExterno: canales.idEnviadoSocial(r) });
     } else {
       if (!lead.email) throw new Error("El contacto no tiene email");
       // Por si el modelo añade una línea «Asunto: ...» al principio del cuerpo
@@ -819,10 +876,14 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
     await ctx.repo.anadirMensaje(lead.id, { de, canal: "whatsapp", texto: canales.rellenarPlantilla(plantilla, parametros), plantilla: nombre, idExterno: canales.idEnviado(r) });
   }
 
-  fueraDeVentana(lead: Lead) {
-    // La ventana de 24 h solo se abre cuando el contacto escribe por WhatsApp
-    const ultimoWa = [...lead.mensajes].reverse().find((m) => m.de === "lead" && m.canal === "whatsapp");
-    return !ultimoWa || this.opciones.ahora().getTime() - Date.parse(ultimoWa.en) > VENTANA_WHATSAPP_MS;
+  /**
+   * WhatsApp, Messenger e Instagram solo dejan escribir libremente en las 24 h siguientes al último
+   * mensaje del contacto por ese mismo canal. Se mira el canal por el que se le contesta (el del contacto).
+   */
+  fueraDeVentana(lead: Lead, canal: Canal = lead.canal) {
+    if (!CANALES_VENTANA_24H.includes(canal)) return false;
+    const ultimo = [...lead.mensajes].reverse().find((m) => m.de === "lead" && m.canal === canal);
+    return !ultimo || this.opciones.ahora().getTime() - Date.parse(ultimo.en) > VENTANA_24H_MS;
   }
 
   // ---------- Persona al mando ----------
@@ -833,6 +894,9 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
     if (!lead) throw new Error("No existe el contacto");
     if (lead.canal === "whatsapp" && this.fueraDeVentana(lead)) {
       throw new Error("Han pasado más de 24 h desde su último WhatsApp: Meta solo permite plantillas aprobadas.");
+    }
+    if (esSocial(lead.canal) && this.fueraDeVentana(lead)) {
+      throw new Error(`Han pasado más de 24 h desde su último mensaje por ${NOMBRE_SOCIAL[lead.canal]}: Meta ya no deja contestarle por ahí. Llámale o escríbele por otra vía.`);
     }
     await this.encolar(leadId, async () => {
       await this.enviar(ctx, leadId, texto, lead.canal, "comercial");
@@ -1050,8 +1114,12 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
       try {
         await this.encolar(lead.id, async () => {
           if (lead.canal === "telegram" && lead.telegramChatId) return this.enviar(ctx, lead.id, texto, "telegram");
+          if (esSocial(lead.canal) && idSocial(lead, lead.canal) && !this.fueraDeVentana(lead)) return this.enviar(ctx, lead.id, texto, lead.canal);
+          if (esSocial(lead.canal) && !lead.telefono && !lead.email) {
+            throw new Error(`han pasado más de 24 h desde su último mensaje por ${NOMBRE_SOCIAL[lead.canal]} y no hay teléfono ni email`);
+          }
           if (lead.telefono && (lead.canal === "whatsapp" || !lead.email)) {
-            if (!this.fueraDeVentana(lead)) return this.enviar(ctx, lead.id, texto, "whatsapp");
+            if (!this.fueraDeVentana(lead, "whatsapp")) return this.enviar(ctx, lead.id, texto, "whatsapp");
             if (ctx.agencia.config.whatsapp.plantillas[conf.plantilla]) return this.enviarPlantilla(ctx, lead, conf.plantilla, [cuando], v.ref);
           }
           if (lead.email) return this.enviar(ctx, lead.id, texto.replace(/\*/g, ""), "email");
@@ -1086,6 +1154,16 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
       const comercial = ctx.comerciales.find((c) => c.id === v.comercialId);
       try {
         await this.encolar(lead.id, async () => {
+          if (esSocial(lead.canal) && this.fueraDeVentana(lead)) {
+            await ctx.repo.crearAviso({
+              comercialId: v.comercialId,
+              leadId: lead.id,
+              tipo: "visita",
+              urgencia: "normal",
+              texto: `Pregunta tú a ${lead.nombre ?? "el contacto"} qué le pareció ${v.ref}: han pasado más de 24 h desde su último mensaje por ${NOMBRE_SOCIAL[lead.canal]} y Meta ya no deja escribirle por ahí.`,
+            });
+            return;
+          }
           if (lead.canal === "whatsapp" && this.fueraDeVentana(lead)) {
             if (!ctx.agencia.config.whatsapp.plantillas[PLANTILLA_OPINION]) {
               await ctx.repo.crearAviso({
@@ -1165,6 +1243,8 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
   private async unSeguimiento(ctx: Ctx, lead: Lead, tiempos: number[]) {
     const n = lead.seguimientosEnviados + 1;
     await ctx.repo.actualizarLead(lead.id, { seguimientosEnviados: n });
+    // Messenger e Instagram no tienen plantillas: pasadas 24 h ya no se le puede escribir por ahí
+    if (esSocial(lead.canal) && this.fueraDeVentana(lead)) return;
     if (lead.canal === "whatsapp" && this.fueraDeVentana(lead)) {
       // Fuera de la ventana de 24 h, WhatsApp solo permite plantillas aprobadas
       await this.enviarPlantilla(ctx, lead, ctx.agencia.config.seguimientos.plantillaFueraDeVentana);

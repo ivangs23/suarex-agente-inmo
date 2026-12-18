@@ -66,6 +66,8 @@ export interface Agencia {
   /** Usuario del bot de Telegram conectado (sin @), o null. */
   telegramBot: string | null;
   tieneTelegram: boolean;
+  /** Página de Facebook conectada (Messenger) y cuenta de Instagram vinculada, o null. */
+  metaPagina: { id: string; nombre: string | null; instagramId: string | null; instagramUsuario: string | null } | null;
   /** Buzón leído por IMAP: email, última revisión y último error. */
   buzon: { usuario: string; revisado: string | null; error: string | null } | null;
   plan: PlanId;
@@ -155,7 +157,9 @@ export interface Inmueble {
   fotos?: string[];
 }
 
-export type Canal = "whatsapp" | "email" | "telegram";
+export type Canal = "whatsapp" | "email" | "telegram" | "messenger" | "instagram";
+/** Canales de Meta que solo dejan contestar en las 24 h siguientes al último mensaje del contacto. */
+export const CANALES_VENTANA_24H: readonly Canal[] = ["whatsapp", "messenger", "instagram"];
 export type EstadoLead = "nuevo" | "conversando" | "cualificado" | "visita_agendada" | "humano" | "descartado";
 
 export interface MensajeVisible {
@@ -193,6 +197,10 @@ export interface Lead {
   telefono?: string | null;
   email?: string | null;
   telegramChatId?: string | null;
+  /** Id del contacto en la página de Facebook (PSID), si escribe por Messenger. */
+  messengerId?: string | null;
+  /** Id del contacto en la cuenta de Instagram de la agencia (IGSID). */
+  instagramId?: string | null;
   canal: Canal;
   origen: string;
   inmuebleRef?: string | null;

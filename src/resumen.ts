@@ -4,7 +4,7 @@
 import type { Agencia, Comercial, Inmueble, Lead, Visita, Solicitud } from "./tipos.js";
 import { fechaLocal, legible, sumarDias } from "./tiempo.js";
 
-const CANAL: Record<string, string> = { whatsapp: "WhatsApp", email: "email", telegram: "Telegram" };
+const CANAL: Record<string, string> = { whatsapp: "WhatsApp", email: "email", telegram: "Telegram", messenger: "Messenger", instagram: "Instagram" };
 const ESTADO: Record<string, string> = {
   nuevo: "nuevo",
   conversando: "conversando",

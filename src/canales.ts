@@ -419,3 +419,196 @@ export function mensajeTelegram(update: any): MensajeEntranteTG | null {
   const tipo = ["photo", "voice", "audio", "video", "document", "sticker", "location"].find((k) => k in m) ?? "desconocido";
   return { ...base, texto: `[El contacto ha enviado un mensaje de tipo ${tipo} que no se puede leer automáticamente]` };
 }
+
+// ---------- Facebook Messenger e Instagram (Messenger Platform, con la app de Meta de SuarEx) ----------
+
+/** Página de Facebook de la agencia: su token sirve para Messenger y para la cuenta de Instagram vinculada. */
+export interface CredPaginaMeta {
+  paginaId: string;
+  token: string;
+  instagramId?: string | null;
+}
+
+export type CanalSocial = "messenger" | "instagram";
+
+/** Permisos que se piden a la agencia al conectar su página (los mismos que hay que pasar en la revisión de Meta). */
+export const PERMISOS_PAGINA = [
+  "pages_show_list",
+  "pages_manage_metadata",
+  "pages_messaging",
+  "pages_read_engagement",
+  "instagram_basic",
+  "instagram_manage_messages",
+  "business_management",
+] as const;
+
+/** Largo máximo de un mensaje: Messenger admite 2000 caracteres e Instagram 1000. */
+const MAX_TEXTO_SOCIAL: Record<CanalSocial, number> = { messenger: 2000, instagram: 1000 };
+
+/** Parte un texto largo en trozos que el canal acepta, cortando por párrafos o frases. */
+export function trocearTexto(texto: string, max: number): string[] {
+  const trozos: string[] = [];
+  let resto = texto.trim();
+  while (resto.length > max) {
+    const ventana = resto.slice(0, max);
+    const corte = Math.max(ventana.lastIndexOf("\n\n"), ventana.lastIndexOf("\n"), ventana.lastIndexOf(". ") + 1, ventana.lastIndexOf(" "));
+    const n = corte > max / 2 ? corte : max;
+    trozos.push(resto.slice(0, n).trim());
+    resto = resto.slice(n).trim();
+  }
+  if (resto) trozos.push(resto);
+  return trozos;
+}
+
+async function enviarSocial(cred: CredPaginaMeta, destinatario: string, mensaje: unknown) {
+  const r = await graphJson(cred.token, `${encodeURIComponent(cred.paginaId)}/messages`, {
+    method: "POST",
+    cuerpo: { recipient: { id: destinatario }, messaging_type: "RESPONSE", message: mensaje },
+  }).catch((e: Error) => {
+    throw new Error(`Meta (Messenger/Instagram): ${e.message}`);
+  });
+  return r as { recipient_id?: string; message_id?: string };
+}
+
+/** Envía texto por Messenger o por Instagram. Sin credenciales (demo) no sale nada. */
+export async function socialTexto(cred: CredPaginaMeta | null, canal: CanalSocial, destinatario: string, texto: string) {
+  if (!cred) return { simulado: true };
+  let ultimo: { message_id?: string } = {};
+  for (const t of trocearTexto(texto, MAX_TEXTO_SOCIAL[canal])) ultimo = await enviarSocial(cred, destinatario, { text: t });
+  return ultimo;
+}
+
+/** Envía una imagen por enlace (Meta la descarga: tiene que ser pública y https). */
+export async function socialImagen(cred: CredPaginaMeta | null, destinatario: string, url: string) {
+  if (!cred) return { simulado: true };
+  return enviarSocial(cred, destinatario, { attachment: { type: "image", payload: { url, is_reusable: false } } });
+}
+
+/** Id que Meta asigna al mensaje enviado por Messenger o Instagram. */
+export function idEnviadoSocial(r: unknown): string | undefined {
+  const id = (r as any)?.message_id;
+  return typeof id === "string" ? id : undefined;
+}
+
+/** Cambia el token corto que da el inicio de sesión de Facebook por uno de larga duración. */
+export async function tokenLargoMeta(tokenCorto: string): Promise<string> {
+  const { appId, appSecret } = entorno.whatsapp;
+  if (!appId || !appSecret) throw new Error("Falta configurar META_APP_ID y WHATSAPP_APP_SECRET en el servidor");
+  const qs = new URLSearchParams({ grant_type: "fb_exchange_token", client_id: appId, client_secret: appSecret, fb_exchange_token: tokenCorto });
+  const j = await graphJson(tokenCorto, `oauth/access_token?${qs}`);
+  if (!j.access_token) throw new Error("Meta no ha devuelto el token de acceso");
+  return String(j.access_token);
+}
+
+export interface PaginaMeta {
+  id: string;
+  nombre: string;
+  token: string;
+  instagramId: string | null;
+  instagramUsuario: string | null;
+}
+
+/** Páginas de Facebook que la persona ha autorizado, con su cuenta de Instagram profesional si la tienen. */
+export async function paginasMeta(tokenUsuario: string): Promise<PaginaMeta[]> {
+  const j = await graphJson(tokenUsuario, "me/accounts?fields=id,name,access_token,instagram_business_account%7Bid,username%7D&limit=100");
+  return (j.data ?? [])
+    .filter((p: any) => p?.id && p?.access_token)
+    .map((p: any) => ({
+      id: String(p.id),
+      nombre: String(p.name ?? ""),
+      token: String(p.access_token),
+      instagramId: p.instagram_business_account?.id ? String(p.instagram_business_account.id) : null,
+      instagramUsuario: p.instagram_business_account?.username ? String(p.instagram_business_account.username) : null,
+    }));
+}
+
+/** Suscribe la app de SuarEx a la página para recibir sus mensajes (y los de su Instagram) en el webhook. */
+export async function suscribirPagina(cred: CredPaginaMeta) {
+  await graphJson(cred.token, `${encodeURIComponent(cred.paginaId)}/subscribed_apps?subscribed_fields=messages,messaging_postbacks`, { method: "POST", cuerpo: {} });
+}
+
+export async function desuscribirPagina(cred: CredPaginaMeta) {
+  await graphJson(cred.token, `${encodeURIComponent(cred.paginaId)}/subscribed_apps`, { method: "DELETE" });
+}
+
+/** Nombre del contacto (Messenger: nombre y apellidos; Instagram: nombre o @usuario). Si Meta no lo da, nada. */
+export async function perfilSocial(cred: CredPaginaMeta | null, canal: CanalSocial, id: string): Promise<string | undefined> {
+  if (!cred) return undefined;
+  try {
+    const campos = canal === "instagram" ? "name,username" : "first_name,last_name";
+    const j = await graphJson(cred.token, `${encodeURIComponent(id)}?fields=${campos}`);
+    const nombre = canal === "instagram" ? j.name || (j.username ? `@${j.username}` : "") : [j.first_name, j.last_name].filter(Boolean).join(" ");
+    return nombre || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export interface MensajeEntranteSocial {
+  canal: CanalSocial;
+  /** Página de Facebook (Messenger) o cuenta de Instagram que recibe el mensaje: dice de qué agencia es. */
+  destinoId: string;
+  /** Id del contacto en esa página o cuenta (PSID o IGSID). */
+  remitenteId: string;
+  texto: string;
+  idMeta: string;
+  /** Foto o documento adjunto: Meta da un enlace temporal para descargarlo. */
+  archivo?: { url: string; mime: string; nombre?: string };
+}
+
+const TIPOS_ADJUNTO: Record<string, string> = { image: "una foto", video: "un vídeo", audio: "un audio", file: "un documento", sticker: "un sticker" };
+
+/**
+ * Mensajes entrantes del webhook de Messenger (object "page") e Instagram (object "instagram").
+ * Se ignoran los ecos de lo que envía la propia página, las lecturas y las reacciones.
+ */
+export function mensajesSociales(payload: any): MensajeEntranteSocial[] {
+  const canal: CanalSocial | null = payload?.object === "page" ? "messenger" : payload?.object === "instagram" ? "instagram" : null;
+  if (!canal) return [];
+  const res: MensajeEntranteSocial[] = [];
+  for (const entry of payload?.entry ?? []) {
+    const destinoId = String(entry?.id ?? "");
+    for (const ev of entry?.messaging ?? []) {
+      const remitenteId = String(ev?.sender?.id ?? "");
+      if (!remitenteId || remitenteId === destinoId) continue;
+      const m = ev?.message;
+      if (m) {
+        if (m.is_echo || m.is_deleted || !m.mid) continue;
+        const adj = (m.attachments ?? []).find((a: any) => a?.payload?.url);
+        let texto: string | undefined = typeof m.text === "string" && m.text.trim() ? m.text : undefined;
+        let archivo: MensajeEntranteSocial["archivo"];
+        if (adj && (adj.type === "image" || adj.type === "file")) {
+          archivo = { url: String(adj.payload.url), mime: adj.type === "image" ? "image/jpeg" : "application/octet-stream", ...(adj.payload.title ? { nombre: String(adj.payload.title) } : {}) };
+          texto ??= adj.type === "image" ? "[El contacto ha enviado una foto]" : "[El contacto ha enviado un documento]";
+        } else if (adj) {
+          texto ??= adj.type === "share" || adj.type === "ig_reel" || adj.type === "story_mention"
+            ? `[El contacto ha compartido una publicación: ${adj.payload.url}]`
+            : `[El contacto ha enviado ${TIPOS_ADJUNTO[adj.type] ?? "un adjunto"} que no se puede leer automáticamente]`;
+        }
+        if (m.is_unsupported) texto ??= "[El contacto ha enviado un mensaje que no se puede leer automáticamente]";
+        if (m.reply_to?.story?.url) texto = `[Responde a una historia de la agencia] ${texto ?? ""}`.trim();
+        if (texto) res.push({ canal, destinoId, remitenteId, texto, idMeta: String(m.mid), ...(archivo ? { archivo } : {}) });
+      } else if (ev?.postback && (ev.postback.title || ev.postback.payload)) {
+        // Botones de la página (p. ej. «Empezar» o las preguntas frecuentes de Instagram)
+        const id = String(ev.postback.mid ?? `pb:${remitenteId}:${ev.timestamp ?? ""}`);
+        res.push({ canal, destinoId, remitenteId, texto: String(ev.postback.title || ev.postback.payload), idMeta: id });
+      }
+    }
+  }
+  return res;
+}
+
+/** Solo se descargan adjuntos de los servidores de Meta (el enlace viene en el webhook firmado). */
+const HOSTS_ADJUNTOS_META = /(^|\.)(fbcdn\.net|fbsbx\.com|facebook\.com|cdninstagram\.com|instagram\.com)$/i;
+
+/** Descarga la foto o el documento que ha llegado por Messenger o Instagram. */
+export async function descargarAdjuntoSocial(url: string): Promise<{ datos: Buffer; mime: string }> {
+  const u = new URL(url);
+  if (u.protocol !== "https:" || !HOSTS_ADJUNTOS_META.test(u.hostname)) throw new Error("El adjunto no viene de Meta");
+  const r = await fetch(u, { redirect: "follow" });
+  if (!r.ok) throw new Error(`Adjunto de Meta ${r.status}`);
+  if (Number(r.headers.get("content-length")) > MAX_ARCHIVO) throw new Error("El archivo es demasiado grande");
+  const datos = Buffer.from(await r.arrayBuffer());
+  if (datos.length > MAX_ARCHIVO) throw new Error("El archivo es demasiado grande");
+  return { datos, mime: String(r.headers.get("content-type") ?? "application/octet-stream").split(";")[0] };
+}

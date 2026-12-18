@@ -264,11 +264,11 @@ function pintar() {
   $("#solo-mios-fila").hidden = !puedeFiltrarMios();
   $("#solo-mios").checked = soloMios();
 
-  const nombreCanal = { whatsapp: "WhatsApp", telegram: "Telegram", email: "Email" };
+  const nombreCanal = { whatsapp: "WhatsApp", telegram: "Telegram", email: "Email", messenger: "Messenger", instagram: "Instagram" };
   const tarjetaLead = (l) => {
     const ult = l.mensajes.at(-1);
     return `<div class="lead ${l.id === actual ? "activo" : ""}" data-id="${l.id}">
-      <div class="fila"><span class="nombre">${esc(l.nombre ?? l.telefono ?? l.email ?? "Contacto de Telegram")}</span><span class="chip">${nombreCanal[l.canal] ?? l.canal}</span></div>
+      <div class="fila"><span class="nombre">${esc(nombreLead(l))}</span><span class="chip">${nombreCanal[l.canal] ?? l.canal}</span></div>
       <div class="prev">${esc(ult?.texto ?? "")}</div>
       <div class="fila" style="margin-top:4px"><span class="chip ${l.estado}">${nombreEstado[l.estado]}</span>${l.temperatura ? `<span class="chip ${l.temperatura}">${l.temperatura}</span>` : ""}<span class="chip">${esc(l.origen)}</span>${l.notasEquipo ? `<span class="notas-n" title="Notas del equipo">✎ ${l.notasEquipo}</span>` : ""}</div>
       ${l.crm && l.estado !== "descartado" ? `<div class="ct-nota" title="${NIVEL[l.crm.nivel]}">${barra(l)}<em>${l.crm.puntos} %</em></div>` : ""}
@@ -308,7 +308,7 @@ function pintar() {
     return `<div class="aviso ${a.urgencia}"><div class="tipo">${tipo}${c ? " · para " + esc(c) : ""} · ${fmtHora(a.en)}</div>${esc(a.texto)}</div>`;
   }).join("") : `<div class="vacio">Aquí llegan los avisos al comercial.</div>`;
 
-  $("#modo").innerHTML = `Modelo: ${esc(modo.modelo)} · WhatsApp: ${modo.whatsappReal ? "conectado" : "simulado"} · Telegram: ${modo.telegramBot ? "@" + esc(modo.telegramBot) : "sin conectar"} · Email saliente: ${modo.emailReal ? "real" : "simulado"}`;
+  $("#modo").innerHTML = `Modelo: ${esc(modo.modelo)} · WhatsApp: ${modo.whatsappReal ? "conectado" : "simulado"} · Telegram: ${modo.telegramBot ? "@" + esc(modo.telegramBot) : "sin conectar"} · Facebook: ${modo.paginaFacebook ? esc(modo.paginaFacebook) : "sin conectar"} · Instagram: ${modo.instagram ? "@" + esc(modo.instagram) : "sin conectar"} · Email saliente: ${modo.emailReal ? "real" : "simulado"}`;
 }
 
 /** Texto de la plantilla tal como lo recibirá el cliente. */
@@ -437,7 +437,7 @@ function pintarChat(lead) {
   // Sin respuesta automática en el plan, siempre contesta una persona (con la respuesta sugerida)
   const manual = !tieneF("ia_autonoma");
   const humano = lead.estado === "humano" || manual;
-  $("#chat-nombre").textContent = lead.nombre ?? lead.telefono ?? lead.email ?? "Contacto de Telegram";
+  $("#chat-nombre").textContent = nombreLead(lead);
   $("#chat-sub").textContent = [lead.telefono, lead.email, "desde " + lead.origen].filter(Boolean).join(" · ");
   $("#chat-acciones").innerHTML = manual
     ? ""
@@ -470,8 +470,16 @@ function pintarChat(lead) {
   // En modo demo, si la lleva el asistente, se escribe como si fuera el cliente.
   // Pasadas 24 h desde su último WhatsApp (o si aún no ha escrito), Meta solo deja enviar plantillas
   const soloPlantilla = humano && lead.fueraDeVentana;
-  $("#composer").hidden = soloPlantilla || (!humano && !demo);
-  $("#composer-ayudas").hidden = !humano || soloPlantilla;
+  // Messenger e Instagram no tienen plantillas: pasadas 24 h no se le puede contestar por ahí
+  const cerrada = humano && lead.ventanaCerrada;
+  $("#composer-cerrado").hidden = !cerrada;
+  if (cerrada) {
+    const red = lead.canal === "instagram" ? "Instagram" : "Messenger";
+    const otra = [lead.telefono && "llamarle o escribirle por WhatsApp", lead.email && "escribirle un email"].filter(Boolean).join(" o ");
+    $("#composer-cerrado").textContent = `Han pasado más de 24 h desde su último mensaje por ${red} y Meta ya no deja contestarle por ahí. ${otra ? `Puedes ${otra}.` : "Cuando vuelva a escribir, podrás contestarle."}`;
+  }
+  $("#composer").hidden = soloPlantilla || cerrada || (!humano && !demo);
+  $("#composer-ayudas").hidden = !humano || soloPlantilla || cerrada;
   pintarComposerPlantilla(lead, soloPlantilla);
   pintarRapidas();
   $("#canal").hidden = humano;
@@ -480,7 +488,9 @@ function pintarChat(lead) {
   $("#canal").querySelector('[value="whatsapp"]').disabled = !lead.telefono;
   $("#canal").querySelector('[value="email"]').disabled = !lead.email;
   $("#canal").querySelector('[value="telegram"]').disabled = !lead.telegramChatId;
-  pintarBorrador(lead, humano && !soloPlantilla);
+  $("#canal").querySelector('[value="messenger"]').disabled = !lead.messengerId;
+  $("#canal").querySelector('[value="instagram"]').disabled = !lead.instagramId;
+  pintarBorrador(lead, humano && !soloPlantilla && !cerrada);
 }
 
 // Respuesta sugerida que dejó el asistente (plan sin respuesta automática): se carga en la caja
@@ -773,6 +783,8 @@ const enviar = seguro(async () => {
   if (lead.estado === "humano" || !tieneF("ia_autonoma")) return A(`/leads/${lead.id}/responder`, "POST", { texto });
   if ($("#canal").value === "whatsapp") await A("/sim/whatsapp", "POST", { telefono: lead.telefono, nombre: lead.nombre, texto });
   else if ($("#canal").value === "telegram") await A("/sim/telegram", "POST", { chatId: lead.telegramChatId, nombre: lead.nombre, texto });
+  else if ($("#canal").value === "messenger") await A("/sim/social", "POST", { canal: "messenger", id: lead.messengerId, nombre: lead.nombre, texto });
+  else if ($("#canal").value === "instagram") await A("/sim/social", "POST", { canal: "instagram", id: lead.instagramId, nombre: lead.nombre, texto });
   else await A("/sim/email", "POST", { de: lead.email, nombre: lead.nombre, asunto: "Re: " + (lead.asuntoEmail ?? "Consulta"), texto });
 });
 $("#enviar").addEventListener("click", enviar);
@@ -911,6 +923,15 @@ $("#btn-wa").addEventListener("click", () => $("#dlg-wa").showModal());
 $("#dlg-wa").addEventListener("close", seguro(async () => {
   if ($("#dlg-wa").returnValue !== "ok") return;
   const { leadId } = await A("/sim/whatsapp", "POST", Object.fromEntries(new FormData($("#form-wa"))));
+  mostrarVista("conversaciones");
+  abrirLead(leadId);
+  cargar();
+}));
+$("#btn-ig").addEventListener("click", () => $("#dlg-ig").showModal());
+$("#dlg-ig").addEventListener("close", seguro(async () => {
+  if ($("#dlg-ig").returnValue !== "ok") return;
+  const d = Object.fromEntries(new FormData($("#form-ig")));
+  const { leadId } = await A("/sim/social", "POST", { canal: d.canal, nombre: d.nombre, texto: d.texto });
   mostrarVista("conversaciones");
   abrirLead(leadId);
   cargar();
@@ -1561,6 +1582,7 @@ const cargarIntegraciones = seguro(async () => {
     ? `<span class="ok">Conectado</span> · <a href="https://t.me/${esc(i.telegramBot)}" target="_blank" rel="noopener">t.me/${esc(i.telegramBot)}</a>`
     : `Sin conectar.`;
   $("#tg-desconectar").hidden = !i.telegramConectado;
+  pintarMetaSocial(i.metaPagina);
   const bz = i.buzon;
   $("#buzon-estado").innerHTML = bz
     ? `<span class="ok">Conectado</span> · <b>${esc(bz.usuario)}</b>` +
@@ -1617,11 +1639,11 @@ $("#form-wa-conectar").addEventListener("submit", seguro(async (e) => {
 let registroMeta = { disponible: false };
 const ESTADOS_PLANTILLA = { APPROVED: ["Aprobada", "ok"], PENDING: ["En revisión", ""], IN_APPEAL: ["En apelación", ""], REJECTED: ["Rechazada", "error"], PAUSED: ["Pausada", "error"], DISABLED: ["Desactivada", "error"] };
 
-function cargarSdkMeta() {
+function cargarSdkMeta(conf = registroMeta) {
   if (window.FB) return Promise.resolve(window.FB);
   return new Promise((ok, mal) => {
     window.fbAsyncInit = () => {
-      window.FB.init({ appId: registroMeta.appId, autoLogAppEvents: true, xfbml: false, version: registroMeta.version });
+      window.FB.init({ appId: conf.appId, autoLogAppEvents: true, xfbml: false, version: conf.version });
       ok(window.FB);
     };
     const s = document.createElement("script");
@@ -1671,6 +1693,58 @@ $("#wa-registro").addEventListener("click", seguro(async () => {
   aviso("Conectando el número…");
   const r = await A("/whatsapp/registro", "POST", d);
   aviso(`Conectado: ${r.numero}${r.nombre ? " · " + r.nombre : ""}`);
+  cargarIntegraciones();
+  cargar();
+}));
+
+// ---------- Facebook Messenger e Instagram ----------
+
+let confSocial = { disponible: false };
+const pintarMetaSocial = seguro(async (p) => {
+  $("#meta-estado").innerHTML = p
+    ? `<span class="ok">Conectado</span> · página <b>${esc(p.nombre ?? p.id)}</b>` +
+      (p.instagramUsuario ? ` · Instagram <a href="https://instagram.com/${esc(p.instagramUsuario)}" target="_blank" rel="noopener">@${esc(p.instagramUsuario)}</a>` : ` · <span class="error">sin cuenta de Instagram vinculada a la página</span>`)
+    : "Sin conectar.";
+  $("#meta-desconectar").hidden = !p;
+  $("#meta-elegir").hidden = true;
+  confSocial = await A("/meta-social").catch(() => ({ disponible: false }));
+  $("#meta-conectar-fila").hidden = !confSocial.disponible && !p;
+  $("#meta-conectar").hidden = !confSocial.disponible;
+  $("#meta-conectar").textContent = p ? "Cambiar de página" : "Conectar Facebook e Instagram";
+  if (!confSocial.disponible && !p) $("#meta-estado").textContent = "Sin conectar. SuarEx aún no ha activado la conexión con Facebook e Instagram.";
+});
+
+/** Inicio de sesión de Facebook: devuelve el token de la persona para ver sus páginas. */
+async function entrarFacebook() {
+  const FB = await cargarSdkMeta(confSocial);
+  const opciones = confSocial.configId ? { config_id: confSocial.configId } : { scope: confSocial.permisos.join(","), return_scopes: true, auth_type: "rerequest" };
+  const token = await new Promise((ok) => FB.login((r) => ok(r?.authResponse?.accessToken ?? null), opciones));
+  if (!token) throw new Error("Has cerrado la ventana de Facebook antes de terminar");
+  return token;
+}
+
+async function conectarPagina(token, paginaId) {
+  aviso("Conectando la página…");
+  const r = await A("/meta-social", "POST", { token, ...(paginaId ? { paginaId } : {}) });
+  if (r.elegir) {
+    $("#meta-paginas").innerHTML = r.elegir.map((p) => `<button type="button" data-pagina="${esc(p.id)}">${esc(p.nombre)}${p.instagram ? ` · @${esc(p.instagram)}` : ""}</button>`).join("");
+    $("#meta-elegir").hidden = false;
+    $("#meta-paginas").onclick = seguro(async (e) => {
+      const b = e.target.closest("[data-pagina]");
+      if (b) await conectarPagina(token, b.dataset.pagina);
+    });
+    aviso("Elige la página de la agencia");
+    return;
+  }
+  aviso(`Conectado: ${r.pagina}${r.instagram ? " · @" + r.instagram : " (sin Instagram vinculado)"}`);
+  cargarIntegraciones();
+  cargar();
+}
+
+$("#meta-conectar").addEventListener("click", seguro(async () => conectarPagina(await entrarFacebook())));
+$("#meta-desconectar").addEventListener("click", seguro(async () => {
+  if (!confirm("¿Desconectar Facebook e Instagram? El asistente dejará de recibir y contestar los mensajes de la página y de Instagram.")) return;
+  await A("/meta-social", "DELETE");
   cargarIntegraciones();
   cargar();
 }));
@@ -1875,7 +1949,9 @@ const COLUMNAS = [
   ["visita", "Visita agendada", "Tienen día y hora con un comercial."],
   ["persona", "Te necesitan", "Los lleva una persona del equipo."],
 ];
-const nombreLead = (l) => l.nombre ?? l.telefono ?? l.email ?? "Contacto de Telegram";
+function nombreLead(l) {
+  return l.nombre ?? l.telefono ?? l.email ?? `Contacto de ${{ messenger: "Messenger", instagram: "Instagram" }[l.canal] ?? "Telegram"}`;
+}
 const iniciales = (n) => String(n ?? "").split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0].toUpperCase()).join("") || "·";
 function haceCuanto(iso) {
   const min = Math.round((Date.now() - Date.parse(iso)) / 60000);
@@ -2018,7 +2094,7 @@ function pintarCrm() {
 // ---------- Cruce de la cartera con los contactos ----------
 
 const MOTIVO = { nuevo: "Piso nuevo", bajada: "Ha bajado de precio", disponible: "Vuelve a estar libre", manual: "Elegido por el equipo" };
-const CANAL = { whatsapp: "WhatsApp", telegram: "Telegram", email: "email" };
+const CANAL = { whatsapp: "WhatsApp", telegram: "Telegram", email: "email", messenger: "Messenger", instagram: "Instagram" };
 // Textos que el usuario ha cambiado y aún no ha enviado (el panel se repinta con cada novedad)
 const borradores = new Map();
 
@@ -2703,7 +2779,7 @@ function pintarClientes() {
     return `<tr class="${marcado ? "sel" : ""}" data-cliente="${c.id}">
       <td class="dc-check"><input type="checkbox" data-sel="${c.id}" ${marcado ? "checked" : ""} aria-label="Seleccionar ${esc(nombreLead(c))}" /></td>
       <td><button type="button" class="enlace dc-nombre" data-abrir="${c.id}"><b>${esc(nombreLead(c))}</b></button>${c.temperatura ? ` <span class="chip ${c.temperatura}">${c.temperatura}</span>` : ""}<small class="cl-origen">${esc(CANAL[c.canal] ?? c.canal)} · ${esc(c.origen)}</small></td>
-      <td class="cl-contacto">${c.telefono ? esc(c.telefono) : ""}${c.telefono && c.email ? "<br>" : ""}${c.email ? `<small>${esc(c.email)}</small>` : ""}${!c.telefono && !c.email ? `<span class="ayuda">${c.telegramChatId ? "Solo Telegram" : "—"}</span>` : ""}</td>
+      <td class="cl-contacto">${c.telefono ? esc(c.telefono) : ""}${c.telefono && c.email ? "<br>" : ""}${c.email ? `<small>${esc(c.email)}</small>` : ""}${!c.telefono && !c.email ? `<span class="ayuda">${c.instagramId ? "Solo Instagram" : c.messengerId ? "Solo Messenger" : c.telegramChatId ? "Solo Telegram" : "—"}</span>` : ""}</td>
       <td><span class="chip ${c.estado}">${esc(nombreEstado[c.estado] ?? c.estado)}</span></td>
       <td>${i ? `${esc(i.ref)} · ${esc(i.titulo)}` : c.inmuebleRef ? esc(c.inmuebleRef) : `<span class="ayuda">—</span>`}</td>
       <td class="dc-busca">${esc(busca) || `<span class="ayuda">—</span>`}</td>
@@ -2843,6 +2919,8 @@ async function abrirCliente(id) {
     ${fila("Teléfono", tel || `<span class="ayuda">—</span>`)}
     ${fila("Email", mail || `<span class="ayuda">—</span>`)}
     ${c.telegramChatId ? fila("Telegram", "Escribe por Telegram") : ""}
+    ${c.messengerId ? fila("Messenger", "Escribe por la página de Facebook") : ""}
+    ${c.instagramId ? fila("Instagram", "Escribe por mensaje directo de Instagram") : ""}
     ${fila("Canal", esc(CANAL[c.canal] ?? c.canal))}
     ${fila("Cómo llegó", esc(c.origen))}
     ${fila("Alta", fmtHora(c.creadoEn))}

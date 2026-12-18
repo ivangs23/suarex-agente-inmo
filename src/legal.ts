@@ -18,7 +18,14 @@ const esc = (s: unknown) =>
 
 const pendiente = (s: string | undefined, que: string) => (s?.trim() ? esc(s.trim()) : `<span class="pendiente">[${que} pendiente]</span>`);
 
-export function paginaPrivacidad(ag: Agencia, opciones: { canales: { whatsapp: boolean; telegram: boolean } }) {
+/** «A», «A y B», «A, B e Instagram» (en español, «e» delante de palabra que empieza por i). */
+function enumerar(xs: string[]) {
+  if (xs.length < 2) return xs.join("");
+  const ultimo = xs.at(-1)!;
+  return `${xs.slice(0, -1).join(", ")} ${/^[iI]/.test(ultimo) ? "e" : "y"} ${ultimo}`;
+}
+
+export function paginaPrivacidad(ag: Agencia, opciones: { canales: { whatsapp: boolean; telegram: boolean; messenger?: boolean; instagram?: boolean } }) {
   const l = ag.config.legal ?? { titular: "", nif: "", direccion: "", email: "" };
   const s = entorno.suarex;
   const encargado = esc(s.nombreComercial) + ([s.titular, s.nif && `NIF ${s.nif}`, s.direccion].filter(Boolean).length
@@ -30,12 +37,15 @@ export function paginaPrivacidad(ag: Agencia, opciones: { canales: { whatsapp: b
   const canales = ["el formulario o email de los portales inmobiliarios", "email"];
   if (opciones.canales.whatsapp) canales.push("WhatsApp");
   if (opciones.canales.telegram) canales.push("Telegram");
+  if (opciones.canales.messenger) canales.push("Messenger de Facebook");
+  if (opciones.canales.instagram) canales.push("Instagram");
+  const redesMeta = [opciones.canales.whatsapp && "WhatsApp Business", opciones.canales.messenger && "Messenger", opciones.canales.instagram && "Instagram"].filter(Boolean) as string[];
 
   const subencargados = [
     ["Anthropic, PBC (EE. UU.)", "Modelo de inteligencia artificial que redacta las respuestas del asistente. No usa las conversaciones para entrenar sus modelos. Transferencia internacional amparada en cláusulas contractuales tipo de la Comisión Europea (art. 46 RGPD)."],
     ["Hostinger International Ltd. (Chipre, UE)", "Alojamiento del servidor y de la base de datos."],
     ["Sendinblue SAS – Brevo (Francia, UE)", "Envío de los emails."],
-    ...(opciones.canales.whatsapp ? [["Meta Platforms Ireland Ltd. (Irlanda, UE)", "Mensajería por WhatsApp Business, si escribes por WhatsApp."]] : []),
+    ...(redesMeta.length ? [["Meta Platforms Ireland Ltd. (Irlanda, UE)", `Mensajería por ${enumerar(redesMeta)}, si nos escribes por ahí.`]] : []),
     ...(opciones.canales.telegram ? [["Telegram Messenger Inc.", "Mensajería por Telegram, si escribes por Telegram. Telegram trata tus datos como responsable según su propia política."]] : []),
   ];
 

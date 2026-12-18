@@ -29,6 +29,8 @@ const COLUMNAS_LEAD: Record<string, string> = {
   comercialId: "comercial_id",
   asuntoEmail: "asunto_email",
   telegramChatId: "telegram_chat_id",
+  messengerId: "messenger_id",
+  instagramId: "instagram_id",
   seguimientosEnviados: "seguimientos_enviados",
   primeraRespuestaEn: "primera_respuesta_en",
   ultimoMensajeLeadEn: "ultimo_mensaje_lead_en",
@@ -44,6 +46,8 @@ function filaALead(f: any, mensajes: MensajeVisible[] = []): Lead {
     telefono: f.telefono,
     email: f.email,
     telegramChatId: f.telegram_chat_id,
+    messengerId: f.messenger_id ?? null,
+    instagramId: f.instagram_id ?? null,
     canal: f.canal,
     origen: f.origen,
     inmuebleRef: f.inmueble_ref,
@@ -402,13 +406,18 @@ export class Repo {
    * cuando vuelve a escribir en lugar de duplicarlo.
    */
   async buscarLead(
-    por: { telefono?: string | null; email?: string | null; telegramChatId?: string | null },
+    por: { telefono?: string | null; email?: string | null; telegramChatId?: string | null; messengerId?: string | null; instagramId?: string | null },
     opciones: { incluirDescartados?: boolean } = {},
   ): Promise<Lead | undefined> {
     const filtro = (opciones.incluirDescartados ? "" : "and estado <> 'descartado'") + " and not prueba";
     const orden = "order by (estado = 'descartado'), creado_en desc limit 1";
     if (por.telegramChatId) {
       const [t] = await this.db.query(`select id from leads where agencia_id = $1 and telegram_chat_id = $2 ${filtro} ${orden}`, [this.agenciaId, por.telegramChatId]);
+      if (t) return this.lead(t.id);
+    }
+    for (const [col, valor] of [["messenger_id", por.messengerId], ["instagram_id", por.instagramId]] as const) {
+      if (!valor) continue;
+      const [t] = await this.db.query(`select id from leads where agencia_id = $1 and ${col} = $2 ${filtro} ${orden}`, [this.agenciaId, valor]);
       if (t) return this.lead(t.id);
     }
     const tel = por.telefono ? normalizarTelefono(por.telefono) : null;
@@ -426,9 +435,9 @@ export class Repo {
   async crearLead(d: Partial<Lead> & Pick<Lead, "canal" | "origen">): Promise<Lead> {
     const id = randomUUID();
     await this.db.query(
-      `insert into leads (id, agencia_id, nombre, telefono, telefono_norm, email, canal, origen, inmueble_ref, comercial_id, asunto_email, creado_en, telegram_chat_id, asignado_en, prueba)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
-      [id, this.agenciaId, d.nombre ?? null, d.telefono ?? null, d.telefono ? normalizarTelefono(d.telefono) : null, d.email ?? null, d.canal, d.origen, d.inmuebleRef ?? null, d.comercialId ?? null, d.asuntoEmail ?? null, this.ahora(), d.telegramChatId ?? null, d.comercialId ? this.ahora() : null, d.prueba ?? false],
+      `insert into leads (id, agencia_id, nombre, telefono, telefono_norm, email, canal, origen, inmueble_ref, comercial_id, asunto_email, creado_en, telegram_chat_id, asignado_en, prueba, messenger_id, instagram_id)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+      [id, this.agenciaId, d.nombre ?? null, d.telefono ?? null, d.telefono ? normalizarTelefono(d.telefono) : null, d.email ?? null, d.canal, d.origen, d.inmuebleRef ?? null, d.comercialId ?? null, d.asuntoEmail ?? null, this.ahora(), d.telegramChatId ?? null, d.comercialId ? this.ahora() : null, d.prueba ?? false, d.messengerId ?? null, d.instagramId ?? null],
     );
     this.avisar("lead");
     return (await this.lead(id))!;

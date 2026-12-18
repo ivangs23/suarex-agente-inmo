@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Db } from "./db/index.js";
 import type { Agencia, AgenciaConfig, PlanId, PlazoId } from "./tipos.js";
 import type { CredencialesBuzon, PosicionBuzon } from "./buzon.js";
+import type { CredPaginaMeta } from "./canales.js";
 import { cifrar, descifrar, tokenAleatorio } from "./cifrado.js";
 import { bus } from "./repo.js";
 
@@ -77,6 +78,9 @@ const filaAAgencia = (f: any): Agencia => ({
   tieneWhatsapp: Boolean(f.whatsapp_credenciales),
   telegramBot: f.telegram_bot ?? null,
   tieneTelegram: Boolean(f.telegram_credenciales),
+  metaPagina: f.meta_pagina_credenciales && f.meta_pagina_id
+    ? { id: f.meta_pagina_id, nombre: f.meta_pagina_nombre ?? null, instagramId: f.instagram_id ?? null, instagramUsuario: f.instagram_usuario ?? null }
+    : null,
   buzon: f.buzon_credenciales ? { usuario: f.buzon_usuario, revisado: f.buzon_revisado ? new Date(f.buzon_revisado).toISOString() : null, error: f.buzon_error ?? null } : null,
   plan: f.plan ?? "agencia",
   plazo: f.plazo ?? "mensual",
@@ -170,6 +174,33 @@ export class Agencias {
     const [f] = await this.db.query("select whatsapp_phone_number_id, whatsapp_credenciales from agencias where id = $1", [id]);
     if (!f?.whatsapp_credenciales || !f.whatsapp_phone_number_id) return null;
     return { phoneNumberId: f.whatsapp_phone_number_id, ...JSON.parse(descifrar(f.whatsapp_credenciales)) };
+  }
+
+  /** Agencia de la página de Facebook (Messenger) o de la cuenta de Instagram que recibe el mensaje. */
+  async porPaginaMeta(id: string, canal: "messenger" | "instagram") {
+    const col = canal === "instagram" ? "instagram_id" : "meta_pagina_id";
+    const [f] = await this.db.query(`select * from agencias where ${col} = $1 and activa and meta_pagina_credenciales is not null`, [id]);
+    return f ? filaAAgencia(f) : undefined;
+  }
+
+  /** Agencia que ya tiene conectada esa página o esa cuenta de Instagram (para no conectarla dos veces). */
+  async conPaginaMeta(paginaId: string, instagramId: string | null) {
+    const [f] = await this.db.query("select * from agencias where meta_pagina_id = $1 or ($2::text is not null and instagram_id = $2)", [paginaId, instagramId]);
+    return f ? filaAAgencia(f) : undefined;
+  }
+
+  async guardarPaginaMeta(id: string, d: { paginaId: string; nombre: string; token: string; instagramId: string | null; instagramUsuario: string | null } | null) {
+    await this.db.query(
+      "update agencias set meta_pagina_id = $2, meta_pagina_nombre = $3, meta_pagina_credenciales = $4, instagram_id = $5, instagram_usuario = $6 where id = $1",
+      [id, d?.paginaId ?? null, d?.nombre ?? null, d ? cifrar(JSON.stringify({ token: d.token })) : null, d?.instagramId ?? null, d?.instagramUsuario ?? null],
+    );
+    bus.emit("cambio", { agenciaId: id, evento: "agencia" });
+  }
+
+  async credencialesPaginaMeta(id: string): Promise<CredPaginaMeta | null> {
+    const [f] = await this.db.query("select meta_pagina_id, meta_pagina_credenciales, instagram_id from agencias where id = $1", [id]);
+    if (!f?.meta_pagina_credenciales || !f.meta_pagina_id) return null;
+    return { paginaId: f.meta_pagina_id, instagramId: f.instagram_id ?? null, ...JSON.parse(descifrar(f.meta_pagina_credenciales)) };
   }
 
   async porSecretoTelegram(secreto: string) {
