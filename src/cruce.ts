@@ -182,7 +182,7 @@ export function encaja(b: Busqueda, i: Inmueble): { puntos: number; razones: str
 
 /** Contactos con los que tiene sentido cruzar: siguen abiertos y no han cerrado ya operación. */
 export function cruzables(leads: Lead[], conOperacion: Set<string>) {
-  return leads.filter((l) => l.estado !== "descartado" && !conOperacion.has(l.id) && (l.telefono || l.email || l.telegramChatId));
+  return leads.filter((l) => l.estado !== "descartado" && !conOperacion.has(l.id) && (l.telefono || l.email || l.telegramChatId || l.messengerId || l.instagramId));
 }
 
 /** Contactos a los que les encaja un inmueble, de más a menos puntos. */

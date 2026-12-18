@@ -20,6 +20,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const tieneF = (f) => estado?.agencia?.plan?.funciones?.[f]?.incluida ?? true;
 const enPlan = (f) => estado?.agencia?.plan?.funciones?.[f]?.planNecesarioNombre ?? "otro plan";
 const candado = (f) => `<span class="candado" title="Tu plan no lo incluye">🔒 Disponible en ${esc(enPlan(f))}</span>`;
+const NOMBRE_CANAL = { whatsapp: "WhatsApp", telegram: "Telegram", email: "Email", messenger: "Messenger", instagram: "Instagram" };
 const formato = (s) => esc(s).replace(/\*([^*\n]+)\*/g, "<b>$1</b>");
 const fmtHora = (iso) => new Date(iso).toLocaleString("es-ES", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const fmtEuros = (n) => (n == null ? "" : Number(n).toLocaleString("es-ES") + " €");
@@ -266,13 +267,13 @@ function pintar() {
   $("#solo-mios-fila").hidden = !puedeFiltrarMios();
   $("#solo-mios").checked = soloMios();
 
-  const nombreCanal = { whatsapp: "WhatsApp", telegram: "Telegram", email: "Email" };
+  const nombreCanal = NOMBRE_CANAL;
   const tarjetaLead = (l) => {
     const ult = l.mensajes.at(-1);
     return `<div class="lead ${l.id === actual ? "activo" : ""}" data-id="${l.id}">
-      <div class="fila"><span class="nombre">${esc(l.nombre ?? l.telefono ?? l.email ?? "Contacto de Telegram")}</span><span class="chip">${nombreCanal[l.canal] ?? l.canal}</span></div>
+      <div class="fila"><span class="nombre">${esc(nombreLead(l))}</span><span class="chip" title="${(l.canales?.length ?? 0) > 1 ? "Ha escrito por varios canales: es una sola ficha" : ""}">${(l.canales?.length ? l.canales : [l.canal]).map((c) => nombreCanal[c] ?? c).join(" + ")}</span></div>
       <div class="prev">${esc(ult?.texto ?? "")}</div>
-      <div class="fila" style="margin-top:4px"><span class="chip ${l.estado}">${nombreEstado[l.estado]}</span>${l.temperatura ? `<span class="chip ${l.temperatura}">${l.temperatura}</span>` : ""}<span class="chip">${esc(l.origen)}</span>${l.notasEquipo ? `<span class="notas-n" title="Notas del equipo">✎ ${l.notasEquipo}</span>` : ""}</div>
+      <div class="fila" style="margin-top:4px"><span class="chip ${l.estado}">${nombreEstado[l.estado]}</span>${l.temperatura ? `<span class="chip ${l.temperatura}">${l.temperatura}</span>` : ""}<span class="chip">${esc(l.origen)}</span>${l.notasEquipo ? `<span class="notas-n" title="Notas del equipo">✎ ${l.notasEquipo}</span>` : ""}${l.nDuplicados ? `<span class="chip duplicado" title="Puede ser el mismo cliente que otra ficha: ábrela y mira la ficha">¿Duplicado?</span>` : ""}</div>
       ${l.crm && l.estado !== "descartado" ? `<div class="ct-nota" title="${NIVEL[l.crm.nivel]}">${barra(l)}<em>${l.crm.puntos} %</em></div>` : ""}
     </div>`;
   };
@@ -310,7 +311,7 @@ function pintar() {
     return `<div class="aviso ${a.urgencia}"><div class="tipo">${tipo}${c ? " · para " + esc(c) : ""} · ${fmtHora(a.en)}</div>${esc(a.texto)}</div>`;
   }).join("") : `<div class="vacio">Aquí llegan los avisos al comercial.</div>`;
 
-  $("#modo").innerHTML = `Modelo: ${esc(modo.modelo)} · WhatsApp: ${modo.whatsappReal ? "conectado" : "simulado"} · Telegram: ${modo.telegramBot ? "@" + esc(modo.telegramBot) : "sin conectar"} · Email saliente: ${modo.emailReal ? "real" : "simulado"}`;
+  $("#modo").innerHTML = `Modelo: ${esc(modo.modelo)} · WhatsApp: ${modo.whatsappReal ? "conectado" : "simulado"} · Telegram: ${modo.telegramBot ? "@" + esc(modo.telegramBot) : "sin conectar"} · Facebook: ${modo.paginaFacebook ? esc(modo.paginaFacebook) : "sin conectar"} · Instagram: ${modo.instagram ? "@" + esc(modo.instagram) : "sin conectar"} · Email saliente: ${modo.emailReal ? "real" : "simulado"}`;
 }
 
 /** Texto de la plantilla tal como lo recibirá el cliente. */
@@ -397,9 +398,18 @@ let detalle = null; // { id, version, lead }
 let pidiendoDetalle = null;
 function leadAbierto() {
   if (!actual) return undefined;
+  // Si la ficha abierta se ha unido en otra, se sigue en la que queda
+  const unidoA = estado.absorbidos?.[actual];
+  if (unidoA && !estado.leads.some((l) => l.id === actual)) {
+    actual = unidoA;
+    detalle = null;
+    const url = new URL(location.href);
+    url.searchParams.set("lead", unidoA);
+    history.replaceState(null, "", url);
+  }
   const r = estado.leads.find((l) => l.id === actual);
   if (!r) return detalle?.id === actual ? detalle.lead : undefined;
-  if (detalle?.id === r.id) return { ...r, mensajes: detalle.lead.mensajes };
+  if (detalle?.id === r.id) return { ...r, mensajes: detalle.lead.mensajes, uniones: detalle.lead.uniones, duplicados: detalle.lead.duplicados };
   return { ...r, cargando: true };
 }
 async function asegurarDetalle() {
@@ -417,12 +427,33 @@ async function asegurarDetalle() {
     const abierto = leadAbierto();
     pintarChat(abierto);
     if (!estado.leads.some((x) => x.id === id)) pintarFicha(abierto);
-  } catch {
+    else pintarUniones(abierto);
+  } catch (e) {
+    // Se ha unido en otra ficha: se abre esa
+    if (e?.unidoA && actual === id) return abrirLead(e.unidoA);
     // Contacto borrado o sin acceso: se queda como estaba
   } finally {
     if (pidiendoDetalle === clave) pidiendoDetalle = null;
   }
 }
+
+// Canales de la ficha por los que se le puede escribir, y el elegido para contestar en cada contacto
+const canalElegido = new Map();
+const canalesFicha = (l) => [l.telefono && "whatsapp", l.email && "email", l.telegramChatId && "telegram", l.messengerId && "messenger", l.instagramId && "instagram"].filter(Boolean);
+const ventanaAbierta = (l, c) => (["whatsapp", "messenger", "instagram"].includes(c) ? l.ventanas?.[c] !== false : true);
+function canalDeRespuesta(l) {
+  const disponibles = canalesFicha(l);
+  const elegido = canalElegido.get(l.id);
+  if (elegido && disponibles.includes(elegido)) return elegido;
+  if (!disponibles.length || (disponibles.includes(l.canal) && ventanaAbierta(l, l.canal))) return l.canal;
+  // Si por su último canal ya no se puede, se propone otro abierto de su ficha
+  return disponibles.find((c) => ventanaAbierta(l, c) && c !== "whatsapp") ?? (disponibles.includes(l.canal) ? l.canal : disponibles[0]);
+}
+$("#canal-respuesta").addEventListener("change", (e) => {
+  if (!actual) return;
+  canalElegido.set(actual, e.target.value);
+  pintarChat(leadAbierto());
+});
 
 function pintarChat(lead) {
   if (!lead) {
@@ -433,13 +464,14 @@ function pintarChat(lead) {
     $("#composer").hidden = true;
     $("#composer-plantilla").hidden = true;
     $("#composer-ayudas").hidden = true;
+    $("#responder-por").hidden = true;
     return;
   }
   const demo = estado.agencia.modoDemo;
   // Sin respuesta automática en el plan, siempre contesta una persona (con la respuesta sugerida)
   const manual = !tieneF("ia_autonoma");
   const humano = lead.estado === "humano" || manual;
-  $("#chat-nombre").textContent = lead.nombre ?? lead.telefono ?? lead.email ?? "Contacto de Telegram";
+  $("#chat-nombre").textContent = nombreLead(lead);
   $("#chat-sub").textContent = [lead.telefono, lead.email, "desde " + lead.origen].filter(Boolean).join(" · ");
   $("#chat-acciones").innerHTML = manual
     ? ""
@@ -447,8 +479,15 @@ function pintarChat(lead) {
     ? `<button id="devolver">Devolver al asistente</button>`
     : lead.estado !== "descartado" ? `<button id="tomar" title="El asistente deja de contestar y respondes tú">Tomar la conversación</button>` : "";
 
+  // En una ficha con varios canales, cada mensaje dice por cuál llegó o salió cuando cambia
+  const variosCanales = !lead.cargando && new Set(lead.mensajes.filter((m) => m.de !== "sistema").map((m) => m.canal)).size > 1;
+  let canalPrevio = null;
   const msgs = lead.cargando ? [`<div class="vacio">Cargando conversación…</div>`] : lead.mensajes.map((m) => {
-    const clases = ["msg", m.de, m.canal === "email" ? "email" : ""].join(" ");
+    const union = m.de === "sistema" && /^(🔗|✂)/.test(m.texto);
+    const clases = ["msg", m.de, m.canal === "email" ? "email" : "", union ? "union" : ""].join(" ");
+    const cambia = variosCanales && m.de !== "sistema" && m.canal !== canalPrevio;
+    if (m.de !== "sistema") canalPrevio = m.canal;
+    const etiqueta = cambia ? `<div class="canal-msg canal-${m.canal}">vía ${NOMBRE_CANAL[m.canal] ?? m.canal}</div>` : "";
     const quien = { lead: lead.nombre ?? "Cliente", agente: "Asistente", comercial: "Comercial", sistema: "Sistema" }[m.de];
     const cab = m.canal === "email" ? `<div class="meta">✉ ${esc(quien)}${m.asunto ? " · " + esc(m.asunto) : ""}</div>` : m.de === "comercial" ? `<div class="meta">Comercial</div>` : "";
     const pl = m.plantilla ? `<div class="plantilla">Plantilla de WhatsApp aprobada: ${esc(m.plantilla)}</div>` : "";
@@ -460,7 +499,7 @@ function pintarChat(lead) {
         : `<a class="archivo" href="${url}" target="_blank" rel="noopener">📄 ${esc(a.nombre || (a.mime === "application/pdf" ? "Documento PDF" : "Archivo"))}</a>`;
     }).join("")}</div>` : "";
     const fallo = m.error ? `<div class="no-entregado">⚠ No entregado: ${esc(m.error)}</div>` : "";
-    return `<div class="${clases}">${pl}${cab}${fotos}${formato(m.texto)}${fallo}<span class="hora">${new Date(m.en).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}</span></div>`;
+    return `<div class="${clases}">${etiqueta}${pl}${cab}${fotos}${formato(m.texto)}${fallo}<span class="hora">${new Date(m.en).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}</span></div>`;
   });
   const ult = lead.cargando ? null : lead.mensajes.at(-1);
   if (ult?.de === "lead" && !manual && !["humano", "descartado"].includes(lead.estado)) msgs.push(`<div class="escribiendo">${esc(estado.agencia.asistente)} está escribiendo…</div>`);
@@ -470,10 +509,25 @@ function pintarChat(lead) {
 
   // Con la conversación en manos de una persona se responde como agencia.
   // En modo demo, si la lleva el asistente, se escribe como si fuera el cliente.
+  // Canal por el que se contesta: el último por el que escribió, u otro de su ficha si se elige
+  const canalR = canalDeRespuesta(lead);
+  const disponibles = canalesFicha(lead);
+  $("#responder-por").hidden = !humano || lead.cargando || disponibles.length < 2;
+  if (humano && disponibles.length > 1) {
+    $("#canal-respuesta").innerHTML = disponibles.map((c) => `<option value="${c}" ${c === canalR ? "selected" : ""}>${NOMBRE_CANAL[c]}${ventanaAbierta(lead, c) ? "" : c === "whatsapp" ? " (solo plantilla)" : " (más de 24 h)"}</option>`).join("");
+  }
   // Pasadas 24 h desde su último WhatsApp (o si aún no ha escrito), Meta solo deja enviar plantillas
-  const soloPlantilla = humano && lead.fueraDeVentana;
-  $("#composer").hidden = soloPlantilla || (!humano && !demo);
-  $("#composer-ayudas").hidden = !humano || soloPlantilla;
+  const soloPlantilla = humano && canalR === "whatsapp" && !ventanaAbierta(lead, "whatsapp");
+  // Messenger e Instagram no tienen plantillas: pasadas 24 h no se le puede contestar por ahí
+  const cerrada = humano && ["messenger", "instagram"].includes(canalR) && !ventanaAbierta(lead, canalR);
+  $("#composer-cerrado").hidden = !cerrada;
+  if (cerrada) {
+    const red = NOMBRE_CANAL[canalR];
+    const otra = disponibles.length > 1 ? "Elige otro canal arriba para escribirle." : [lead.telefono && "Puedes llamarle o escribirle por WhatsApp", lead.email && "escribirle un email"].filter(Boolean).join(" o ");
+    $("#composer-cerrado").textContent = `Han pasado más de 24 h desde su último mensaje por ${red} y Meta ya no deja contestarle por ahí. ${otra ? (otra.endsWith(".") ? otra : otra + ".") : "Cuando vuelva a escribir, podrás contestarle."}`;
+  }
+  $("#composer").hidden = soloPlantilla || cerrada || (!humano && !demo);
+  $("#composer-ayudas").hidden = !humano || soloPlantilla || cerrada;
   pintarComposerPlantilla(lead, soloPlantilla);
   pintarRapidas();
   $("#canal").hidden = humano;
@@ -482,7 +536,9 @@ function pintarChat(lead) {
   $("#canal").querySelector('[value="whatsapp"]').disabled = !lead.telefono;
   $("#canal").querySelector('[value="email"]').disabled = !lead.email;
   $("#canal").querySelector('[value="telegram"]').disabled = !lead.telegramChatId;
-  pintarBorrador(lead, humano && !soloPlantilla);
+  $("#canal").querySelector('[value="messenger"]').disabled = !lead.messengerId;
+  $("#canal").querySelector('[value="instagram"]').disabled = !lead.instagramId;
+  pintarBorrador(lead, humano && !soloPlantilla && !cerrada);
 }
 
 // Respuesta sugerida que dejó el asistente (plan sin respuesta automática): se carga en la caja
@@ -519,12 +575,55 @@ function pintarFicha(lead) {
     <dt>Comercial</dt><dd>${esc(nombreComercial(lead.comercialId) || "–")}</dd>
     ${cual.map(([k, v]) => `<dt>${esc(etiquetaPregunta(k))}</dt><dd>${esc(v)}</dd>`).join("")}
     ${lead.notas ? `<dt>Notas del asistente</dt><dd>${esc(lead.notas)}</dd>` : ""}
-  </dl><div class="fila-botones">${esAdmin() ? `<button id="operacion-lead" title="Venta o alquiler cerrado con este contacto">Registrar operación</button><button id="borrar-lead" title="Si el contacto pide que borréis sus datos">Borrar contacto y sus datos</button>` : ""}</div>`;
+  </dl><div class="fila-botones">${esAdmin() ? `<button id="operacion-lead" title="Venta o alquiler cerrado con este contacto">Registrar operación</button>${lead.telefono && estado.modo?.whatsappCompartido ? `<button id="personal-lead" title="Familia, amigos o proveedores: el asistente deja de contestarle y la conversación sale del CRM">Es personal</button>` : ""}<button id="borrar-lead" title="Si el contacto pide que borréis sus datos">Borrar contacto y sus datos</button>` : ""}</div>`;
   pintarVisitasLead(lead);
+  pintarUniones(lead);
   cargarNotas(lead);
   pintarBusquedas(lead);
   cargarEncajan(lead);
 }
+
+// Ficha única: fichas ya unidas en esta (se pueden separar) y posibles duplicados (se pueden unir)
+function pintarUniones(lead) {
+  const caja = $("#union-lead");
+  if (!caja) return;
+  const uniones = Array.isArray(lead?.uniones) ? lead.uniones : [];
+  const dups = Array.isArray(lead?.duplicados) ? lead.duplicados : [];
+  $("#union-titulo").hidden = caja.hidden = !uniones.length && !dups.length;
+  const canalesTxt = (cs, c) => (cs?.length ? cs : [c]).map((x) => NOMBRE_CANAL[x] ?? x).join(" + ");
+  const motivoUnion = { telefono: "mismo teléfono", email: "mismo email", manual: "unidas a mano" };
+  caja.innerHTML = [
+    ...uniones.map((u) => `<div class="union-fila">
+      <div>🔗 <b>${esc(u.nombre ?? "Sin nombre")}</b> · ${esc(NOMBRE_CANAL[u.canal] ?? u.canal)}<br><span class="modo">${esc(motivoUnion[u.motivo] ?? u.motivo)}${u.quien ? " · " + esc(u.quien) : " · automático"} · ${fmtHora(u.en)}</span></div>
+      <button type="button" class="pequeno" data-separar="${u.id}" title="Si se unió por error: vuelve a ser otro contacto con su conversación">Separar</button></div>`),
+    ...dups.map((d) => `<div class="union-fila posible">
+      <div>¿Es la misma persona que <b>${esc(d.nombre ?? d.telefono ?? d.email ?? "este contacto")}</b> · ${esc(canalesTxt(d.canales, d.canal))}?<br><span class="modo">${esc(d.motivos.join(" · "))}</span></div>
+      <div class="union-botones"><button type="button" class="pequeno primario" data-unir="${d.id}" title="Una sola ficha y una sola conversación">Unir</button><button type="button" class="pequeno" data-distintos="${d.id}">No es la misma</button><button type="button" class="pequeno" data-ver="${d.id}">Ver</button></div></div>`),
+  ].join("");
+}
+$("#union-lead").addEventListener("click", seguro(async (e) => {
+  const b = e.target.closest("button");
+  if (!b || !actual) return;
+  if (b.dataset.ver) return abrirLead(b.dataset.ver);
+  if (b.dataset.unir) {
+    if (!confirm("¿Unir las dos fichas? Quedará un solo cliente con toda la conversación. Si te equivocas, podrás separarlas.")) return;
+    const r = await A(`/leads/${actual}/unir`, "POST", { con: b.dataset.unir });
+    aviso("Fichas unidas: ahora es un solo cliente");
+    detalle = null;
+    return abrirLead(r.principalId);
+  }
+  if (b.dataset.distintos) {
+    await A(`/leads/${actual}/distintos`, "POST", { con: b.dataset.distintos });
+    aviso("Hecho: no se volverán a proponer como la misma persona");
+  }
+  if (b.dataset.separar) {
+    if (!confirm("¿Separar esta ficha? Volverá a ser otro contacto con su conversación y no se unirán solas otra vez.")) return;
+    await A(`/uniones/${b.dataset.separar}/separar`, "POST");
+    aviso("Fichas separadas");
+  }
+  detalle = null;
+  pintar();
+}));
 
 // Las visitas de valoración a la vivienda de un propietario se guardan con esta referencia
 const refVisita = (ref) => (ref === "VALORACION" ? "Valoración de su vivienda" : ref);
@@ -633,6 +732,14 @@ $("#notas-lead").addEventListener("click", seguro(async (e) => {
 
 $("#ficha").addEventListener("click", seguro(async (e) => {
   if (e.target.id === "operacion-lead" && actual) return abrirOperacion(estado.leads.find((l) => l.id === actual));
+  if (e.target.id === "personal-lead" && actual) {
+    if (!confirm("El asistente no volverá a contestar a este número y su conversación se borra del CRM. Podrás quitarlo de los contactos personales en Canales. ¿Seguir?")) return;
+    await A(`/leads/${actual}/personal`, "POST", {});
+    aviso("Marcado como personal");
+    actual = null;
+    irAPaso("lista");
+    return cargar();
+  }
   if (e.target.id !== "borrar-lead" || !actual) return;
   if (!confirm("Se borrarán el contacto, su conversación, sus visitas y sus avisos. No se puede deshacer. ¿Seguir?")) return;
   await A(`/leads/${actual}`, "DELETE", {});
@@ -685,9 +792,13 @@ $("#form-lead").addEventListener("submit", async (e) => {
   };
   if (f.estado.value && f.estado.value !== lead.estado) datos.estado = f.estado.value;
   try {
-    await A(`/leads/${lead.id}`, "PATCH", datos);
+    const r = await A(`/leads/${lead.id}`, "PATCH", datos);
     $("#dlg-lead").close();
-    aviso("Ficha guardada");
+    if (r?.unidoA || (r?.id && r.id !== lead.id)) {
+      aviso("Ficha guardada. Ya había otra ficha con ese teléfono o email: se han unido en un solo cliente");
+      detalle = null;
+      if (actual === lead.id) abrirLead(r.unidoA ?? r.id);
+    } else aviso("Ficha guardada");
     if ($("#dlg-cliente").open && clienteAbierto?.id === lead.id) abrirCliente(lead.id);
   } catch (err) {
     $("#error-lead").textContent = err.message;
@@ -750,7 +861,21 @@ function irAPaso(paso) {
   $("#v-conversaciones").dataset.paso = paso;
   if (paso !== "lista") $("#v-conversaciones").scrollTop = 0;
 }
+// Lo escrito en la caja es de cada contacto: al cambiar de conversación se guarda y se recupera,
+// para que un texto pensado para uno no se envíe nunca a otro.
+const textoPorLead = new Map();
 function abrirLead(id, paso = "chat") {
+  if (id !== actual) {
+    const t = $("#texto");
+    if (actual) {
+      if (t.value.trim()) textoPorLead.set(actual, t.value);
+      else textoPorLead.delete(actual);
+    }
+    t.value = textoPorLead.get(id) ?? "";
+    ajustarTexto();
+    // Al volver a un contacto con la caja vacía, su respuesta sugerida se carga otra vez
+    if (!t.value) borradorCargado.delete(id);
+  }
   actual = id;
   const url = new URL(location.href);
   url.searchParams.set("lead", id);
@@ -772,9 +897,12 @@ const enviar = seguro(async () => {
   const lead = estado.leads.find((l) => l.id === actual);
   if (!texto || !lead) return;
   $("#texto").value = "";
-  if (lead.estado === "humano" || !tieneF("ia_autonoma")) return A(`/leads/${lead.id}/responder`, "POST", { texto });
+  textoPorLead.delete(lead.id);
+  if (lead.estado === "humano" || !tieneF("ia_autonoma")) return A(`/leads/${lead.id}/responder`, "POST", { texto, canal: canalDeRespuesta(leadAbierto() ?? lead) });
   if ($("#canal").value === "whatsapp") await A("/sim/whatsapp", "POST", { telefono: lead.telefono, nombre: lead.nombre, texto });
   else if ($("#canal").value === "telegram") await A("/sim/telegram", "POST", { chatId: lead.telegramChatId, nombre: lead.nombre, texto });
+  else if ($("#canal").value === "messenger") await A("/sim/social", "POST", { canal: "messenger", id: lead.messengerId, nombre: lead.nombre, texto });
+  else if ($("#canal").value === "instagram") await A("/sim/social", "POST", { canal: "instagram", id: lead.instagramId, nombre: lead.nombre, texto });
   else await A("/sim/email", "POST", { de: lead.email, nombre: lead.nombre, asunto: "Re: " + (lead.asuntoEmail ?? "Consulta"), texto });
 });
 $("#enviar").addEventListener("click", enviar);
@@ -913,6 +1041,16 @@ $("#btn-wa").addEventListener("click", () => $("#dlg-wa").showModal());
 $("#dlg-wa").addEventListener("close", seguro(async () => {
   if ($("#dlg-wa").returnValue !== "ok") return;
   const { leadId } = await A("/sim/whatsapp", "POST", Object.fromEntries(new FormData($("#form-wa"))));
+  if (!leadId) return aviso("Es un contacto personal: el asistente no le contesta y no entra en el CRM.");
+  mostrarVista("conversaciones");
+  abrirLead(leadId);
+  cargar();
+}));
+$("#btn-ig").addEventListener("click", () => $("#dlg-ig").showModal());
+$("#dlg-ig").addEventListener("close", seguro(async () => {
+  if ($("#dlg-ig").returnValue !== "ok") return;
+  const d = Object.fromEntries(new FormData($("#form-ig")));
+  const { leadId } = await A("/sim/social", "POST", { canal: d.canal, nombre: d.nombre, texto: d.texto });
   mostrarVista("conversaciones");
   abrirLead(leadId);
   cargar();
@@ -1643,7 +1781,9 @@ const cargarIntegraciones = seguro(async () => {
   const reg = await A("/whatsapp/registro").catch(() => ({ disponible: false }));
   registroMeta = reg;
   $("#wa-registro-fila").hidden = $("#wa-registro-ayuda").hidden = !reg.disponible;
-  $("#wa-registro").textContent = i.whatsappConectado ? "Cambiar de número con Meta" : "Conectar con Meta";
+  $("#wa-estado").innerHTML += i.whatsappConectado && i.whatsappModo === "compartido" ? ` · compartido con tu WhatsApp Business del móvil` : "";
+  $("#wa-contactos-tarjeta").hidden = !(i.whatsappConectado && i.whatsappModo === "compartido");
+  if (i.whatsappConectado && i.whatsappModo === "compartido") cargarContactosWa();
   $("#wa-manual").open = !reg.disponible && !i.whatsappConectado;
   $("#wa-plantillas-tarjeta").hidden = !i.whatsappConectado;
   if (i.whatsappConectado) cargarPlantillasWa(i.whatsappGestionPlantillas);
@@ -1651,6 +1791,7 @@ const cargarIntegraciones = seguro(async () => {
     ? `<span class="ok">Conectado</span> · <a href="https://t.me/${esc(i.telegramBot)}" target="_blank" rel="noopener">t.me/${esc(i.telegramBot)}</a>`
     : `Sin conectar.`;
   $("#tg-desconectar").hidden = !i.telegramConectado;
+  pintarMetaSocial(i.metaPagina);
   const bz = i.buzon;
   $("#buzon-estado").innerHTML = bz
     ? `<span class="ok">Conectado</span> · <b>${esc(bz.usuario)}</b>` +
@@ -1707,11 +1848,11 @@ $("#form-wa-conectar").addEventListener("submit", seguro(async (e) => {
 let registroMeta = { disponible: false };
 const ESTADOS_PLANTILLA = { APPROVED: ["Aprobada", "ok"], PENDING: ["En revisión", ""], IN_APPEAL: ["En apelación", ""], REJECTED: ["Rechazada", "error"], PAUSED: ["Pausada", "error"], DISABLED: ["Desactivada", "error"] };
 
-function cargarSdkMeta() {
+function cargarSdkMeta(conf = registroMeta) {
   if (window.FB) return Promise.resolve(window.FB);
   return new Promise((ok, mal) => {
     window.fbAsyncInit = () => {
-      window.FB.init({ appId: registroMeta.appId, autoLogAppEvents: true, xfbml: false, version: registroMeta.version });
+      window.FB.init({ appId: conf.appId, autoLogAppEvents: true, xfbml: false, version: conf.version });
       ok(window.FB);
     };
     const s = document.createElement("script");
@@ -1723,8 +1864,11 @@ function cargarSdkMeta() {
   });
 }
 
-/** Abre la ventana de Meta y espera a la vez el código (FB.login) y el número y la WABA (postMessage). */
-async function registroEmbebido() {
+/**
+ * Abre la ventana de Meta y espera a la vez el código (FB.login) y el número y la WABA (postMessage).
+ * compartido: alta en coexistencia, el número sigue funcionando en la app WhatsApp Business del móvil.
+ */
+async function registroEmbebido(compartido = false) {
   const FB = await cargarSdkMeta();
   let datos = null;
   const alMensaje = (ev) => {
@@ -1732,7 +1876,8 @@ async function registroEmbebido() {
     try {
       const d = typeof ev.data === "string" ? JSON.parse(ev.data) : ev.data;
       if (d?.type !== "WA_EMBEDDED_SIGNUP") return;
-      if (d.event === "FINISH" || d.event === "FINISH_ONLY_WABA") datos = d.data;
+      if (d.event === "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING") datos = { ...d.data, compartido: true };
+      else if (d.event === "FINISH" || d.event === "FINISH_ONLY_WABA") datos = d.data;
       else if (d.event === "CANCEL") datos = { cancelado: true, paso: d.data?.current_step };
     } catch {}
   };
@@ -1743,24 +1888,121 @@ async function registroEmbebido() {
         config_id: registroMeta.configId,
         response_type: "code",
         override_default_response_type: true,
-        extras: { setup: {}, featureType: "", sessionInfoVersion: "3" },
+        extras: { setup: {}, featureType: compartido ? "whatsapp_business_app_onboarding" : "", sessionInfoVersion: "3" },
       });
     });
     // El postMessage puede llegar justo después del callback
     for (let i = 0; i < 20 && !datos; i++) await new Promise((r) => setTimeout(r, 150));
     if (!codigo || datos?.cancelado) throw new Error("Has cerrado la ventana de Meta antes de terminar");
     if (!datos?.phone_number_id || !datos?.waba_id) throw new Error("Meta no devolvió el número. Vuelve a intentarlo y termina todos los pasos.");
-    return { codigo, phoneNumberId: datos.phone_number_id, wabaId: datos.waba_id };
+    // El modo lo decide el evento que devuelve Meta, no el botón
+    return { codigo, phoneNumberId: datos.phone_number_id, wabaId: datos.waba_id, modo: datos.compartido ? "compartido" : "independiente" };
   } finally {
     window.removeEventListener("message", alMensaje);
   }
 }
 
-$("#wa-registro").addEventListener("click", seguro(async () => {
-  const d = await registroEmbebido();
+const conectarWhatsApp = (compartido) => seguro(async () => {
+  const d = await registroEmbebido(compartido);
   aviso("Conectando el número…");
   const r = await A("/whatsapp/registro", "POST", d);
-  aviso(`Conectado: ${r.numero}${r.nombre ? " · " + r.nombre : ""}`);
+  if (r.modo === "compartido") {
+    aviso(r.agenda === false
+      ? `Conectado: ${r.numero}. No se ha podido traer tu agenda: añade a mano los contactos personales.`
+      : `Conectado: ${r.numero}. En unos minutos llega tu agenda: revisa abajo qué contactos son personales.`);
+  } else aviso(`Conectado: ${r.numero}${r.nombre ? " · " + r.nombre : ""}`);
+  await cargarIntegraciones();
+  cargar();
+  if (r.modo === "compartido") $("#wa-contactos-tarjeta").scrollIntoView({ behavior: "smooth", block: "start" });
+});
+$("#wa-registro").addEventListener("click", conectarWhatsApp(false));
+$("#wa-registro-compartido").addEventListener("click", conectarWhatsApp(true));
+
+// ---------- WhatsApp compartido: contactos personales ----------
+
+const cargarContactosWa = seguro(async () => {
+  const { contactos } = await A("/whatsapp/contactos");
+  const etiqueta = (c) => `<span title="${esc(c.telefono)}">${esc(c.nombre || "+" + c.telefono)}${c.nombre ? ` <small>+${esc(c.telefono)}</small>` : ""}</span>`;
+  const pendientes = contactos.filter((c) => c.estado === "pendiente");
+  $("#wa-pendientes").hidden = !pendientes.length;
+  $("#wa-pend-lista").innerHTML = pendientes.map((c) => `<label><input type="checkbox" value="${esc(c.telefono)}" checked />${etiqueta(c)}</label>`).join("");
+  const personales = contactos.filter((c) => c.estado === "personal");
+  $("#wa-personales").innerHTML = personales.length
+    ? personales.map((c) => `<div class="wa-contacto">${etiqueta(c)}<button type="button" data-quitar="${esc(c.telefono)}" title="Deja de ser personal: el asistente le contestará">Quitar</button></div>`).join("")
+    : `<p class="ayuda">Todavía no hay ninguno.</p>`;
+});
+const marcarPendientes = (v) => $$("#wa-pend-lista input").forEach((x) => (x.checked = v));
+$("#wa-pend-todos").addEventListener("click", () => marcarPendientes(true));
+$("#wa-pend-ninguno").addEventListener("click", () => marcarPendientes(false));
+$("#wa-pend-guardar").addEventListener("click", seguro(async () => {
+  const cajas = $$("#wa-pend-lista input");
+  const personales = cajas.filter((x) => x.checked).map((x) => x.value);
+  const clientes = cajas.filter((x) => !x.checked).map((x) => x.value);
+  await A("/whatsapp/contactos/clasificar", "POST", { personales, clientes });
+  aviso(`Guardado: ${personales.length} personales y ${clientes.length} clientes`);
+  cargarContactosWa();
+}));
+$("#wa-personales").addEventListener("click", seguro(async (e) => {
+  const tel = e.target.closest("[data-quitar]")?.dataset.quitar;
+  if (!tel) return;
+  await A(`/whatsapp/contactos/${encodeURIComponent(tel)}`, "DELETE", {});
+  cargarContactosWa();
+}));
+$("#form-wa-personal").addEventListener("submit", seguro(async (e) => {
+  e.preventDefault();
+  await A("/whatsapp/contactos", "POST", Object.fromEntries(new FormData(e.target)));
+  e.target.reset();
+  cargarContactosWa();
+}));
+
+// ---------- Facebook Messenger e Instagram ----------
+
+let confSocial = { disponible: false };
+const pintarMetaSocial = seguro(async (p) => {
+  $("#meta-estado").innerHTML = p
+    ? `<span class="ok">Conectado</span> · página <b>${esc(p.nombre ?? p.id)}</b>` +
+      (p.instagramUsuario ? ` · Instagram <a href="https://instagram.com/${esc(p.instagramUsuario)}" target="_blank" rel="noopener">@${esc(p.instagramUsuario)}</a>` : ` · <span class="error">sin cuenta de Instagram vinculada a la página</span>`)
+    : "Sin conectar.";
+  $("#meta-desconectar").hidden = !p;
+  $("#meta-elegir").hidden = true;
+  confSocial = await A("/meta-social").catch(() => ({ disponible: false }));
+  $("#meta-conectar-fila").hidden = !confSocial.disponible && !p;
+  $("#meta-conectar").hidden = !confSocial.disponible;
+  $("#meta-conectar").textContent = p ? "Cambiar de página" : "Conectar Facebook e Instagram";
+  if (!confSocial.disponible && !p) $("#meta-estado").textContent = "Sin conectar. SuarEx aún no ha activado la conexión con Facebook e Instagram.";
+});
+
+/** Inicio de sesión de Facebook: devuelve el token de la persona para ver sus páginas. */
+async function entrarFacebook() {
+  const FB = await cargarSdkMeta(confSocial);
+  const opciones = confSocial.configId ? { config_id: confSocial.configId } : { scope: confSocial.permisos.join(","), return_scopes: true, auth_type: "rerequest" };
+  const token = await new Promise((ok) => FB.login((r) => ok(r?.authResponse?.accessToken ?? null), opciones));
+  if (!token) throw new Error("Has cerrado la ventana de Facebook antes de terminar");
+  return token;
+}
+
+async function conectarPagina(token, paginaId) {
+  aviso("Conectando la página…");
+  const r = await A("/meta-social", "POST", { token, ...(paginaId ? { paginaId } : {}) });
+  if (r.elegir) {
+    $("#meta-paginas").innerHTML = r.elegir.map((p) => `<button type="button" data-pagina="${esc(p.id)}">${esc(p.nombre)}${p.instagram ? ` · @${esc(p.instagram)}` : ""}</button>`).join("");
+    $("#meta-elegir").hidden = false;
+    $("#meta-paginas").onclick = seguro(async (e) => {
+      const b = e.target.closest("[data-pagina]");
+      if (b) await conectarPagina(token, b.dataset.pagina);
+    });
+    aviso("Elige la página de la agencia");
+    return;
+  }
+  aviso(`Conectado: ${r.pagina}${r.instagram ? " · @" + r.instagram : " (sin Instagram vinculado)"}`);
+  cargarIntegraciones();
+  cargar();
+}
+
+$("#meta-conectar").addEventListener("click", seguro(async () => conectarPagina(await entrarFacebook())));
+$("#meta-desconectar").addEventListener("click", seguro(async () => {
+  if (!confirm("¿Desconectar Facebook e Instagram? El asistente dejará de recibir y contestar los mensajes de la página y de Instagram.")) return;
+  await A("/meta-social", "DELETE");
   cargarIntegraciones();
   cargar();
 }));
@@ -1965,7 +2207,9 @@ const COLUMNAS = [
   ["visita", "Visita agendada", "Tienen día y hora con un comercial."],
   ["persona", "Te necesitan", "Los lleva una persona del equipo."],
 ];
-const nombreLead = (l) => l.nombre ?? l.telefono ?? l.email ?? "Contacto de Telegram";
+function nombreLead(l) {
+  return l.nombre ?? l.telefono ?? l.email ?? `Contacto de ${{ messenger: "Messenger", instagram: "Instagram" }[l.canal] ?? "Telegram"}`;
+}
 const iniciales = (n) => String(n ?? "").split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0].toUpperCase()).join("") || "·";
 function haceCuanto(iso) {
   const min = Math.round((Date.now() - Date.parse(iso)) / 60000);
@@ -2108,7 +2352,7 @@ function pintarCrm() {
 // ---------- Cruce de la cartera con los contactos ----------
 
 const MOTIVO = { nuevo: "Piso nuevo", bajada: "Ha bajado de precio", disponible: "Vuelve a estar libre", manual: "Elegido por el equipo" };
-const CANAL = { whatsapp: "WhatsApp", telegram: "Telegram", email: "email" };
+const CANAL = { whatsapp: "WhatsApp", telegram: "Telegram", email: "email", messenger: "Messenger", instagram: "Instagram" };
 // Textos que el usuario ha cambiado y aún no ha enviado (el panel se repinta con cada novedad)
 const borradores = new Map();
 
@@ -2793,7 +3037,7 @@ function pintarClientes() {
     return `<tr class="${marcado ? "sel" : ""}" data-cliente="${c.id}">
       <td class="dc-check"><input type="checkbox" data-sel="${c.id}" ${marcado ? "checked" : ""} aria-label="Seleccionar ${esc(nombreLead(c))}" /></td>
       <td><button type="button" class="enlace dc-nombre" data-abrir="${c.id}"><b>${esc(nombreLead(c))}</b></button>${c.temperatura ? ` <span class="chip ${c.temperatura}">${c.temperatura}</span>` : ""}<small class="cl-origen">${esc(CANAL[c.canal] ?? c.canal)} · ${esc(c.origen)}</small></td>
-      <td class="cl-contacto">${c.telefono ? esc(c.telefono) : ""}${c.telefono && c.email ? "<br>" : ""}${c.email ? `<small>${esc(c.email)}</small>` : ""}${!c.telefono && !c.email ? `<span class="ayuda">${c.telegramChatId ? "Solo Telegram" : "—"}</span>` : ""}</td>
+      <td class="cl-contacto">${c.telefono ? esc(c.telefono) : ""}${c.telefono && c.email ? "<br>" : ""}${c.email ? `<small>${esc(c.email)}</small>` : ""}${!c.telefono && !c.email ? `<span class="ayuda">${c.instagramId ? "Solo Instagram" : c.messengerId ? "Solo Messenger" : c.telegramChatId ? "Solo Telegram" : "—"}</span>` : ""}</td>
       <td><span class="chip ${c.estado}">${esc(nombreEstado[c.estado] ?? c.estado)}</span></td>
       <td>${i ? `${esc(i.ref)} · ${esc(i.titulo)}` : c.inmuebleRef ? esc(c.inmuebleRef) : `<span class="ayuda">—</span>`}</td>
       <td class="dc-busca">${esc(busca) || `<span class="ayuda">—</span>`}</td>
@@ -2933,6 +3177,8 @@ async function abrirCliente(id) {
     ${fila("Teléfono", tel || `<span class="ayuda">—</span>`)}
     ${fila("Email", mail || `<span class="ayuda">—</span>`)}
     ${c.telegramChatId ? fila("Telegram", "Escribe por Telegram") : ""}
+    ${c.messengerId ? fila("Messenger", "Escribe por la página de Facebook") : ""}
+    ${c.instagramId ? fila("Instagram", "Escribe por mensaje directo de Instagram") : ""}
     ${fila("Canal", esc(CANAL[c.canal] ?? c.canal))}
     ${fila("Cómo llegó", esc(c.origen))}
     ${fila("Alta", fmtHora(c.creadoEn))}

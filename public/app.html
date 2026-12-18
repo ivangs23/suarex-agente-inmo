@@ -24,6 +24,7 @@
     <div class="menu-simular-lista" role="menu">
       <button role="menuitem" id="btn-portal">Llega un lead de portal</button>
       <button role="menuitem" id="btn-wa">Nuevo WhatsApp</button>
+      <button role="menuitem" id="btn-ig">Nuevo mensaje de Instagram</button>
       <button role="menuitem" id="btn-seg" title="Envía ya el siguiente seguimiento a quien no ha contestado">Seguimientos ahora</button>
       <button role="menuitem" id="btn-reset">Reiniciar demo</button>
     </div>
@@ -85,6 +86,7 @@
     <section id="chat">
       <div id="chat-cabecera"><button type="button" class="solo-movil volver" id="volver-lista" aria-label="Volver a los contactos">‹</button><div class="chat-quien"><b id="chat-nombre">Elige un contacto</b><div class="modo" id="chat-sub"></div></div><div id="chat-acciones"></div><button type="button" class="solo-estrecho" id="ver-ficha">Ficha</button></div>
       <div class="scroll"><div id="mensajes"></div></div>
+      <p class="ayuda aviso-ventana" id="composer-cerrado" hidden></p>
       <div id="composer-plantilla" hidden>
         <p class="ayuda" id="plantilla-motivo"></p>
         <div class="fila-plantilla">
@@ -98,8 +100,9 @@
         <select id="sel-rapida" class="pequeno" aria-label="Respuestas rápidas"></select>
       </div>
       <div id="aviso-borrador" class="aviso-borrador" hidden>✍ Respuesta sugerida por el asistente. Revísala, cámbiala si hace falta y pulsa Enviar: no se envía nada sin que lo pulses.</div>
+      <div id="responder-por" hidden><label for="canal-respuesta">Responder por</label><select id="canal-respuesta"></select></div>
       <div id="composer" hidden>
-        <select id="canal"><option value="whatsapp">WhatsApp</option><option value="telegram">Telegram</option><option value="email">Email</option></select>
+        <select id="canal"><option value="whatsapp">WhatsApp</option><option value="telegram">Telegram</option><option value="messenger">Messenger</option><option value="instagram">Instagram</option><option value="email">Email</option></select>
         <textarea id="texto"></textarea>
         <button class="primario" id="enviar">Enviar</button>
       </div>
@@ -109,6 +112,8 @@
       <div class="scroll">
         <div class="bloque" id="ficha"><div class="vacio">La ficha del contacto aparece aquí.</div></div>
         <div id="ficha-extra" hidden>
+          <h2 id="union-titulo" hidden>Mismo cliente en otros canales <small class="modo">una sola ficha y una sola conversación</small></h2>
+          <div class="bloque" id="union-lead" hidden></div>
           <h2>Visitas de este contacto</h2>
           <div class="bloque" id="visitas-lead"></div>
           <h2>Lo que busca <small class="modo">búsquedas guardadas: se cruzan con la cartera</small></h2>
@@ -466,9 +471,10 @@
       <div class="tarjeta"><h3>WhatsApp Business (Cloud API)</h3>
         <p id="wa-estado"></p>
         <div class="fila-botones" id="wa-registro-fila" hidden>
-          <button class="primario" id="wa-registro">Conectar con Meta</button>
+          <button id="wa-registro">Número nuevo solo para el asistente</button>
+          <button class="primario" id="wa-registro-compartido">Usar mi WhatsApp Business (lo sigo usando en el móvil)</button>
         </div>
-        <p class="ayuda" id="wa-registro-ayuda" hidden>Se abre una ventana de Meta: entra con tu Facebook, elige o crea la cuenta de WhatsApp Business de la agencia y verifica el número. Al terminar queda conectado aquí.</p>
+        <p class="ayuda" id="wa-registro-ayuda" hidden>Se abre una ventana de Meta: entra con tu Facebook, elige la cuenta de WhatsApp Business de la agencia y el número. <b>Número nuevo</b>: el asistente contesta a todo el que escriba. <b>Mi WhatsApp Business</b>: sigues usándolo en el móvil y el asistente solo atiende a clientes; necesitas la app actualizada, el número con más de 7 días de uso y abrir la app al menos cada 13 días. Lo que escribas desde WhatsApp para Windows no llega aquí.</p>
         <details id="wa-manual" style="margin-top:10px">
           <summary>Conectar a mano (phone number ID y token)</summary>
           <p class="ayuda">Webhook (el mismo para todas las agencias): <span class="copiar" id="wa-webhook"></span></p>
@@ -481,6 +487,23 @@
         </details>
         <div class="fila-botones"><button id="wa-desconectar">Desconectar</button></div>
         <p class="ayuda">El token se guarda cifrado y no se vuelve a mostrar.</p>
+      </div>
+      <div class="tarjeta" id="wa-contactos-tarjeta" hidden><h3>Contactos personales del WhatsApp</h3>
+        <p class="ayuda">El número es el mismo que usas en el móvil. A los contactos personales (familia, amigos, proveedores) el asistente no les contesta y sus mensajes no se guardan ni entran en el CRM.</p>
+        <div id="wa-pendientes" hidden style="margin-top:12px">
+          <h4>Contactos de tu agenda sin clasificar</h4>
+          <p class="ayuda">Marca los personales y guarda. Los desmarcados se tratan como clientes. Mientras estén sin clasificar, el asistente no les contesta.</p>
+          <div class="fila-botones" style="justify-content:flex-start"><button type="button" id="wa-pend-todos">Marcar todos</button><button type="button" id="wa-pend-ninguno">Desmarcar todos</button></div>
+          <div id="wa-pend-lista" class="wa-contactos" style="margin-top:8px"></div>
+          <div class="fila-botones"><button class="primario" id="wa-pend-guardar">Guardar</button></div>
+        </div>
+        <h4 style="margin-top:16px">Personales</h4>
+        <div id="wa-personales" class="wa-contactos"></div>
+        <form id="form-wa-personal" class="rejilla" style="margin-top:10px">
+          <div class="campo"><label>Teléfono</label><input name="telefono" required inputmode="tel" placeholder="600 123 456" /></div>
+          <div class="campo"><label>Nombre (opcional)</label><input name="nombre" maxlength="120" /></div>
+          <div class="campo" style="align-self:end"><button class="primario">Añadir como personal</button></div>
+        </form>
       </div>
       <div class="tarjeta" id="wa-plantillas-tarjeta" hidden><h3>Plantillas de WhatsApp</h3>
         <p class="ayuda">Pasadas 24 h desde el último mensaje de un cliente, WhatsApp solo deja escribirle con plantillas aprobadas por Meta. Desde aquí las creas, ves si Meta las ha aprobado y las borras. Las aprobadas se pueden enviar desde la ficha de cada contacto.</p>
@@ -504,6 +527,18 @@
         </form>
         <div class="fila-botones"><button id="tg-desconectar">Desconectar</button></div>
         <p class="ayuda">Crea el bot en Telegram hablando con @BotFather (/newbot) y pega aquí el token que te da. Se guarda cifrado y no se vuelve a mostrar. Comparte el enlace del bot en la web o en los anuncios: quien lo abra habla con el asistente.</p>
+      </div>
+      <div class="tarjeta"><h3>Facebook e Instagram</h3>
+        <p id="meta-estado"></p>
+        <div class="fila-botones" id="meta-conectar-fila" hidden>
+          <button class="primario" id="meta-conectar">Conectar Facebook e Instagram</button>
+          <button id="meta-desconectar" hidden>Desconectar</button>
+        </div>
+        <div id="meta-elegir" hidden>
+          <p>Tienes acceso a varias páginas. Elige la de la agencia:</p>
+          <div class="fila-botones" id="meta-paginas"></div>
+        </div>
+        <p class="ayuda">Se abre una ventana de Facebook: entra con la cuenta que administra la página de la agencia y marca la página y su cuenta de Instagram profesional (tiene que estar vinculada a la página). Los mensajes que lleguen por Messenger y por Instagram entran en Conversaciones y el asistente los contesta igual que en WhatsApp. Meta solo deja contestar durante las 24 h siguientes al último mensaje del cliente.</p>
       </div>
     </div>
   </div>
@@ -546,6 +581,16 @@
     <label>Nombre de perfil</label><input name="nombre" value="Sergio" />
     <label>Teléfono</label><input name="telefono" value="+34 611 223 344" required />
     <label>Mensaje</label><textarea name="texto" required>Hola! He visto en vuestra web el ático de Extramurs. ¿Tiene garaje?</textarea>
+    <div class="botones"><button value="cancel" formnovalidate>Cancelar</button><button class="primario" value="ok">Enviar</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-ig">
+  <form method="dialog" id="form-ig">
+    <b>Simular un mensaje de Instagram o Facebook</b>
+    <label>Red</label><select name="canal"><option value="instagram">Instagram</option><option value="messenger">Messenger (página de Facebook)</option></select>
+    <label>Nombre</label><input name="nombre" value="Paula" />
+    <label>Mensaje</label><textarea name="texto" required>Hola! He visto vuestra publicación del piso con terraza en Ruzafa. ¿Sigue disponible?</textarea>
     <div class="botones"><button value="cancel" formnovalidate>Cancelar</button><button class="primario" value="ok">Enviar</button></div>
   </form>
 </dialog>

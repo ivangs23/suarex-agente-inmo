@@ -85,7 +85,7 @@ export class Agente {
       lead.inmuebleRef ? `Piso de interés: ${lead.inmuebleRef}` : "",
       ...Object.entries(lead.cualificacion ?? {}).map(([k, v]) => `${k}: ${v}`),
     ].filter(Boolean).join("\n");
-    const canal = lead.canal === "email" ? "email" : lead.canal === "telegram" ? "Telegram" : "WhatsApp";
+    const canal = ({ email: "email", telegram: "Telegram", messenger: "Messenger de Facebook", instagram: "Instagram", whatsapp: "WhatsApp" } as const)[lead.canal];
     const peticion = `${this.cabecera(lead.canal)}
 [Petición interna del equipo, no del cliente: ${quien}, de la agencia, lleva esta conversación y quiere un borrador de su próxima respuesta al cliente por ${canal}. Escríbelo en primera persona como ${quien} (una persona de la agencia, no el asistente automático), breve y en el tono de la agencia. Usa solo datos de la cartera y de esta conversación; si falta un dato, déjalo entre [corchetes] para que lo complete. Devuelve solo el texto del mensaje, sin comillas ni explicaciones.${o.privacidad ? ` Es la primera respuesta a este contacto: añade al final una línea breve de privacidad (usaremos sus datos solo para gestionar su consulta; política en ${o.privacidad}).` : ""}]
 

@@ -368,3 +368,66 @@ create table if not exists registro_seguridad (
   navegador text
 );
 create index if not exists registro_seguridad_en on registro_seguridad(en desc);
+
+-- Facebook Messenger e Instagram: cada agencia conecta su página de Facebook (y la cuenta de
+-- Instagram profesional vinculada a ella) con la app de Meta de SuarEx. El token de la página va cifrado.
+alter table agencias add column if not exists meta_pagina_id text;
+alter table agencias add column if not exists meta_pagina_nombre text;
+alter table agencias add column if not exists meta_pagina_credenciales text;
+alter table agencias add column if not exists instagram_id text;
+alter table agencias add column if not exists instagram_usuario text;
+create unique index if not exists agencias_meta_pagina on agencias(meta_pagina_id);
+create unique index if not exists agencias_instagram on agencias(instagram_id);
+-- Id del contacto en la página (PSID) o en la cuenta de Instagram (IGSID)
+alter table leads add column if not exists messenger_id text;
+alter table leads add column if not exists instagram_id text;
+create index if not exists leads_messenger on leads(agencia_id, messenger_id);
+create index if not exists leads_instagram on leads(agencia_id, instagram_id);
+
+-- WhatsApp: «independiente» = número solo para el asistente; «compartido» = el mismo número que la
+-- agencia sigue usando en la app WhatsApp Business del móvil (coexistencia de Meta).
+alter table agencias add column if not exists whatsapp_modo text not null default 'independiente' check (whatsapp_modo in ('independiente', 'compartido'));
+
+-- Agenda del WhatsApp compartido. personal: familia y amigos, el asistente no les contesta y sus
+-- mensajes no se guardan; pendiente: llegó de la agenda del móvil y la agencia aún no lo ha
+-- clasificado (tampoco se le contesta); cliente: la agencia dice que es cliente. Solo número y nombre.
+create table if not exists contactos_whatsapp (
+  agencia_id uuid not null references agencias(id) on delete cascade,
+  telefono_norm text not null,
+  nombre text,
+  estado text not null check (estado in ('personal', 'pendiente', 'cliente')),
+  origen text not null check (origen in ('agenda', 'manual', 'conversacion')),
+  creado_en timestamptz not null default now(),
+  primary key (agencia_id, telefono_norm)
+);
+
+-- Ficha única de cliente: la misma persona que escribe por varios canales (WhatsApp, email, Telegram,
+-- Messenger, Instagram) queda en una sola ficha. Al unir, la ficha absorbida se borra, pero se guarda
+-- aquí entera (y qué filas se movieron y qué datos se rellenaron) para poder separarla si fue un error.
+create table if not exists uniones (
+  id uuid primary key,
+  agencia_id uuid not null references agencias(id) on delete cascade,
+  principal_id uuid not null references leads(id) on delete cascade,
+  absorbido_id uuid not null,
+  motivo text not null check (motivo in ('telefono', 'email', 'manual')),
+  quien text,
+  ficha jsonb not null, -- la fila completa del contacto absorbido
+  antes jsonb not null default '{}', -- columnas de la principal que cambiaron, con su valor anterior
+  despues jsonb not null default '{}', -- y el valor que se les puso
+  historial_principal jsonb, -- historial del asistente de la principal, si se sustituyó por el de la absorbida
+  canales jsonb not null default '[]', -- canales que solo tenía la absorbida
+  movidos jsonb not null default '{}', -- ids de mensajes, visitas, notas… que se pasaron a la principal
+  en timestamptz not null,
+  separada_en timestamptz
+);
+create index if not exists uniones_principal on uniones(agencia_id, principal_id);
+create index if not exists uniones_absorbido on uniones(agencia_id, absorbido_id);
+-- Parejas que alguien del equipo ha dicho que no son la misma persona (o que se separaron):
+-- no se vuelven a unir solas ni se proponen como posible duplicado. a < b.
+create table if not exists leads_distintos (
+  agencia_id uuid not null references agencias(id) on delete cascade,
+  a uuid not null references leads(id) on delete cascade,
+  b uuid not null references leads(id) on delete cascade,
+  en timestamptz not null default now(),
+  primary key (agencia_id, a, b)
+);

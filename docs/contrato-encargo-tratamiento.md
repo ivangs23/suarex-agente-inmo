@@ -22,6 +22,7 @@ El Encargado presta al Responsable el servicio de asistente automático de atenc
 
 - **Interesados:** personas que contactan con el Responsable por un inmueble (compradores, inquilinos y propietarios), y los empleados del Responsable que usan la Plataforma.
 - **Datos:** identificativos y de contacto (nombre, teléfono, email, identificador de mensajería), contenido de los mensajes, preferencias y datos económicos declarados por el interesado (presupuesto, financiación, plazos) y citas.
+- **WhatsApp compartido:** si el Responsable conecta el mismo número que usa en la app WhatsApp Business, el Encargado guarda solo el número y el nombre de los contactos de su agenda y cómo los ha clasificado (personal o cliente), para no contestar a los personales. Los mensajes de los contactos personales no se guardan.
 - No se tratan categorías especiales de datos. Si un interesado las comparte por iniciativa propia, el Encargado no las usa para ninguna finalidad.
 
 ## 3. Duración

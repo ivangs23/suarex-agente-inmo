@@ -63,9 +63,13 @@ export interface Agencia {
   emailToken: string;
   whatsappPhoneNumberId: string | null;
   tieneWhatsapp: boolean;
+  /** independiente: número solo del asistente · compartido: la agencia lo sigue usando en la app del móvil. */
+  whatsappModo: ModoWhatsApp;
   /** Usuario del bot de Telegram conectado (sin @), o null. */
   telegramBot: string | null;
   tieneTelegram: boolean;
+  /** Página de Facebook conectada (Messenger) y cuenta de Instagram vinculada, o null. */
+  metaPagina: { id: string; nombre: string | null; instagramId: string | null; instagramUsuario: string | null } | null;
   /** Buzón leído por IMAP: email, última revisión y último error. */
   buzon: { usuario: string; revisado: string | null; error: string | null } | null;
   plan: PlanId;
@@ -155,7 +159,9 @@ export interface Inmueble {
   fotos?: string[];
 }
 
-export type Canal = "whatsapp" | "email" | "telegram";
+export type Canal = "whatsapp" | "email" | "telegram" | "messenger" | "instagram";
+/** Canales de Meta que solo dejan contestar en las 24 h siguientes al último mensaje del contacto. */
+export const CANALES_VENTANA_24H: readonly Canal[] = ["whatsapp", "messenger", "instagram"];
 export type EstadoLead = "nuevo" | "conversando" | "cualificado" | "visita_agendada" | "humano" | "descartado";
 
 export interface MensajeVisible {
@@ -193,6 +199,10 @@ export interface Lead {
   telefono?: string | null;
   email?: string | null;
   telegramChatId?: string | null;
+  /** Id del contacto en la página de Facebook (PSID), si escribe por Messenger. */
+  messengerId?: string | null;
+  /** Id del contacto en la cuenta de Instagram de la agencia (IGSID). */
+  instagramId?: string | null;
   canal: Canal;
   origen: string;
   inmuebleRef?: string | null;
@@ -324,4 +334,15 @@ export interface PropuestaCruce {
   creadaEn: string;
   resueltaEn: string | null;
   resueltaPor: string | null;
+}
+
+export type ModoWhatsApp = "independiente" | "compartido";
+
+/** Número de la agenda del WhatsApp compartido y cómo lo ha clasificado la agencia. */
+export interface ContactoWhatsApp {
+  telefono: string;
+  nombre: string | null;
+  /** personal: el asistente no le contesta · pendiente: sin clasificar (tampoco) · cliente: normal. */
+  estado: "personal" | "pendiente" | "cliente";
+  origen: "agenda" | "manual" | "conversacion";
 }

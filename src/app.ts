@@ -34,6 +34,7 @@ import { imapReal, servidorPorDefecto, type ClienteBuzon } from "./buzon.js";
 import { descargarReal, franjasOcupadas, normalizarUrlCalendario, type DescargarIcs } from "./calendarioExterno.js";
 import type { Lead, Rol } from "./tipos.js";
 import { fichaCrm } from "./crm.js";
+import { posiblesDuplicados } from "./fichaUnica.js";
 import { queLeEncaja } from "./cruce.js";
 import type { Inmueble, PropuestaCruce } from "./tipos.js";
 
@@ -103,11 +104,37 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     else res.sendStatus(403);
   });
 
+  /** Messenger (object "page") e Instagram (object "instagram"): cada mensaje va a la agencia de esa página o cuenta. */
+  const webhookSocial = async (payload: any) => {
+    for (const m of canales.mensajesSociales(payload)) {
+      const ag = await agencias.porPaginaMeta(m.destinoId, m.canal);
+      if (!ag) {
+        console.warn(`[${m.canal}] ${m.destinoId} sin agencia asignada`);
+        continue;
+      }
+      if (!(await motor.primeraVez(`${m.canal}:${m.idMeta}`))) continue; // Meta lo ha reenviado
+      await motor.recibirSocial(ag.id, m);
+    }
+  };
+
+  // Webhook de la app de Meta para Messenger e Instagram (se puede usar también la URL de WhatsApp)
+  app.get("/webhooks/meta", (req, res) => {
+    const ok = entorno.whatsapp.verifyToken && req.query["hub.mode"] === "subscribe" && req.query["hub.verify_token"] === entorno.whatsapp.verifyToken;
+    if (ok) res.send(String(req.query["hub.challenge"] ?? ""));
+    else res.sendStatus(403);
+  });
+  app.post("/webhooks/meta", express.raw({ type: "application/json", limit: "1mb" }), (req, res) => {
+    if (!canales.firmaWhatsAppValida(req.body as Buffer, req.header("x-hub-signature-256"))) return res.sendStatus(401);
+    res.sendStatus(200);
+    webhookSocial(JSON.parse((req.body as Buffer).toString("utf8"))).catch((e) => console.error("[meta-social]", e));
+  });
+
   app.post("/webhooks/whatsapp", express.raw({ type: "application/json", limit: "1mb" }), (req, res) => {
     if (!canales.firmaWhatsAppValida(req.body as Buffer, req.header("x-hub-signature-256"))) return res.sendStatus(401);
     res.sendStatus(200); // Meta espera respuesta rápida; el trabajo sigue en segundo plano
     (async () => {
       const payload = JSON.parse((req.body as Buffer).toString("utf8"));
+      if (payload?.object === "page" || payload?.object === "instagram") return webhookSocial(payload);
       for (const m of canales.mensajesWhatsApp(payload)) {
         const ag = await agencias.porNumeroWhatsApp(m.phoneNumberId);
         if (!ag) {
@@ -116,6 +143,11 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
         }
         if (m.idMeta && !(await motor.primeraVez(`wa:${m.idMeta}`))) continue; // Meta lo ha reenviado
         await motor.recibirWhatsApp(ag.id, m);
+      }
+      // Agenda del móvil (número compartido con la app WhatsApp Business)
+      for (const c of canales.contactosAgendaWhatsApp(payload)) {
+        const ag = await agencias.porNumeroWhatsApp(c.phoneNumberId);
+        if (ag?.whatsappModo === "compartido") await motor.repo(ag.id).contactoDeAgenda(c);
       }
       for (const e of canales.estadosWhatsApp(payload)) {
         if (e.estado !== "failed") continue;
@@ -715,10 +747,15 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       nMensajes: l.mensajes.length,
       mensajesAgente: l.mensajes.filter((m) => m.de === "agente").length,
       contestado: l.mensajes.some((m) => m.de !== "lead"),
+      // Canales por los que ha escrito (una ficha puede juntar varios) y si se le puede escribir libremente por cada red de Meta
+      canales: [...new Set(l.mensajes.filter((m) => m.de === "lead").map((m) => m.canal))],
+      ventanas: Object.fromEntries((["whatsapp", "messenger", "instagram"] as const).map((c) => [c, !motor.fueraDeVentana(l, c)])),
       // Cambia cuando hay mensajes nuevos o alguno no se ha entregado: el panel vuelve a pedir la conversación
       version: `${l.mensajes.length}-${ult?.id ?? ""}-${l.mensajes.filter((m) => m.error).length}`,
     };
   };
+
+  const duplicadosDe = async (repo: ReturnType<typeof motor.repo>) => posiblesDuplicados(await repo.fichasParaCruce(), await repo.distintos());
 
   ag.get(
     "/estado",
@@ -727,11 +764,16 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       const agencia = await agencias.porId(idAg(req));
       if (!agencia) return res.sendStatus(404);
       const repo = motor.repo(agencia.id);
-      const [leads, visitas, avisos, inmuebles, comerciales, notas, pendientes, nUsuarios] = await Promise.all([
+      const [leads, visitas, avisos, inmuebles, comerciales, notas, pendientes, nUsuarios, duplicados, absorbidos] = await Promise.all([
         repo.leads(), repo.visitas(), repo.avisos(), repo.inmuebles(), repo.comerciales(), repo.cuentaNotas(),
         tiene(agencia, "oportunidades") ? repo.propuestas("pendiente") : Promise.resolve([]),
         cuantosUsuarios(agencia.id),
+        duplicadosDe(repo),
+        repo.absorbidos(),
       ]);
+      // Cuántos posibles duplicados tiene cada contacto (la tarjeta de la lista lo marca)
+      const nDuplicados: Record<string, number> = {};
+      for (const d of duplicados) for (const id of [d.a, d.b]) nDuplicados[id] = (nDuplicados[id] ?? 0) + 1;
       res.json({
         agencia: { id: agencia.id, slug: agencia.slug, nombre: agencia.nombre, asistente: agencia.config.asistente.nombre, zonaHoraria: agencia.config.horarioVisitas.zonaHoraria, modoDemo: agencia.modoDemo, preguntas: agencia.config.cualificacion ?? [], plantillas: plantillasParaEquipo(agencia.config), respuestasRapidas: agencia.config.respuestasRapidas ?? [], plan: resumenPlan(agencia, nUsuarios) },
         // La lista lleva solo el último mensaje de cada contacto: la conversación entera se pide al
@@ -740,7 +782,10 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
           ...resumenLead(l),
           // Pasadas 24 h desde su último WhatsApp, Meta solo deja escribirle con plantilla
           fueraDeVentana: l.canal === "whatsapp" && motor.fueraDeVentana(l),
+          // Messenger e Instagram no tienen plantillas: pasadas 24 h no se le puede contestar por ahí
+          ventanaCerrada: (l.canal === "messenger" || l.canal === "instagram") && motor.fueraDeVentana(l),
           notasEquipo: notas.get(l.id) ?? 0,
+          nDuplicados: nDuplicados[l.id] ?? 0,
           crm: fichaCrm(l, visitas, agencia.config.cualificacion ?? [], new Date(), agencia.config.horarioVisitas.zonaHoraria, !tiene(agencia, "ia_autonoma")),
         })),
         visitas,
@@ -749,7 +794,9 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
         comerciales,
         propuestas: await conBorrador(agencia.id, pendientes, leads, inmuebles),
         metricas: metricas(leads, visitas.length),
-        modo: { whatsappReal: agencia.tieneWhatsapp, telegramBot: agencia.telegramBot, emailReal: entorno.email.activo, modelo: entorno.modelo },
+        // Fichas que se han unido en otra: si el panel tenía abierta una, salta a la que queda
+        absorbidos,
+        modo: { whatsappReal: agencia.tieneWhatsapp, whatsappCompartido: agencia.tieneWhatsapp && agencia.whatsappModo === "compartido", telegramBot: agencia.telegramBot, paginaFacebook: agencia.metaPagina?.nombre ?? null, instagram: agencia.metaPagina?.instagramUsuario ?? null, emailReal: entorno.email.activo, modelo: entorno.modelo },
       });
     }),
   );
@@ -776,7 +823,9 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       const texto = String(req.body?.texto ?? "").trim();
       if (!texto) return res.status(400).json({ error: "Escribe un mensaje" });
       try {
-        await motor.responderComoComercial(idAg(req), String(req.params.leadId), texto, req.usuario!.nombre);
+        const canal = req.body?.canal;
+        if (canal !== undefined && !["whatsapp", "email", "telegram", "messenger", "instagram"].includes(canal)) return res.status(400).json({ error: "Canal no válido" });
+        await motor.responderComoComercial(idAg(req), String(req.params.leadId), texto, req.usuario!.nombre, canal);
       } catch (e) {
         return res.status(400).json({ error: (e as Error).message });
       }
@@ -905,9 +954,46 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     "/leads/:leadId",
     lectura,
     a(async (req, res) => {
-      const lead = await motor.repo(idAg(req)).lead(String(req.params.leadId));
+      const repo = motor.repo(idAg(req));
+      const id = String(req.params.leadId);
+      if (!/^[0-9a-f-]{36}$/i.test(id)) return res.sendStatus(404);
+      const lead = await repo.lead(id);
+      if (!lead) {
+        const unidoA = (await repo.absorbidos(3650))[id];
+        return unidoA ? res.status(404).json({ unidoA }) : res.sendStatus(404);
+      }
+      const [uniones, duplicados] = await Promise.all([repo.uniones(lead.id), duplicadosDe(repo)]);
+      const mios = duplicados.filter((d) => d.a === lead.id || d.b === lead.id);
+      const otros = await Promise.all(mios.map((d) => repo.lead(d.a === lead.id ? d.b : d.a)));
+      const r = resumenLead(lead);
+      res.json({
+        ...sinHistorial(lead),
+        fueraDeVentana: lead.canal === "whatsapp" && motor.fueraDeVentana(lead),
+        ventanaCerrada: (lead.canal === "messenger" || lead.canal === "instagram") && motor.fueraDeVentana(lead),
+        canales: r.canales,
+        ventanas: r.ventanas,
+        version: r.version,
+        uniones,
+        duplicados: mios.flatMap((d, i) => {
+          const o = otros[i];
+          if (!o) return [];
+          return [{ id: o.id, nombre: o.nombre ?? null, telefono: o.telefono ?? null, email: o.email ?? null, canal: o.canal, canales: motor.canalesDe(o), inmuebleRef: o.inmuebleRef ?? null, creadoEn: o.creadoEn, motivos: d.motivos, fuerte: d.fuerte }];
+        }),
+      });
+    }),
+  );
+  // «Es personal»: el número pasa a la lista de contactos personales y su conversación sale del CRM
+  ag.post(
+    "/leads/:leadId/personal",
+    admin,
+    a(async (req, res) => {
+      const repo = motor.repo(idAg(req));
+      const lead = await repo.lead(String(req.params.leadId));
       if (!lead) return res.sendStatus(404);
-      res.json({ ...sinHistorial(lead), fueraDeVentana: lead.canal === "whatsapp" && motor.fueraDeVentana(lead), version: resumenLead(lead).version });
+      if (!lead.telefono) return res.status(400).json({ error: "Este contacto no tiene teléfono" });
+      await repo.clasificarContactosWhatsApp([{ telefono: lead.telefono, nombre: lead.nombre }], "personal", "conversacion");
+      await repo.borrarLead(lead.id);
+      res.json({ ok: true });
     }),
   );
   ag.delete(
@@ -1020,6 +1106,50 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       res.json({ ok: true, para });
     }),
   );
+  // Ficha única: unir dos fichas del mismo cliente, decir que no son la misma persona o separar una unión
+  const esId = (x: unknown) => typeof x === "string" && /^[0-9a-f-]{36}$/i.test(x);
+  ag.post(
+    "/leads/:leadId/unir",
+    lectura,
+    a(async (req, res) => {
+      const id = String(req.params.leadId);
+      const con = req.body?.con;
+      if (!esId(id) || !esId(con) || id === con) return res.status(400).json({ error: "Elige otra ficha para unir" });
+      try {
+        const r = await motor.unir(idAg(req), id, con, "manual", req.usuario!.nombre);
+        if (!r) return res.sendStatus(404);
+        res.json(r);
+      } catch (e) {
+        res.status(400).json({ error: (e as Error).message });
+      }
+    }),
+  );
+  ag.post(
+    "/leads/:leadId/distintos",
+    lectura,
+    a(async (req, res) => {
+      const id = String(req.params.leadId);
+      const con = req.body?.con;
+      if (!esId(id) || !esId(con) || id === con) return res.status(400).json({ error: "Elige otra ficha" });
+      if (!(await motor.repo(idAg(req)).marcarDistintos(id, con))) return res.sendStatus(404);
+      res.json({ ok: true });
+    }),
+  );
+  ag.post(
+    "/uniones/:unionId/separar",
+    lectura,
+    a(async (req, res) => {
+      const id = String(req.params.unionId);
+      if (!esId(id)) return res.sendStatus(404);
+      try {
+        const r = await motor.separar(idAg(req), id, req.usuario!.nombre);
+        if (!r) return res.sendStatus(404);
+        res.json(r);
+      } catch (e) {
+        res.status(400).json({ error: (e as Error).message });
+      }
+    }),
+  );
   ag.post("/leads/:leadId/devolver", lectura, a(async (req, res) => res.json(await motor.devolverAlAgente(idAg(req), String(req.params.leadId)))));
   ag.post("/leads/:leadId/pasar-a-persona", lectura, a(async (req, res) => res.json(await motor.pasarAPersona(idAg(req), String(req.params.leadId)))));
 
@@ -1051,6 +1181,11 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
         cambios.cualificacion = nueva;
       }
       const actualizado = await repo.actualizarLead(lead.id, cambios);
+      // Si ahora tiene el teléfono o el email de otra ficha, es el mismo cliente: se unen
+      if (d.telefono || d.email) {
+        const queda = await motor.unirSiCoincide(idAg(req), lead.id);
+        return res.json({ ...(await repo.lead(queda)), ...(queda !== lead.id ? { unidoA: queda } : {}) });
+      }
       res.json(actualizado);
     }),
   );
@@ -1112,7 +1247,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       const { telefono, nombre, texto } = req.body ?? {};
       if (!telefono || !texto) return res.status(400).json({ error: "Faltan teléfono o texto" });
       const lead = await motor.recibirWhatsApp(idAg(req), { telefono, nombre, texto });
-      res.json({ leadId: lead.id });
+      res.json({ leadId: lead?.id ?? null, personal: !lead });
     }),
   );
   ag.post(
@@ -1123,6 +1258,18 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       const { chatId, nombre, texto } = req.body ?? {};
       if (!chatId || !texto) return res.status(400).json({ error: "Faltan chat o texto" });
       const lead = await motor.recibirTelegram(idAg(req), { chatId: String(chatId), nombre, texto });
+      res.json({ leadId: lead.id });
+    }),
+  );
+  ag.post(
+    "/sim/social",
+    lectura,
+    demo,
+    a(async (req, res) => {
+      const { canal, id, nombre, texto } = req.body ?? {};
+      if (canal !== "messenger" && canal !== "instagram") return res.status(400).json({ error: "Canal no válido" });
+      if (!texto) return res.status(400).json({ error: "Falta el texto" });
+      const lead = await motor.recibirSocial(idAg(req), { canal, remitenteId: String(id || `demo-${crypto.randomUUID()}`), nombre, texto });
       res.json({ leadId: lead.id });
     }),
   );
@@ -1178,9 +1325,13 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
           whatsappWebhook: `${entorno.urlBase}/webhooks/whatsapp`,
           whatsappPhoneNumberId: x.whatsappPhoneNumberId,
           whatsappConectado: x.tieneWhatsapp,
+          whatsappModo: x.whatsappModo,
+          whatsappContactosPendientes: x.whatsappModo === "compartido" ? await motor.repo(x.id).contarContactosPendientes() : 0,
           whatsappGestionPlantillas: Boolean((await agencias.credencialesWhatsApp(x.id))?.wabaId),
           telegramConectado: x.tieneTelegram,
           telegramBot: x.telegramBot,
+          metaPagina: x.metaPagina,
+          metaWebhook: `${entorno.urlBase}/webhooks/meta`,
           buzon: x.buzon,
         },
       });
@@ -1445,10 +1596,26 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       if (!codigo || !/^\d{5,30}$/.test(phoneNumberId) || !/^\d{5,30}$/.test(wabaId)) {
         return res.status(400).json({ error: "La ventana de Meta no devolvió el número y la cuenta. Vuelve a intentarlo y termina todos los pasos." });
       }
+      // compartido: la agencia sigue usando el número en la app WhatsApp Business (coexistencia)
+      const modo = req.body?.modo === "compartido" ? "compartido" : "independiente";
       const otra = await agencias.porNumeroWhatsApp(phoneNumberId);
       if (otra && otra.id !== idAg(req)) return res.status(409).json({ error: "Ese número ya está en otra agencia" });
       try {
         const token = await canales.canjearCodigoMeta(codigo);
+        if (modo === "compartido") {
+          // El número ya está registrado en la app del móvil: no se registra con PIN
+          const cred = { phoneNumberId, wabaId, token };
+          await canales.suscribirApp(cred);
+          const meta = await canales.comprobarWhatsApp(cred);
+          await agencias.guardarWhatsApp(idAg(req), cred, "compartido");
+          // La agenda solo se puede pedir una vez y en las 24 h siguientes: se pide ya
+          let agenda = true;
+          await canales.sincronizarContactosApp(cred).catch(async (e) => {
+            agenda = false;
+            await motor.fallo(idAg(req), "whatsapp-agenda", "No se ha podido traer la agenda del WhatsApp compartido", `${(e as Error).message}. Hay 24 h desde el alta para pedirla; si pasa el plazo, hay que desconectar y volver a conectar el número.`);
+          });
+          return res.json({ ok: true, ...meta, modo, agenda });
+        }
         const pin = String(crypto.randomInt(100000, 1000000));
         const cred = { phoneNumberId, wabaId, token, pin };
         await canales.suscribirApp(cred);
@@ -1456,12 +1623,53 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
         await canales.registrarNumero(cred, pin).catch((e) => console.warn("[whatsapp] register:", (e as Error).message));
         const meta = await canales.comprobarWhatsApp(cred);
         await agencias.guardarWhatsApp(idAg(req), cred);
-        res.json({ ok: true, ...meta });
+        res.json({ ok: true, ...meta, modo });
       } catch (e) {
         res.status(400).json({ error: (e as Error).message });
       }
     }),
   );
+  // Agenda del WhatsApp compartido: contactos personales (el asistente no les contesta) y los que
+  // llegan de la agenda del móvil sin clasificar
+  ag.get(
+    "/whatsapp/contactos",
+    admin,
+    a(async (req, res) => {
+      res.json({ contactos: await motor.repo(idAg(req)).contactosWhatsApp() });
+    }),
+  );
+  const telefonoValido = (t: unknown) => typeof t === "string" && /^\d{6,20}$/.test(normalizarTelefono(t));
+  ag.post(
+    "/whatsapp/contactos/clasificar",
+    admin,
+    a(async (req, res) => {
+      const lista = (v: unknown) => (Array.isArray(v) ? v.filter(telefonoValido).slice(0, 5000).map((telefono) => ({ telefono: String(telefono) })) : []);
+      const repo = motor.repo(idAg(req));
+      await repo.clasificarContactosWhatsApp(lista(req.body?.personales), "personal");
+      await repo.clasificarContactosWhatsApp(lista(req.body?.clientes), "cliente");
+      res.json({ ok: true, pendientes: await repo.contarContactosPendientes() });
+    }),
+  );
+  ag.post(
+    "/whatsapp/contactos",
+    admin,
+    a(async (req, res) => {
+      const { telefono, nombre } = req.body ?? {};
+      if (!telefonoValido(telefono)) return res.status(400).json({ error: "Escribe un teléfono válido, con prefijo si no es español" });
+      await motor.repo(idAg(req)).clasificarContactosWhatsApp([{ telefono, nombre: typeof nombre === "string" ? nombre.slice(0, 120) : null }], "personal");
+      res.json({ ok: true });
+    }),
+  );
+  ag.delete(
+    "/whatsapp/contactos/:telefono",
+    admin,
+    a(async (req, res) => {
+      const ok = await motor.repo(idAg(req)).quitarContactoWhatsApp(String(req.params.telefono));
+      if (!ok) return res.sendStatus(404);
+      res.json({ ok: true });
+    }),
+  );
+
   // Plantillas de mensaje en la cuenta de WhatsApp Business de la agencia
   const credPlantillas = async (req: Request, res: Response) => {
     const cred = await agencias.credencialesWhatsApp(idAg(req));
@@ -1583,6 +1791,64 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       const cred = await agencias.credencialesTelegram(idAg(req));
       if (cred) await canales.quitarWebhookTelegram(cred.token).catch((e) => console.warn("[telegram] deleteWebhook:", (e as Error).message));
       await agencias.guardarTelegram(idAg(req), null);
+      res.json({ ok: true });
+    }),
+  );
+  // Facebook Messenger e Instagram: la agencia entra con Facebook, elige su página y queda conectada
+  // (con la cuenta de Instagram profesional vinculada a esa página, si la tiene)
+  ag.get(
+    "/meta-social",
+    admin,
+    a(async (_req, res) => {
+      const { appId, appSecret, apiVersion, loginConfigId } = entorno.whatsapp;
+      res.json({ disponible: Boolean(appId && appSecret), appId, configId: loginConfigId || null, permisos: canales.PERMISOS_PAGINA, version: apiVersion });
+    }),
+  );
+  /** Con el token del inicio de sesión: las páginas que se pueden conectar. Si hay una sola, se conecta ya. */
+  ag.post(
+    "/meta-social",
+    admin,
+    a(async (req, res) => {
+      const tokenCorto = String(req.body?.token ?? "").trim();
+      const paginaId = String(req.body?.paginaId ?? "").trim();
+      if (!tokenCorto) return res.status(400).json({ error: "Falta el inicio de sesión de Facebook. Vuelve a pulsar «Conectar Facebook e Instagram»." });
+      if (paginaId && !/^\d{5,30}$/.test(paginaId)) return res.status(400).json({ error: "Página no válida" });
+      let paginas: canales.PaginaMeta[];
+      try {
+        paginas = await canales.paginasMeta(await canales.tokenLargoMeta(tokenCorto));
+      } catch (e) {
+        return res.status(400).json({ error: `Meta no ha dado acceso a las páginas: ${(e as Error).message}` });
+      }
+      if (!paginas.length) {
+        return res.status(400).json({ error: "No has dado acceso a ninguna página de Facebook. Vuelve a intentarlo y marca la página de la agencia (y su cuenta de Instagram)." });
+      }
+      const elegida = paginaId ? paginas.find((p) => p.id === paginaId) : paginas.length === 1 ? paginas[0] : undefined;
+      if (!elegida) {
+        if (paginaId) return res.status(400).json({ error: "No tienes acceso a esa página" });
+        return res.json({ elegir: paginas.map((p) => ({ id: p.id, nombre: p.nombre, instagram: p.instagramUsuario })) });
+      }
+      const otra = await agencias.conPaginaMeta(elegida.id, elegida.instagramId);
+      if (otra && otra.id !== idAg(req)) return res.status(409).json({ error: "Esa página o su cuenta de Instagram ya está conectada en otra agencia" });
+      const cred = { paginaId: elegida.id, token: elegida.token, instagramId: elegida.instagramId };
+      try {
+        await canales.suscribirPagina(cred);
+      } catch (e) {
+        return res.status(400).json({ error: `Meta no deja recibir los mensajes de la página: ${(e as Error).message}` });
+      }
+      const anterior = await agencias.credencialesPaginaMeta(idAg(req));
+      if (anterior && anterior.paginaId !== elegida.id) await canales.desuscribirPagina(anterior).catch((e) => console.warn("[meta-social] unsubscribe:", (e as Error).message));
+      await agencias.guardarPaginaMeta(idAg(req), { paginaId: elegida.id, nombre: elegida.nombre, token: elegida.token, instagramId: elegida.instagramId, instagramUsuario: elegida.instagramUsuario });
+      await motor.arreglado(idAg(req), "meta-social");
+      res.json({ ok: true, pagina: elegida.nombre, instagram: elegida.instagramUsuario });
+    }),
+  );
+  ag.delete(
+    "/meta-social",
+    admin,
+    a(async (req, res) => {
+      const cred = await agencias.credencialesPaginaMeta(idAg(req));
+      if (cred) await canales.desuscribirPagina(cred).catch((e) => console.warn("[meta-social] unsubscribe:", (e as Error).message));
+      await agencias.guardarPaginaMeta(idAg(req), null);
       res.json({ ok: true });
     }),
   );
@@ -2006,7 +2272,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     a(async (req, res) => {
       const ag = await agencias.porSlug(String(req.params.slug));
       if (!ag) return res.sendStatus(404);
-      res.type("html").send(paginaPrivacidad(ag, { canales: { whatsapp: ag.tieneWhatsapp, telegram: ag.tieneTelegram } }));
+      res.type("html").send(paginaPrivacidad(ag, { canales: { whatsapp: ag.tieneWhatsapp, telegram: ag.tieneTelegram, messenger: Boolean(ag.metaPagina), instagram: Boolean(ag.metaPagina?.instagramId) } }));
     }),
   );
 
