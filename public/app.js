@@ -16,6 +16,10 @@ const NOMBRE_DIA = { lunes: "Lunes", martes: "Martes", miercoles: "Miércoles", 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+// Plan de la agencia: lo que no incluye se ve, pero con candado (el servidor también lo bloquea)
+const tieneF = (f) => estado?.agencia?.plan?.funciones?.[f]?.incluida ?? true;
+const enPlan = (f) => estado?.agencia?.plan?.funciones?.[f]?.planNecesarioNombre ?? "otro plan";
+const candado = (f) => `<span class="candado" title="Tu plan no lo incluye">🔒 Disponible en ${esc(enPlan(f))}</span>`;
 const formato = (s) => esc(s).replace(/\*([^*\n]+)\*/g, "<b>$1</b>");
 const fmtHora = (iso) => new Date(iso).toLocaleString("es-ES", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const fmtEuros = (n) => (n == null ? "" : Number(n).toLocaleString("es-ES") + " €");
@@ -430,10 +434,14 @@ function pintarChat(lead) {
     return;
   }
   const demo = estado.agencia.modoDemo;
-  const humano = lead.estado === "humano";
+  // Sin respuesta automática en el plan, siempre contesta una persona (con la respuesta sugerida)
+  const manual = !tieneF("ia_autonoma");
+  const humano = lead.estado === "humano" || manual;
   $("#chat-nombre").textContent = lead.nombre ?? lead.telefono ?? lead.email ?? "Contacto de Telegram";
   $("#chat-sub").textContent = [lead.telefono, lead.email, "desde " + lead.origen].filter(Boolean).join(" · ");
-  $("#chat-acciones").innerHTML = humano
+  $("#chat-acciones").innerHTML = manual
+    ? ""
+    : humano
     ? `<button id="devolver">Devolver al asistente</button>`
     : lead.estado !== "descartado" ? `<button id="tomar" title="El asistente deja de contestar y respondes tú">Tomar la conversación</button>` : "";
 
@@ -453,7 +461,7 @@ function pintarChat(lead) {
     return `<div class="${clases}">${pl}${cab}${fotos}${formato(m.texto)}${fallo}<span class="hora">${new Date(m.en).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}</span></div>`;
   });
   const ult = lead.cargando ? null : lead.mensajes.at(-1);
-  if (ult?.de === "lead" && !["humano", "descartado"].includes(lead.estado)) msgs.push(`<div class="escribiendo">${esc(estado.agencia.asistente)} está escribiendo…</div>`);
+  if (ult?.de === "lead" && !manual && !["humano", "descartado"].includes(lead.estado)) msgs.push(`<div class="escribiendo">${esc(estado.agencia.asistente)} está escribiendo…</div>`);
   $("#mensajes").innerHTML = msgs.join("");
   const sc = $("#mensajes").parentElement;
   sc.scrollTop = sc.scrollHeight;
@@ -472,6 +480,24 @@ function pintarChat(lead) {
   $("#canal").querySelector('[value="whatsapp"]').disabled = !lead.telefono;
   $("#canal").querySelector('[value="email"]').disabled = !lead.email;
   $("#canal").querySelector('[value="telegram"]').disabled = !lead.telegramChatId;
+  pintarBorrador(lead, humano && !soloPlantilla);
+}
+
+// Respuesta sugerida que dejó el asistente (plan sin respuesta automática): se carga en la caja
+// para revisarla y enviarla. Solo una vez por borrador, para no pisar lo que se esté escribiendo.
+const borradorCargado = new Map();
+function pintarBorrador(lead, puedeEscribir) {
+  const hay = Boolean(lead.borrador) && puedeEscribir;
+  $("#aviso-borrador").hidden = !hay;
+  if (!hay) return;
+  const clave = `${lead.id}|${lead.borradorEn}`;
+  if (borradorCargado.get(lead.id) === clave) return;
+  borradorCargado.set(lead.id, clave);
+  const t = $("#texto");
+  if (!t.value.trim()) {
+    t.value = lead.borrador;
+    ajustarTexto();
+  }
 }
 
 function pintarFicha(lead) {
@@ -744,7 +770,7 @@ const enviar = seguro(async () => {
   const lead = estado.leads.find((l) => l.id === actual);
   if (!texto || !lead) return;
   $("#texto").value = "";
-  if (lead.estado === "humano") return A(`/leads/${lead.id}/responder`, "POST", { texto });
+  if (lead.estado === "humano" || !tieneF("ia_autonoma")) return A(`/leads/${lead.id}/responder`, "POST", { texto });
   if ($("#canal").value === "whatsapp") await A("/sim/whatsapp", "POST", { telefono: lead.telefono, nombre: lead.nombre, texto });
   else if ($("#canal").value === "telegram") await A("/sim/telegram", "POST", { chatId: lead.telegramChatId, nombre: lead.nombre, texto });
   else await A("/sim/email", "POST", { de: lead.email, nombre: lead.nombre, asunto: "Re: " + (lead.asuntoEmail ?? "Consulta"), texto });
@@ -918,7 +944,7 @@ function pintarInmuebles() {
     <td class="precio">${esc(i.ref)}</td><td>${esc(i.titulo)}${i.url ? ` <a href="${esc(i.url)}" target="_blank" rel="noopener" title="Ver el anuncio">↗</a>` : ""}</td><td>${esc(i.operacion)}</td>
     <td class="precio">${fmtEuros(i.precio)}${i.operacion === "alquiler" ? "/mes" : ""}</td><td>${esc(i.barrio)}</td>
     <td><span class="chip">${esc(i.estado)}</span></td><td>${esc(nombreComercial(i.comercial))}</td>
-    <td class="acciones-inm">${i.estado === "disponible" ? `<button data-cruzar="${esc(i.ref)}" title="Busca entre tus contactos a quién le puede interesar">¿A quién le encaja?</button> ` : ""}${esAdmin() ? `<button data-editar="${esc(i.ref)}">Editar</button> <button data-borrar="${esc(i.ref)}">Borrar</button>` : ""}</td>
+    <td class="acciones-inm">${i.estado === "disponible" ? (tieneF("oportunidades") ? `<button data-cruzar="${esc(i.ref)}" title="Busca entre tus contactos a quién le puede interesar">¿A quién le encaja?</button> ` : `<button disabled title="Disponible en ${esc(enPlan("oportunidades"))}">🔒 ¿A quién le encaja?</button> `) : ""}${esAdmin() ? `<button data-editar="${esc(i.ref)}">Editar</button> <button data-borrar="${esc(i.ref)}">Borrar</button>` : ""}</td>
   </tr>`).join("") : `<tr><td colspan="9" class="vacio">Todavía no hay inmuebles. Sin cartera, el asistente solo puede tomar datos y pasar el contacto a un comercial.</td></tr>`;
 }
 
@@ -1158,6 +1184,8 @@ async function pintarEquipo() {
     : `<tr><td colspan="7" class="vacio">Añade al menos un comercial: las visitas se agendan en su agenda.</td></tr>`;
   $("#sel-comercial-usuario").innerHTML = `<option value="">(ninguno)</option>` + estado.comerciales.map((c) => `<option value="${c.id}">${esc(c.nombre)}</option>`).join("");
   const lista = await A("/usuarios").catch(() => []);
+  const pl = estado.agencia.plan;
+  $("#usuarios-plan").innerHTML = pl ? `${lista.length} de ${pl.maxUsuarios} usuarios en tu plan ${esc(pl.nombre)}${lista.length >= pl.maxUsuarios ? " · has llegado al límite" : ""}` : "";
   $("#tabla-usuarios").innerHTML = lista.map((u) => `<tr><td>${esc(u.nombre)}</td><td>${esc(u.email)}</td><td>${u.rol === "admin" ? "Administrador" : "Comercial"}</td>
     <td><div class="botones-celda">${u.id === yo.usuario.id ? "(tú)" : `<button data-enlace-usuario="${u.id}" title="Le llega un email para poner una contraseña nueva">Enviar enlace de contraseña</button><button data-borrar-usuario="${u.id}">Quitar acceso</button>`}</div></td></tr>`).join("");
   await pintarInforme();
@@ -1396,12 +1424,27 @@ function pintarPlan(p) {
 }
 $("#plan-escribir").addEventListener("click", () => abrirAyuda());
 
+// Un campo de una función que el plan no incluye: se ve, pero bloqueado y con candado
+function bloquearCampo(input, f) {
+  if (!input) return;
+  const no = Boolean(plan?.funciones?.[f]) && !plan.funciones[f].incluida;
+  input.disabled = no;
+  const campo = input.closest(".campo");
+  campo?.querySelector(".candado")?.remove();
+  if (no) campo?.querySelector("label")?.insertAdjacentHTML("beforeend", ` <span class="candado">🔒 Disponible en ${esc(plan.funciones[f].planNecesarioNombre)}</span>`);
+}
+let plan = null;
+
 const cargarConfig = seguro(async () => {
-  const { nombre, config: c, plan } = await A("/config");
+  const r = await A("/config");
+  const { nombre, config: c } = r;
+  plan = r.plan;
   pintarPlan(plan);
   const f = $("#form-config").elements;
   f.nombre.value = nombre;
   for (const k of ["ciudad", "telefono", "web", "politicaPrivacidadUrl", "crmWebhookUrl"]) f[k].value = c[k] ?? "";
+  bloquearCampo(f.crmWebhookUrl, "webhook");
+  bloquearCampo(f["seguimientos.minutosTrasSilencio"], "seguimiento_auto");
   for (const k of ["titular", "nif", "direccion", "email"]) f[`legal.${k}`].value = c.legal?.[k] ?? "";
   f.conservacionMeses.value = c.conservacionMeses ?? 12;
   f["resumen.activo"].checked = c.resumen?.activo ?? true;
@@ -2070,6 +2113,10 @@ async function cargarEncajan(lead, forzar = false) {
   const clave = JSON.stringify([lead.id, lead.inmuebleRef, lead.cualificacion, lead.busquedas, estado.inmuebles.map((i) => [i.ref, i.precio, i.estado, i.fotos?.[0]]), (estado.propuestas ?? []).length]);
   if (!forzar && encajanCargado.clave === clave) return;
   encajanCargado.clave = clave;
+  if (!tieneF("oportunidades")) {
+    $("#encajan-lead").innerHTML = `<div class="vacio">Cruzar la cartera con lo que busca cada contacto es del plan ${esc(enPlan("oportunidades"))}. ${candado("oportunidades")}</div>`;
+    return;
+  }
   if ($("#encajan-lead").contains(document.activeElement) && document.activeElement.tagName === "TEXTAREA") return;
   let lista;
   try {

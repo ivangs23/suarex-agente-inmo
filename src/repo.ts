@@ -33,6 +33,8 @@ const COLUMNAS_LEAD: Record<string, string> = {
   primeraRespuestaEn: "primera_respuesta_en",
   ultimoMensajeLeadEn: "ultimo_mensaje_lead_en",
   ultimoMensajeAgenteEn: "ultimo_mensaje_agente_en",
+  borrador: "borrador",
+  borradorEn: "borrador_en",
 };
 
 function filaALead(f: any, mensajes: MensajeVisible[] = []): Lead {
@@ -58,6 +60,7 @@ function filaALead(f: any, mensajes: MensajeVisible[] = []): Lead {
     primeraRespuestaEn: f.primera_respuesta_en,
     ultimoMensajeLeadEn: f.ultimo_mensaje_lead_en,
     ultimoMensajeAgenteEn: f.ultimo_mensaje_agente_en,
+    ...(f.borrador ? { borrador: f.borrador, borradorEn: f.borrador_en } : {}),
     mensajes,
   };
 }

@@ -210,6 +210,9 @@ export interface Lead {
   asuntoEmail?: string | null;
   /** Contacto del chat de prueba del asistente: no sale en listas y no se le envía nada. */
   prueba?: boolean;
+  /** Plan Esencial: respuesta sugerida por el asistente, pendiente de que una persona la revise y la envíe. */
+  borrador?: string | null;
+  borradorEn?: string | null;
   mensajes: MensajeVisible[];
 }
 

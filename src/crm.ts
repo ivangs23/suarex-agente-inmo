@@ -61,6 +61,8 @@ export function fichaCrm(
   preguntas: { id: string; pregunta: string }[],
   ahora = new Date(),
   zona = "Europe/Madrid",
+  /** Plan sin respuesta automática: siempre contesta una persona. */
+  manual = false,
 ): FichaCrm {
   const t = ahora.getTime();
   const propias = visitas.filter((v) => v.leadId === lead.id && v.estado !== "cancelada");
@@ -119,6 +121,10 @@ export function fichaCrm(
   else if (hecha) siguientePaso = "Ya visitó el piso: llámale para cerrar.";
   else if (noVino) siguientePaso = "No vino a la visita: llámale para buscar otro día.";
   else if (lead.estado === "cualificado") siguientePaso = "Está cualificado: proponle una visita.";
+  else if (manual)
+    siguientePaso = lead.borrador
+      ? "Revisa la respuesta sugerida y envíala."
+      : ult?.de === "lead" ? "Contestarle tú." : "Escríbele cuando toque el siguiente paso.";
   else if (!esperandoDesde && lead.seguimientosEnviados > 0)
     siguientePaso = `No contesta. El asistente le ha escrito ${lead.seguimientosEnviados} ${lead.seguimientosEnviados === 1 ? "vez" : "veces"} más.`;
   else if (lead.estado === "conversando") siguientePaso = "El asistente le está haciendo las preguntas.";

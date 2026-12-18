@@ -95,6 +95,7 @@
         <button type="button" class="pequeno" id="btn-sugerir" title="El asistente redacta una respuesta; la revisas antes de enviarla">✨ Sugerir respuesta</button>
         <select id="sel-rapida" class="pequeno" aria-label="Respuestas rápidas"></select>
       </div>
+      <div id="aviso-borrador" class="aviso-borrador" hidden>✍ Respuesta sugerida por el asistente. Revísala, cámbiala si hace falta y pulsa Enviar: no se envía nada sin que lo pulses.</div>
       <div id="composer" hidden>
         <select id="canal"><option value="whatsapp">WhatsApp</option><option value="telegram">Telegram</option><option value="email">Email</option></select>
         <textarea id="texto"></textarea>
@@ -281,7 +282,7 @@
         <p class="ayuda">El captador es quien consiguió el piso y el vendedor quien lo cerró con el cliente. Pueden ser personas distintas.</p>
       </div>
       <div class="tarjeta">
-        <h3>Usuarios del panel</h3>
+        <div class="fila-botones" style="justify-content:space-between;margin:0 0 4px"><h3>Usuarios del panel</h3><small class="modo" id="usuarios-plan"></small></div>
         <div class="tabla-scroll"><table><thead><tr><th>Nombre</th><th>Email</th><th>Rol</th><th></th></tr></thead><tbody id="tabla-usuarios"></tbody></table></div>
         <form id="form-usuario" class="rejilla" style="margin-top:12px">
           <div class="campo"><label>Nombre</label><input name="nombre" required /></div>

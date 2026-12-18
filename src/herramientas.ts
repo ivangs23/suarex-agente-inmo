@@ -1,4 +1,5 @@
 import { fechaLocal, sumarMeses } from "./tiempo.js";
+import { tiene } from "./planes.js";
 import { z } from "zod";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { Agencia, Comercial, Inmueble, Lead } from "./tipos.js";
@@ -373,8 +374,18 @@ async function simularEnPrueba(ctx: Contexto, lead: Lead, n: NombreHerramienta, 
 }
 
 /** Ejecuta una herramienta y devuelve el texto (JSON) para el tool_result. Lanza Error si falla. */
+/** Herramientas de agenda: solo en los planes que incluyen que el asistente agende. */
+const DE_AGENDA = new Set(["ver_huecos_visita", "agendar_visita", "cambiar_visita", "cancelar_visita", "ver_huecos_valoracion", "agendar_valoracion"]);
+
+/** Las herramientas que el modelo puede usar con el plan de la agencia. */
+export function definicionesPara(agencia: Pick<Agencia, "plan">): Tool[] {
+  if (tiene(agencia, "agenda_ia")) return definiciones;
+  return definiciones.filter((d) => !DE_AGENDA.has(d.name));
+}
+
 export async function ejecutar(ctx: Contexto, lead: Lead, nombre: string, entrada: unknown): Promise<string> {
   if (!(nombre in esquemas)) throw new Error(`Herramienta desconocida: ${nombre}`);
+  if (DE_AGENDA.has(nombre) && !tiene(ctx.agencia, "agenda_ia")) throw new Error("Tu plan no incluye agendar visitas. Ofrece que un comercial le llame para cerrar la hora.");
   const n = nombre as NombreHerramienta;
   const parsed = esquemas[n].safeParse(entrada);
   if (!parsed.success) throw new Error(`Entrada no válida: ${parsed.error.message}`);
@@ -439,7 +450,8 @@ export async function ejecutar(ctx: Contexto, lead: Lead, nombre: string, entrad
           if (!lead.comercialId) cambios.comercialId = (await comercialDe(ctx, lead, i).catch(() => null))?.id ?? undefined;
         }
       }
-      if (temperatura) cambios.temperatura = temperatura;
+      // La temperatura automática es del plan con cualificación
+      if (temperatura && tiene(ctx.agencia, "cualificacion")) cambios.temperatura = temperatura;
       if (notas) cambios.notas = notas;
       const tieneCual = ["operacion", "presupuesto", "plazo"].every((k) => (cambios.cualificacion ?? {})[k]);
       if (lead.estado === "nuevo" || lead.estado === "conversando") cambios.estado = tieneCual ? "cualificado" : "conversando";
@@ -571,7 +583,7 @@ export async function ejecutar(ctx: Contexto, lead: Lead, nombre: string, entrad
       const aviso = await ctx.repo.crearAviso({
         comercialId: c.id,
         leadId: lead.id,
-        tipo: "captacion",
+        tipo: tiene(ctx.agencia, "captacion") ? "captacion" : "humano",
         urgencia: "alta",
         texto: `Valoración agendada: ${lead.nombre} (${lead.telefono}) ${resumen} · ${legible(new Date(hueco.inicio), zona)}`,
       });
@@ -676,7 +688,8 @@ export async function ejecutar(ctx: Contexto, lead: Lead, nombre: string, entrad
       const aviso = await ctx.repo.crearAviso({
         comercialId: lead.comercialId,
         leadId: lead.id,
-        tipo: e.es_propietario ? "captacion" : "humano",
+        // Sin «captacion» en el plan, el propietario pasa igual a una persona, con un aviso normal
+        tipo: e.es_propietario && tiene(ctx.agencia, "captacion") ? "captacion" : "humano",
         urgencia: "alta",
         texto: `${e.motivo}. ${e.resumen}`,
       });

@@ -4,13 +4,13 @@ import { entorno } from "./config.js";
 import type { Db } from "./db/index.js";
 import { Agencias } from "./agencias.js";
 import { Usuarios, requiereSesion, puedeEnAgencia, ponerCookieSesion, leerCookie, COOKIE, leerFoto } from "./auth.js";
-import { Motor, plantillasParaEquipo } from "./motor.js";
+import { ErrorDePlan, Motor, plantillasParaEquipo } from "./motor.js";
 import { llamadaReal, type LlamadaModelo } from "./agente.js";
 import { bus } from "./repo.js";
 import * as canales from "./canales.js";
 import { emailDePortalDeEjemplo, esEmailDePortal, leerEmailPortal } from "./portal.js";
 import { esquemaBusquedas, esquemaComercial, esquemaConfig, esquemaEdicionLead, esquemaInmueble, esquemaNuevoLead, esquemaPlanAgencia } from "./validacion.js";
-import { resumenPlan } from "./planes.js";
+import { PLANES, planDe, planMinimo, resumenPlan, tiene, type Funcion } from "./planes.js";
 import crypto, { randomUUID } from "node:crypto";
 import { normalizarEmailEntrante } from "./emailEntrante.js";
 import { calendarioIcs } from "./ical.js";
@@ -487,6 +487,23 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     return res;
   }
   const idAg = (req: Request) => String(req.params.agenciaId);
+
+  /** 403 con el plan necesario: el panel lo usa para mostrar el candado. */
+  const sinPlan = (res: Response, f: Funcion) => {
+    const p = PLANES[planMinimo(f)];
+    return res.status(403).json({ error: `Tu plan no incluye esta función. Está disponible en el plan ${p.nombre}.`, planNecesario: p.id });
+  };
+  /** Bloquea el endpoint si el plan de la agencia no incluye la función (no basta con esconder el botón). */
+  const requierePlan = (f: Funcion) => async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const x = await agencias.porId(idAg(req));
+      if (!x) return res.sendStatus(404);
+      return tiene(x, f) ? next() : sinPlan(res, f);
+    } catch (e) {
+      next(e);
+    }
+  };
+  const cuantosUsuarios = async (agenciaId: string) => (await usuarios.deAgencia(agenciaId)).length;
   const demo = (req: Request, res: Response, next: NextFunction) =>
     agencias
       .porId(idAg(req))
@@ -514,11 +531,13 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       const agencia = await agencias.porId(idAg(req));
       if (!agencia) return res.sendStatus(404);
       const repo = motor.repo(agencia.id);
-      const [leads, visitas, avisos, inmuebles, comerciales, notas, pendientes] = await Promise.all([
-        repo.leads(), repo.visitas(), repo.avisos(), repo.inmuebles(), repo.comerciales(), repo.cuentaNotas(), repo.propuestas("pendiente"),
+      const [leads, visitas, avisos, inmuebles, comerciales, notas, pendientes, nUsuarios] = await Promise.all([
+        repo.leads(), repo.visitas(), repo.avisos(), repo.inmuebles(), repo.comerciales(), repo.cuentaNotas(),
+        tiene(agencia, "oportunidades") ? repo.propuestas("pendiente") : Promise.resolve([]),
+        cuantosUsuarios(agencia.id),
       ]);
       res.json({
-        agencia: { id: agencia.id, slug: agencia.slug, nombre: agencia.nombre, asistente: agencia.config.asistente.nombre, zonaHoraria: agencia.config.horarioVisitas.zonaHoraria, modoDemo: agencia.modoDemo, preguntas: agencia.config.cualificacion ?? [], plantillas: plantillasParaEquipo(agencia.config), respuestasRapidas: agencia.config.respuestasRapidas ?? [] },
+        agencia: { id: agencia.id, slug: agencia.slug, nombre: agencia.nombre, asistente: agencia.config.asistente.nombre, zonaHoraria: agencia.config.horarioVisitas.zonaHoraria, modoDemo: agencia.modoDemo, preguntas: agencia.config.cualificacion ?? [], plantillas: plantillasParaEquipo(agencia.config), respuestasRapidas: agencia.config.respuestasRapidas ?? [], plan: resumenPlan(agencia, nUsuarios) },
         // La lista lleva solo el último mensaje de cada contacto: la conversación entera se pide al
         // abrirla (GET /leads/:id). Así el panel no se hace lento con cientos de contactos.
         leads: leads.map((l) => ({
@@ -526,7 +545,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
           // Pasadas 24 h desde su último WhatsApp, Meta solo deja escribirle con plantilla
           fueraDeVentana: l.canal === "whatsapp" && motor.fueraDeVentana(l),
           notasEquipo: notas.get(l.id) ?? 0,
-          crm: fichaCrm(l, visitas, agencia.config.cualificacion ?? [], new Date(), agencia.config.horarioVisitas.zonaHoraria),
+          crm: fichaCrm(l, visitas, agencia.config.cualificacion ?? [], new Date(), agencia.config.horarioVisitas.zonaHoraria, !tiene(agencia, "ia_autonoma")),
         })),
         visitas,
         avisos,
@@ -727,7 +746,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       const reales = mensajes.filter((m) => m.de !== "sistema");
       res.json({
         ...ficha,
-        crm: fichaCrm(lead, visitas, agencia.config.cualificacion ?? [], reloj(), agencia.config.horarioVisitas.zonaHoraria),
+        crm: fichaCrm(lead, visitas, agencia.config.cualificacion ?? [], reloj(), agencia.config.horarioVisitas.zonaHoraria, !tiene(agencia, "ia_autonoma")),
         conversacion: {
           ...porQuien,
           canales: [...new Set(reales.map((m) => m.canal))],
@@ -1046,6 +1065,10 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       const r = esquemaConfig.safeParse(req.body?.config);
       if (!r.success) return res.status(400).json({ error: r.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
       const nombre = String(req.body?.nombre ?? "").trim() || undefined;
+      const actual = await agencias.porId(idAg(req));
+      if (!actual) return res.sendStatus(404);
+      // Sin webhook en el plan, la URL guardada no se toca (se conserva por si vuelve a subir de plan)
+      if (!tiene(actual, "webhook")) (r.data as any).crmWebhookUrl = actual.config.crmWebhookUrl ?? "";
       await agencias.actualizar(idAg(req), { nombre, config: r.data as any });
       res.json({ ok: true });
     }),
@@ -1475,6 +1498,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
   ag.post(
     "/inmuebles/:ref/cruzar",
     lectura,
+    requierePlan("oportunidades"),
     a(async (req, res) => {
       const repo = motor.repo(idAg(req));
       const [inmuebles, leads] = await Promise.all([repo.inmuebles(), repo.leads(500)]);
@@ -1490,6 +1514,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
   ag.get(
     "/leads/:leadId/encajan",
     lectura,
+    requierePlan("oportunidades"),
     a(async (req, res) => {
       const repo = motor.repo(idAg(req));
       const lead = await repo.lead(String(req.params.leadId));
@@ -1514,6 +1539,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
   ag.post(
     "/propuestas",
     lectura,
+    requierePlan("oportunidades"),
     a(async (req, res) => {
       const repo = motor.repo(idAg(req));
       const leadId = String(req.body?.leadId ?? "");
@@ -1538,6 +1564,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
         await motor.enviarPropuesta(idAg(req), String(req.params.id), String(req.body?.texto ?? ""), req.usuario!.nombre);
         res.json({ ok: true });
       } catch (e) {
+        if (e instanceof ErrorDePlan) return sinPlan(res, e.funcion);
         res.status(400).json({ error: (e as Error).message });
       }
     }),
@@ -1653,6 +1680,16 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     a(async (req, res) => {
       const { email, nombre, contrasena = "", rol = "comercial", comercialId = null } = req.body ?? {};
       if (!["admin", "comercial"].includes(rol)) return res.status(400).json({ error: "Rol no válido" });
+      // Límite de usuarios del plan. Al bajar de plan no se quita a nadie: solo no se crean más.
+      const x = (await agencias.porId(idAg(req)))!;
+      const p = planDe(x);
+      if ((await cuantosUsuarios(x.id)) >= p.maxUsuarios) {
+        const siguiente = Object.values(PLANES).find((q) => q.maxUsuarios > p.maxUsuarios);
+        return res.status(409).json({
+          error: `Tu plan ${p.nombre} incluye hasta ${p.maxUsuarios} usuarios.${siguiente ? ` Para añadir más, pasa a ${siguiente.nombre}.` : " Si necesitas más, escríbenos."}`,
+          ...(siguiente ? { planNecesario: siguiente.id } : {}),
+        });
+      }
       if (comercialId && !(await motor.repo(idAg(req)).comerciales()).some((c) => c.id === comercialId)) return res.status(400).json({ error: "El comercial no es de esta agencia" });
       // Sin contraseña: se le invita por email para que la ponga él (nadie más la conoce)
       const invitar = !String(contrasena);
