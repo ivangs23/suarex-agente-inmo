@@ -13,6 +13,7 @@ if (process.env.NODE_ENV === "production") {
     process.exit(1);
   }
   if (!entorno.whatsapp.appSecret) console.warn("Aviso: sin WHATSAPP_APP_SECRET se rechazan todos los webhooks de WhatsApp.");
+  if (entorno.email.dominioEntrante && !entorno.email.mailgunClave) console.warn("Aviso: sin MAILGUN_SIGNING_KEY no se comprueba que el email entrante venga de Mailgun.");
 }
 
 const db = await conectar(entorno.baseDatos);

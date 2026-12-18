@@ -40,5 +40,7 @@ export const entorno = {
     from: process.env.EMAIL_FROM ?? "",
     // Si se define, cada agencia recibe en <token>@este-dominio y se usa como Reply-To
     dominioEntrante: process.env.EMAIL_DOMINIO_ENTRANTE ?? "",
+    // «HTTP webhook signing key» de Mailgun: con ella solo se aceptan emails entrantes firmados por Mailgun
+    mailgunClave: process.env.MAILGUN_SIGNING_KEY ?? "",
   },
 };

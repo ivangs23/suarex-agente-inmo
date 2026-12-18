@@ -17,7 +17,7 @@ import { emailDePortalDeEjemplo, esEmailDePortal, leerEmailPortal } from "./port
 import { esquemaBusquedas, esquemaComercial, esquemaConfig, esquemaEdicionLead, esquemaInmueble, esquemaNuevoLead, esquemaPlanAgencia } from "./validacion.js";
 import { PLANES, planDe, planMinimo, resumenPlan, tiene, type Funcion } from "./planes.js";
 import crypto, { randomUUID } from "node:crypto";
-import { normalizarEmailEntrante } from "./emailEntrante.js";
+import { normalizarEmailEntrante, firmaMailgun } from "./emailEntrante.js";
 import { calendarioIcs } from "./ical.js";
 import { tokenAleatorio } from "./cifrado.js";
 import { paginaPrivacidad } from "./legal.js";
@@ -63,6 +63,10 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       "X-Frame-Options": "DENY",
       "Cross-Origin-Opener-Policy": "same-origin-allow-popups", // el alta de WhatsApp abre una ventana de Meta
       "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+      // Solo scripts propios (y el SDK de Meta para conectar WhatsApp). Si alguna vez se colara HTML
+      // de un cliente en la página, el navegador no ejecutaría nada. El panel de SuarEx y las fotos
+      // ponen su propia política, aún más estricta.
+      "Content-Security-Policy": CSP_PANEL,
       ...(https ? { "Strict-Transport-Security": "max-age=31536000; includeSubDomains" } : {}),
     });
     // Nada de lo que devuelve la API se guarda en la caché del navegador ni de un proxy
@@ -148,6 +152,15 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     a(async (req, res) => {
       const ag = await agencias.porEmailToken(String(req.params.token));
       if (!ag) return res.sendStatus(404);
+      // Con MAILGUN_SIGNING_KEY solo se aceptan avisos firmados por Mailgun, recientes y no repetidos
+      if (entorno.email.mailgunClave) {
+        const f = firmaMailgun(req.body, entorno.email.mailgunClave, reloj().getTime());
+        if (!f.ok) {
+          console.warn(`[email] rechazado (${f.motivo}) en la agencia ${ag.id}`);
+          return res.sendStatus(401);
+        }
+        if (!(await motor.primeraVez(`mg:${f.token}`))) return res.status(202).json({ ignorado: "repetido" });
+      }
       const e = normalizarEmailEntrante(req.body);
       if (!e) return res.status(400).json({ error: "No se reconoce el remitente del email" });
       if (!esEmailDePortal(e.asunto, e.completo)) {
@@ -2046,6 +2059,27 @@ export function metricas(leads: Lead[], visitas: number) {
     calientes: leads.filter((l) => l.temperatura === "caliente").length,
   };
 }
+
+/**
+ * Política de contenido de las páginas: scripts solo propios y el SDK de Meta (botón «Conectar con
+ * Meta» de WhatsApp, que abre sus ventanas e iframes en facebook.com). Estilos en línea sí, porque
+ * el panel los usa en atributos style; no permiten ejecutar código.
+ */
+export const CSP_PANEL = [
+  "default-src 'self'",
+  "script-src 'self' https://connect.facebook.net",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https://*.facebook.com https://*.fbcdn.net",
+  "font-src 'self'",
+  "connect-src 'self' https://*.facebook.com https://*.facebook.net",
+  "frame-src https://*.facebook.com",
+  "worker-src 'self'",
+  "manifest-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
 
 /** Categoría que se propone al publicar en Meta una plantilla de la app. */
 function categoriaPorDefecto(nombre: string): "UTILITY" | "MARKETING" {

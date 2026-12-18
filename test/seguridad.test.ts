@@ -176,3 +176,45 @@ test("seguridad: el buzón solo acepta puertos de IMAP", async (t0) => {
   const r = await t.pedir("PUT", `${t.A}/buzon`, { usuario: "a@b.es", contrasena: "x", servidor: "imap.b.es", puerto: 22 });
   assert.equal(r.status, 400);
 });
+
+test("seguridad: con MAILGUN_SIGNING_KEY solo entra el email firmado por Mailgun, reciente y una vez", async (t0) => {
+  const { entorno } = await import("../src/config.js");
+  const crypto = await import("node:crypto");
+  const t = await montar(t0, [[{ texto: "Hola Carlos, sí." }]]);
+  const clave = "clave-de-firma-de-mailgun";
+  entorno.email.mailgunClave = clave;
+  t0.after(() => (entorno.email.mailgunClave = ""));
+  const ag = await t.agencias.porId(t.demo.id);
+  const url = `${t.base}/webhooks/email/${ag!.emailToken}`;
+  const firmar = (segundos: number, token = crypto.randomBytes(25).toString("hex")) => ({
+    timestamp: String(segundos),
+    token,
+    signature: crypto.createHmac("sha256", clave).update(String(segundos) + token).digest("hex"),
+  });
+  const ahora = Math.floor(t.ahora().getTime() / 1000);
+  const enviar = (extra: Record<string, string>) =>
+    fetch(url, { method: "POST", body: new URLSearchParams({ sender: "carlos@y.es", from: "Carlos <carlos@y.es>", subject: "Mascotas", "body-plain": "¿Admitís perros?", ...extra }) });
+
+  assert.equal((await enviar({})).status, 401, "sin firma");
+  assert.equal((await enviar({ ...firmar(ahora), signature: "0".repeat(64) })).status, 401, "firma falsa");
+  assert.equal((await enviar(firmar(ahora - 3600))).status, 401, "firma de hace una hora");
+  const buena = firmar(ahora);
+  assert.equal((await enviar(buena)).status, 202);
+  await t.motor.esperar();
+  const r = await enviar(buena);
+  assert.deepEqual(await r.json(), { ignorado: "repetido" }, "la misma firma no vale dos veces");
+  assert.equal((await t.repo.leads()).filter((l) => l.email === "carlos@y.es").length, 1);
+});
+
+test("seguridad: las páginas llevan Content-Security-Policy sin scripts en línea", async (t0) => {
+  const t = await montar(t0);
+  for (const ruta of ["/app", "/entrar", "/contrasena"]) {
+    const r = await fetch(t.base + ruta);
+    const csp = r.headers.get("content-security-policy")!;
+    assert.match(csp, /script-src 'self' https:\/\/connect\.facebook\.net(;|$)/, ruta);
+    assert.match(csp, /frame-ancestors 'none'/);
+    assert.doesNotMatch(await r.text(), /<script>(?!<\/script>)/, `${ruta} no tiene scripts en línea`);
+  }
+  assert.equal((await fetch(t.base + "/entrar.js")).status, 200);
+  assert.equal((await fetch(t.base + "/contrasena.js")).status, 200);
+});
