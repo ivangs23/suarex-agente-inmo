@@ -34,6 +34,7 @@ services:
       SMTP_PASS: ${SMTP_PASS:-}
       EMAIL_FROM: ${EMAIL_FROM:-}
       EMAIL_DOMINIO_ENTRANTE: ${EMAIL_DOMINIO_ENTRANTE:-}
+      MAILGUN_SIGNING_KEY: ${MAILGUN_SIGNING_KEY:-}
     expose:
       - "3000"
     depends_on:

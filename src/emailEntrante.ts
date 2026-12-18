@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 /**
  * Normaliza el email entrante de los proveedores habituales al formato del motor.
  * Acepta el formato propio ({from, fromName, subject, text}), Postmark Inbound,
@@ -106,4 +107,25 @@ export function normalizarEmailEntrante(body: any): EmailEntrante | null {
     /^(respuesta autom[aá]tica|fuera de la oficina|out of office|automatic reply|auto(matic)?[ -]?reply|undeliverable|delivery status notification)/i.test(asunto);
 
   return { de: dir.email, nombre: nombre || undefined, asunto, texto, completo: String(crudo).trim(), automatico };
+}
+
+/** Margen para la hora de la firma de Mailgun: un aviso más viejo (o del futuro) no vale. */
+const MARGEN_FIRMA_MS = 15 * 60_000;
+
+/**
+ * Comprueba la firma que Mailgun añade a cada envío a un webhook o ruta (campos timestamp, token y
+ * signature; HMAC-SHA256 de timestamp+token con la «HTTP webhook signing key»). Acepta los campos
+ * sueltos (rutas con forward) o dentro de «signature» (webhooks de eventos).
+ */
+export function firmaMailgun(body: any, clave: string, ahoraMs: number): { ok: true; token: string } | { ok: false; motivo: string } {
+  const f = body?.signature && typeof body.signature === "object" ? body.signature : body ?? {};
+  const timestamp = String(f.timestamp ?? "");
+  const token = String(f.token ?? "");
+  const firma = String(f.signature ?? "");
+  if (!/^\d{9,11}$/.test(timestamp) || token.length < 20 || !/^[0-9a-f]{64}$/i.test(firma)) return { ok: false, motivo: "sin firma" };
+  if (Math.abs(ahoraMs - Number(timestamp) * 1000) > MARGEN_FIRMA_MS) return { ok: false, motivo: "firma caducada" };
+  const esperada = crypto.createHmac("sha256", clave).update(timestamp + token).digest();
+  const recibida = Buffer.from(firma, "hex");
+  if (recibida.length !== esperada.length || !crypto.timingSafeEqual(recibida, esperada)) return { ok: false, motivo: "firma no válida" };
+  return { ok: true, token };
 }

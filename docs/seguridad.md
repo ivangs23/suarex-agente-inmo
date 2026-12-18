@@ -37,3 +37,11 @@
 - Los CSV exportados (clientes, CRM, informe, cartera) no ejecutan fórmulas en Excel: una celda que empieza por `=`, `+`, `-` o `@` lleva un apóstrofo delante (salvo números y teléfonos).
 - El webhook del CRM y el servidor IMAP del buzón no pueden apuntar a la red interna del servidor (localhost, Docker, red local, metadatos de la nube). El webhook no sigue redirecciones y tiene 10 s de límite. El IMAP solo acepta los puertos 143, 993 o uno alto.
 - Tokens de WhatsApp, Telegram, buzón y el secreto de la verificación en dos pasos, cifrados con AES-256-GCM (`CLAVE_CIFRADO`).
+- Todas las páginas llevan `Content-Security-Policy`: solo scripts propios (y el SDK de Meta para el botón «Conectar con Meta»), sin scripts en línea. Aunque se colara HTML de un cliente en la página, el navegador no lo ejecutaría.
+
+## Webhooks entrantes
+
+- WhatsApp: firma HMAC de Meta (`WHATSAPP_APP_SECRET`).
+- Telegram: URL secreta por agencia y cabecera secreta.
+- Email entrante: URL secreta por agencia y, con `MAILGUN_SIGNING_KEY`, firma de Mailgun obligatoria (HMAC-SHA256, de menos de 15 minutos y sin repetir). Sin la clave se acepta como antes y el servidor avisa al arrancar si `EMAIL_DOMINIO_ENTRANTE` está puesto.
+
