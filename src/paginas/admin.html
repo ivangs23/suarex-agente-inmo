@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex, nofollow" />
+<title>Agencias · SuarEx</title>
+<link rel="stylesheet" href="/estilos.css" />
+</head>
+<body>
+<header>
+  <h1>Agencias<small>Panel de SuarEx Soluciones Digitales</small></h1>
+  <div class="usuario" style="margin-left:auto"><a href="/app">Ir al panel</a><button id="salir">Salir</button></div>
+</header>
+<main>
+  <div class="vista"><div class="contenedor">
+    <div class="tarjeta">
+      <div class="fila-botones" style="justify-content:space-between;margin:0 0 8px"><h3>Incidencias</h3>
+        <select id="filtro-inc" style="width:auto"><option value="pendientes">Sin resolver</option><option value="">Todas</option><option value="resuelta">Resueltas</option></select></div>
+      <table><thead><tr><th>Agencia</th><th>Asunto</th><th>Tipo</th><th>Estado</th><th>Última novedad</th></tr></thead><tbody id="tabla-inc"></tbody></table>
+      <p class="ayuda">Las abre la agencia desde «Ayuda» o con /incidencia en su Telegram. Las automáticas las abre la app cuando falla un buzón, un calendario, WhatsApp o el asistente, y se cierran solas cuando vuelve a funcionar.</p>
+    </div>
+    <div class="tarjeta">
+      <div class="fila-botones" style="justify-content:space-between;margin:0 0 8px"><h3>Uso del mes</h3>
+        <input type="month" id="mes-uso" style="width:auto" /></div>
+      <div style="overflow-x:auto"><table><thead><tr><th>Agencia</th><th>Canales</th><th>Contactos nuevos</th><th>Mensajes<br><small>clientes · asistente · equipo</small></th><th>Visitas</th><th>Coste IA</th><th>Por contacto</th><th>Incidencias</th></tr></thead><tbody id="tabla-uso"></tbody>
+        <tfoot id="pie-uso"></tfoot></table></div>
+      <p class="ayuda">Coste estimado con los precios de la API de Anthropic (USD), contando todas las llamadas al modelo: respuestas a clientes, seguimientos, borradores, chat de prueba y asistente interno de Telegram. No incluye lo que cobra Meta por WhatsApp. Los chats de prueba no cuentan como contactos ni mensajes.</p>
+    </div>
+    <div class="tarjeta">
+      <h3>Clientes</h3>
+      <div style="overflow-x:auto"><table><thead><tr><th>Agencia</th><th>Alta</th><th>Plan</th><th>Plazo</th><th>Pagado hasta</th><th>Usuarios</th><th>WhatsApp</th><th>Activa</th><th>Modo demo</th><th></th></tr></thead><tbody id="tabla"></tbody></table></div>
+      <p class="ayuda">Una agencia inactiva no puede entrar al panel. En modo demo aparece el simulador de leads. El cambio de plan es inmediato; bajar de plan no borra datos ni usuarios, solo impide crear más de los que incluye. La app no cobra: el plan y el plazo son lo contratado fuera.</p>
+    </div>
+    <div class="tarjeta" id="seguridad">
+      <h3>Seguridad de tu cuenta</h3>
+      <p id="seg-estado" class="ayuda"></p>
+      <div style="overflow-x:auto"><table><thead><tr><th>Sesión abierta</th><th>IP</th><th>Caduca</th><th>Dos pasos</th></tr></thead><tbody id="tabla-sesiones"></tbody></table></div>
+      <div class="fila-botones"><button type="button" id="cerrar-otras">Cerrar las demás sesiones</button><button type="button" id="nuevos-codigos">Nuevos códigos de recuperación</button></div>
+      <pre id="codigos" hidden style="font-size:15px;letter-spacing:1px"></pre>
+      <p class="ayuda">Tu sesión de superadmin dura 12 horas. Los códigos de recuperación sirven una sola vez cada uno, en lugar del código del móvil, por si lo pierdes. Guárdalos fuera del ordenador.</p>
+    </div>
+    <div class="tarjeta">
+      <div class="fila-botones" style="justify-content:space-between;margin:0 0 8px"><h3>Registro de seguridad</h3>
+        <select id="filtro-reg" style="width:auto"><option value="">Todo</option><option value="alertas">Solo alertas</option></select></div>
+      <div style="overflow-x:auto;max-height:420px"><table><thead><tr><th>Cuándo</th><th>Qué</th><th>Cuenta</th><th>IP</th><th>Detalle</th></tr></thead><tbody id="tabla-registro"></tbody></table></div>
+      <p class="ayuda">Entradas al panel de SuarEx, intentos fallidos (de cualquier cuenta), bloqueos, accesos denegados a /admin y cada cambio que haces aquí. No se puede borrar desde la app.</p>
+    </div>
+    <form class="tarjeta" id="form-alta">
+      <h3>Dar de alta una agencia</h3>
+      <div class="rejilla">
+        <div class="campo"><label>Nombre de la agencia</label><input name="nombre" required /></div>
+        <div class="campo"><label>Nombre del administrador</label><input name="adminNombre" required /></div>
+        <div class="campo"><label>Email del administrador</label><input name="adminEmail" type="email" required /></div>
+        <div class="campo"><label>Contraseña inicial (mín. 10)</label><input name="adminContrasena" type="password" minlength="10" required autocomplete="new-password" /></div>
+        <div class="campo"><label>Plan</label><select name="plan"><option value="esencial">Esencial (hasta 3 usuarios)</option><option value="asistente">Asistente (hasta 5 usuarios)</option><option value="agencia" selected>Agencia (hasta 10 usuarios)</option></select></div>
+        <div class="campo"><label>Plazo</label><select name="plazo"><option value="mensual">Mensual</option><option value="anual">Anual</option><option value="bianual">2 años</option></select></div>
+        <div class="campo"><label><input type="checkbox" name="modoDemo" style="width:auto" /> Empezar en modo demo</label></div>
+      </div>
+      <div class="fila-botones"><span id="estado"></span><button class="primario">Crear agencia</button></div>
+      <p class="ayuda">Se crea con una configuración por defecto, sin inmuebles ni comerciales. El administrador los completa desde su panel.</p>
+    </form>
+  </div></div>
+</main>
+<dialog id="dlg-inc" style="width:min(760px,94vw)">
+  <div class="fila-botones" style="justify-content:space-between;margin:0 0 8px"><b id="inc-titulo"></b><button type="button" id="inc-cerrar">Cerrar</button></div>
+  <p id="inc-info" class="ayuda"></p>
+  <details id="inc-contexto-d"><summary class="ayuda">Contexto que envió la app</summary><pre id="inc-contexto" style="white-space:pre-wrap;font-size:12px"></pre></details>
+  <div id="inc-mensajes" style="max-height:340px;overflow:auto"></div>
+  <form id="form-inc">
+    <label>Responder a la agencia (le llega por email)</label><textarea name="texto" required></textarea>
+    <div class="fila-botones"><label style="margin:0">Estado tras responder <select name="estado" style="width:auto"><option value="en_curso">En curso</option><option value="resuelta">Resuelta</option><option value="abierta">Abierta</option></select></label>
+      <button type="button" id="inc-solo-estado">Cambiar solo el estado</button><button class="primario">Responder</button></div>
+  </form>
+</dialog>
+<script type="module" src="/admin/panel.js"></script>
+</body>
+</html>

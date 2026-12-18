@@ -7,6 +7,7 @@ import { conectar, migrar } from "../src/db/index.js";
 import { crearApp } from "../src/app.js";
 import { crearAgenciaDemo } from "../src/semilla.js";
 import { modeloFalso, LUNES_10H } from "./ayudas.js";
+import { codigoTotp, pasoDe } from "../src/dosPasos.js";
 
 export const CLAVE = "contrasena-larga-1";
 
@@ -42,13 +43,22 @@ export async function montar(tc: TestContext, guion: Parameters<typeof modeloFal
     return { simulado: true } as const;
   };
   const { app, motor, agencias, usuarios } = crearApp(db, { llamar: modelo.llamar, ahora: () => ahora, agruparMs: 30, correo: correo as any, imap: extra.imap, descargarIcs: extra.descargarIcs, descargarFoto: extra.descargarFoto });
-  await usuarios.crear({ email: "yo@suarex.es", nombre: "SuarEx", contrasena: CLAVE, rol: "superadmin", agenciaId: null });
+  const superadmin = await usuarios.crear({ email: "yo@suarex.es", nombre: "SuarEx", contrasena: CLAVE, rol: "superadmin", agenciaId: null });
+  // El superadmin de las pruebas tiene la verificación en dos pasos activada con un secreto conocido
+  const secretoSuperadmin = (await usuarios.prepararDosPasos(superadmin.id))!;
+  await db.query("update usuarios set totp_activo = true where id = $1", [superadmin.id]);
+  const codigoSuperadmin = () => codigoTotp(secretoSuperadmin, pasoDe(ahora.getTime()));
   await usuarios.crear({ email: "admin@brisa.es", nombre: "Admin Brisa", contrasena: CLAVE, rol: "admin", agenciaId: demo.id });
   const server = app.listen(0);
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
-  async function entrar(email: string, contrasena = CLAVE) {
-    const r = await fetch(base + "/api/auth/entrar", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, contrasena }) });
+  async function entrar(email: string, contrasena = CLAVE, codigo?: string) {
+    if (email === "yo@suarex.es" && codigo === undefined) {
+      // Cada código vale una vez: en las pruebas el reloj no avanza, así que se permite repetirlo
+      await db.query("update usuarios set totp_ultimo_paso = 0 where id = $1", [superadmin.id]);
+      codigo = codigoSuperadmin();
+    }
+    const r = await fetch(base + "/api/auth/entrar", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, contrasena, ...(codigo ? { codigo } : {}) }) });
     if (!r.ok) return null;
     return r.headers.get("set-cookie")!.split(";")[0];
   }
@@ -83,5 +93,5 @@ export async function montar(tc: TestContext, guion: Parameters<typeof modeloFal
 
   const repo = motor.repo(demo.id);
   const A = `/api/agencias/${demo.id}`;
-  return { correos, db, modelo, motor, agencias, usuarios, demo, repo, A, base, entrar, pedir, post, mover: (ms: number) => (ahora = new Date(ahora.getTime() + ms)) };
+  return { correos, db, modelo, motor, agencias, usuarios, demo, repo, A, base, entrar, pedir, post, superadmin, secretoSuperadmin, codigoSuperadmin, ahora: () => ahora, mover: (ms: number) => (ahora = new Date(ahora.getTime() + ms)) };
 }

@@ -1,3 +1,4 @@
+import { sinFormula } from "./csv.js";
 // Informe mensual por comercial: contactos asignados, visitas y operaciones como captador y como
 // vendedor. Es la base para liquidar comisiones, así que solo cuenta lo que está registrado.
 
@@ -83,7 +84,7 @@ export async function informeMensual(d: { agencia: Agencia; repo: Repo; comercia
 export function informeACsv(inf: Awaited<ReturnType<typeof informeMensual>>): string {
   const cab = ["comercial", "contactos", "visitas", "visitas_hechas", "captadas", "importe_captado", "vendidas", "importe_vendido"];
   const esc = (v: unknown) => {
-    const s = String(v ?? "");
+    const s = sinFormula(String(v ?? ""));
     return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const lineas = inf.filas.map((f) => [f.nombre, f.contactos, f.visitas, f.visitasHechas, f.captadas, f.importeCaptado, f.vendidas, f.importeVendido].map(esc).join(";"));

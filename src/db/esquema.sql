@@ -345,3 +345,26 @@ alter table agencias add column if not exists plan_hasta date;
 -- la revise y la envíe. Se borra al enviar cualquier respuesta del equipo.
 alter table leads add column if not exists borrador text;
 alter table leads add column if not exists borrador_en timestamptz;
+
+-- Seguridad del panel de SuarEx (superadmin): verificación en dos pasos (TOTP), códigos de
+-- recuperación y registro de lo que pasa en el panel. El secreto va cifrado como los tokens.
+alter table usuarios add column if not exists totp_secreto text;
+alter table usuarios add column if not exists totp_activo boolean not null default false;
+alter table usuarios add column if not exists totp_ultimo_paso bigint not null default 0;
+alter table usuarios add column if not exists codigos_recuperacion jsonb not null default '[]';
+-- La sesión sabe si se abrió con el segundo paso: sin él, un superadmin no tiene permisos de SuarEx
+alter table sesiones add column if not exists dos_pasos boolean not null default false;
+alter table sesiones add column if not exists ip text;
+alter table sesiones add column if not exists creada_en timestamptz not null default now();
+
+create table if not exists registro_seguridad (
+  id bigserial primary key,
+  en timestamptz not null default now(),
+  usuario_id uuid references usuarios(id) on delete set null,
+  email text,
+  accion text not null,
+  detalle jsonb not null default '{}',
+  ip text,
+  navegador text
+);
+create index if not exists registro_seguridad_en on registro_seguridad(en desc);

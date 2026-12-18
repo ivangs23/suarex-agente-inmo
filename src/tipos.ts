@@ -304,6 +304,10 @@ export interface Usuario {
   cargo?: string | null;
   /** Cambia cada vez que sube o quita su foto; 0 = sin foto. Sirve para que el navegador no use una copia vieja. */
   fotoVersion?: number;
+  /** Tiene activada la verificación en dos pasos (solo se usa para el superadmin). */
+  dosPasosActivo?: boolean;
+  /** La sesión actual se abrió con el segundo paso. Sin esto, un superadmin no tiene permisos de SuarEx. */
+  sesionVerificada?: boolean;
 }
 
 /** Un inmueble que encaja con lo que busca un contacto, a la espera de que el equipo lo envíe. */

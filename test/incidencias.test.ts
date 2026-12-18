@@ -31,7 +31,7 @@ test("incidencias: la agencia consulta a SuarEx, SuarEx responde y cada uno ve l
   const cookieOtra = (await t.entrar("admin@otra.es"))!;
   assert.equal((await t.pedir("GET", `/api/agencias/${otra.id}/incidencias`, undefined, cookieOtra)).json.length, 0);
   assert.equal((await t.pedir("GET", `/api/agencias/${otra.id}/incidencias/${inc.id}`, undefined, cookieOtra)).status, 404);
-  assert.equal((await t.pedir("GET", "/api/admin/incidencias", undefined, cookieOtra)).status, 403, "solo SuarEx ve todas");
+  assert.equal((await t.pedir("GET", "/api/admin/incidencias", undefined, cookieOtra)).status, 404, "solo SuarEx ve todas (para los demás no existe)");
 
   // SuarEx la ve y responde; a la agencia le llega por email y pasa a «en curso»
   const sa = (await t.entrar("yo@suarex.es"))!;

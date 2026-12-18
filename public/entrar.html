@@ -19,6 +19,8 @@
   <div class="ayuda">Entra al panel de SuarEx Soluciones Digitales</div>
   <div class="campo"><label>Email</label><input name="email" type="email" autocomplete="username" required autofocus /></div>
   <div class="campo"><label>Contraseña</label><input name="contrasena" type="password" autocomplete="current-password" required /></div>
+  <div class="campo" id="campo-codigo" hidden><label>Código de tu app de verificación</label><input name="codigo" inputmode="text" autocomplete="one-time-code" maxlength="20" placeholder="123 456" />
+    <div class="ayuda">Las 6 cifras que salen ahora en tu móvil, o uno de tus códigos de recuperación.</div></div>
   <p class="error" id="error"></p>
   <button class="primario">Entrar</button>
   <p class="ayuda" style="text-align:center;margin-top:14px"><button type="button" class="enlace" id="olvide">¿Has olvidado tu contraseña?</button></p>
@@ -43,7 +45,16 @@
       body: JSON.stringify(Object.fromEntries(new FormData(e.target))),
     });
     if (r.ok) return (location.href = "/app");
-    err.textContent = (await r.json().catch(() => ({}))).error ?? "No se pudo entrar";
+    const j = await r.json().catch(() => ({}));
+    if (j.necesitaCodigo) {
+      const campo = document.getElementById("campo-codigo");
+      const yaVisible = !campo.hidden;
+      campo.hidden = false;
+      e.target.elements.codigo.required = true;
+      e.target.elements.codigo.focus();
+      if (!yaVisible) return;
+    }
+    err.textContent = j.error ?? "No se pudo entrar";
   });
   const entrar = document.getElementById("form");
   const recuperar = document.getElementById("form-recuperar");

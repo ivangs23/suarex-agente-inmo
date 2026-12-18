@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { montar, CLAVE } from "./montaje.js";
 import { definicionesPara } from "../src/herramientas.js";
 import { promptSistema } from "../src/prompt.js";
+import { dnsSeguro } from "../src/redSegura.js";
 
 /** Cambia el plan de la agencia demo como lo haría SuarEx desde /admin. */
 async function ponerPlan(t: Awaited<ReturnType<typeof montar>>, plan: "esencial" | "asistente" | "agencia") {
@@ -12,6 +13,9 @@ async function ponerPlan(t: Awaited<ReturnType<typeof montar>>, plan: "esencial"
 /** Captura las llamadas al webhook de eventos sin salir a internet. */
 function capturarWebhook(tc: import("node:test").TestContext) {
   const original = globalThis.fetch;
+  const resolverOriginal = dnsSeguro.resolver;
+  // crm.example no existe: se hace pasar por una dirección pública
+  dnsSeguro.resolver = async (h) => (h === "crm.example" ? [{ address: "93.184.216.34" }] : resolverOriginal(h));
   const llamadas = [] as string[];
   globalThis.fetch = (async (url: any, init?: any) => {
     if (String(url).startsWith("https://crm.example/")) {
@@ -22,6 +26,7 @@ function capturarWebhook(tc: import("node:test").TestContext) {
   }) as typeof fetch;
   tc.after(() => {
     globalThis.fetch = original;
+    dnsSeguro.resolver = resolverOriginal;
   });
   return llamadas;
 }

@@ -3,8 +3,12 @@ import { randomUUID } from "node:crypto";
 import type { Request, Response, NextFunction } from "express";
 import type { Db } from "./db/index.js";
 import type { Rol, Usuario } from "./tipos.js";
+import { cifrar, descifrar } from "./cifrado.js";
+import { codigosRecuperacion, hashRecuperacion, secretoNuevo, verificarTotp } from "./dosPasos.js";
 
 const DURACION_SESION_MS = 14 * 24 * 3_600_000;
+/** El superadmin puede abrir cualquier agencia: su sesión dura mucho menos. */
+export const DURACION_SESION_SUPERADMIN_MS = 12 * 3_600_000;
 export const COOKIE = "sx_sesion";
 
 export function hashContrasena(contrasena: string): string {
@@ -24,7 +28,7 @@ export function verificarContrasena(contrasena: string, guardado: string): boole
 const hashToken = (t: string) => crypto.createHash("sha256").update(t).digest("hex");
 
 /** Columnas del usuario sin el hash ni la foto (la foto se sirve aparte). */
-const COLUMNAS = "u.id, u.agencia_id, u.email, u.nombre, u.rol, u.comercial_id, u.telegram_chat_id, u.telefono, u.cargo, u.foto_version, (u.foto is not null) as tiene_foto";
+const COLUMNAS = "u.id, u.agencia_id, u.email, u.nombre, u.rol, u.comercial_id, u.telegram_chat_id, u.telefono, u.cargo, u.foto_version, (u.foto is not null) as tiene_foto, u.totp_activo";
 
 const filaAUsuario = (f: any): Usuario => ({
   id: f.id,
@@ -37,7 +41,16 @@ const filaAUsuario = (f: any): Usuario => ({
   telefono: f.telefono ?? null,
   cargo: f.cargo ?? null,
   fotoVersion: f.tiene_foto ? Number(f.foto_version ?? 0) : 0,
+  dosPasosActivo: Boolean(f.totp_activo),
+  ...(f.dos_pasos !== undefined ? { sesionVerificada: Boolean(f.dos_pasos) } : {}),
 });
+
+/** Resultado de intentar entrar. */
+export type Entrada =
+  | { estado: "ok"; token: string; usuario: Usuario }
+  | { estado: "mal" } // email o contraseña
+  | { estado: "falta_codigo"; usuario: Usuario } // contraseña bien; falta el código del móvil
+  | { estado: "codigo_mal"; usuario: Usuario };
 
 /** Tipos de imagen que se aceptan como foto de perfil, con su firma al principio del archivo. */
 const FIRMAS_FOTO: Record<string, (b: Buffer) => boolean> = {
@@ -182,8 +195,12 @@ export class Usuarios {
     await this.db.query("delete from sesiones where usuario_id = $1", [id]);
   }
 
-  /** Devuelve el token de sesión (va en la cookie) o null si las credenciales no valen. */
-  async iniciarSesion(email: string, contrasena: string): Promise<string | null> {
+  /**
+   * Comprueba email y contraseña y, si el usuario tiene la verificación en dos pasos, el código
+   * del móvil (o uno de recuperación). Solo con todo bien se abre la sesión.
+   */
+  async entrar(email: string, contrasena: string, codigo = "", d: { ip?: string; ahora?: Date } = {}): Promise<Entrada> {
+    const ahora = d.ahora ?? new Date();
     const [f] = await this.db.query(
       `select u.* from usuarios u left join agencias a on a.id = u.agencia_id
        where u.email = lower($1) and (u.agencia_id is null or a.activa)`,
@@ -191,9 +208,35 @@ export class Usuarios {
     );
     // Siempre se calcula un hash para no revelar si el email existe por el tiempo de respuesta
     const ok = verificarContrasena(contrasena, f?.hash ?? "scrypt$AAAAAAAAAAAAAAAAAAAAAA==$AAAA");
-    if (!f || !ok) return null;
+    if (!f || !ok) return { estado: "mal" };
+    const usuario = filaAUsuario(f);
+    let dosPasos = false;
+    if (f.totp_activo) {
+      if (!codigo.trim()) return { estado: "falta_codigo", usuario };
+      if (!(await this.comprobarSegundoPaso(f.id, codigo, ahora))) return { estado: "codigo_mal", usuario };
+      dosPasos = true;
+    }
+    const token = await this.abrirSesion(f.id, f.rol, dosPasos, d.ip);
+    return { estado: "ok", token, usuario: { ...usuario, sesionVerificada: dosPasos } };
+  }
+
+  /** Compatibilidad: token de sesión o null (sin segundo paso). */
+  async iniciarSesion(email: string, contrasena: string): Promise<string | null> {
+    const r = await this.entrar(email, contrasena);
+    return r.estado === "ok" ? r.token : null;
+  }
+
+  private async abrirSesion(usuarioId: string, rol: Rol, dosPasos: boolean, ip: string | undefined) {
     const token = crypto.randomBytes(32).toString("base64url");
-    await this.db.query("insert into sesiones (id, usuario_id, expira) values ($1, $2, $3)", [hashToken(token), f.id, new Date(Date.now() + DURACION_SESION_MS).toISOString()]);
+    const dura = rol === "superadmin" ? DURACION_SESION_SUPERADMIN_MS : DURACION_SESION_MS;
+    await this.db.query("insert into sesiones (id, usuario_id, expira, dos_pasos, ip) values ($1, $2, $3, $4, $5)", [
+      hashToken(token),
+      usuarioId,
+      // Caducidad con el reloj real (la base de datos la compara con now())
+      new Date(Date.now() + dura).toISOString(),
+      dosPasos,
+      ip ?? null,
+    ]);
     await this.db.query("delete from sesiones where expira < now()");
     return token;
   }
@@ -201,11 +244,97 @@ export class Usuarios {
   async usuarioDeSesion(token: string | undefined): Promise<Usuario | undefined> {
     if (!token) return undefined;
     const [f] = await this.db.query(
-      `select ${COLUMNAS} from sesiones s join usuarios u on u.id = s.usuario_id left join agencias a on a.id = u.agencia_id
+      `select ${COLUMNAS}, s.dos_pasos from sesiones s join usuarios u on u.id = s.usuario_id left join agencias a on a.id = u.agencia_id
        where s.id = $1 and s.expira > now() and (u.agencia_id is null or a.activa)`,
       [hashToken(token)],
     );
     return f ? filaAUsuario(f) : undefined;
+  }
+
+  // ----- Verificación en dos pasos -----
+
+  /** Código del móvil (6 cifras, no reutilizable) o uno de recuperación (se gasta). */
+  async comprobarSegundoPaso(usuarioId: string, codigo: string, ahora = new Date()): Promise<boolean> {
+    const [f] = await this.db.query("select totp_secreto, totp_ultimo_paso, codigos_recuperacion from usuarios where id = $1 and totp_activo", [usuarioId]);
+    if (!f?.totp_secreto) return false;
+    const limpio = codigo.trim();
+    if (/^\d{3}\s?\d{3}$/.test(limpio)) {
+      const paso = verificarTotp(descifrar(f.totp_secreto), limpio, ahora.getTime(), Number(f.totp_ultimo_paso ?? 0));
+      if (paso === null) return false;
+      // Solo gana una petición con el mismo código: la condición evita reutilizarlo a la vez
+      const [g] = await this.db.query("update usuarios set totp_ultimo_paso = $2 where id = $1 and totp_ultimo_paso < $2 returning id", [usuarioId, paso]);
+      return Boolean(g);
+    }
+    const h = hashRecuperacion(limpio);
+    const lista: string[] = Array.isArray(f.codigos_recuperacion) ? f.codigos_recuperacion : [];
+    if (!lista.includes(h)) return false;
+    await this.db.query("update usuarios set codigos_recuperacion = $2::jsonb where id = $1", [usuarioId, JSON.stringify(lista.filter((x) => x !== h))]);
+    return true;
+  }
+
+  /** Prepara un secreto nuevo (aún sin activar). Si ya estaba activa, no se toca. */
+  async prepararDosPasos(usuarioId: string): Promise<string | null> {
+    const [f] = await this.db.query("select totp_activo from usuarios where id = $1", [usuarioId]);
+    if (!f || f.totp_activo) return null;
+    const secreto = secretoNuevo();
+    await this.db.query("update usuarios set totp_secreto = $2, totp_ultimo_paso = 0 where id = $1", [usuarioId, cifrar(secreto)]);
+    return secreto;
+  }
+
+  /**
+   * Activa la verificación con el primer código del móvil. Cierra las demás sesiones del usuario,
+   * marca la actual como verificada y devuelve los códigos de recuperación (se enseñan una vez).
+   */
+  async activarDosPasos(usuarioId: string, codigo: string, tokenSesion: string, ahora = new Date()): Promise<string[] | null> {
+    const [f] = await this.db.query("select totp_secreto, totp_activo from usuarios where id = $1", [usuarioId]);
+    if (!f?.totp_secreto || f.totp_activo) return null;
+    const paso = verificarTotp(descifrar(f.totp_secreto), codigo, ahora.getTime());
+    if (paso === null) return null;
+    const codigos = codigosRecuperacion();
+    await this.db.query("update usuarios set totp_activo = true, totp_ultimo_paso = $2, codigos_recuperacion = $3::jsonb where id = $1", [
+      usuarioId,
+      paso,
+      JSON.stringify(codigos.map(hashRecuperacion)),
+    ]);
+    await this.db.query("delete from sesiones where usuario_id = $1 and id <> $2", [usuarioId, hashToken(tokenSesion)]);
+    await this.db.query("update sesiones set dos_pasos = true where id = $1", [hashToken(tokenSesion)]);
+    return codigos;
+  }
+
+  /** Códigos de recuperación nuevos (anulan los anteriores). */
+  async nuevosCodigosRecuperacion(usuarioId: string): Promise<string[]> {
+    const codigos = codigosRecuperacion();
+    await this.db.query("update usuarios set codigos_recuperacion = $2::jsonb where id = $1 and totp_activo", [usuarioId, JSON.stringify(codigos.map(hashRecuperacion))]);
+    return codigos;
+  }
+
+  async codigosRecuperacionRestantes(usuarioId: string): Promise<number> {
+    const [f] = await this.db.query("select jsonb_array_length(codigos_recuperacion) as n from usuarios where id = $1", [usuarioId]);
+    return Number(f?.n ?? 0);
+  }
+
+  /** Quita la verificación (solo desde el servidor: src/quitarDosPasos.ts) y cierra sus sesiones. */
+  async quitarDosPasos(email: string): Promise<boolean> {
+    const [f] = await this.db.query(
+      "update usuarios set totp_activo = false, totp_secreto = null, totp_ultimo_paso = 0, codigos_recuperacion = '[]' where email = lower($1) returning id",
+      [email.trim()],
+    );
+    if (f) await this.db.query("delete from sesiones where usuario_id = $1", [f.id]);
+    return Boolean(f);
+  }
+
+  /** Sesiones abiertas de un usuario (para enseñarlas en el panel). */
+  async sesionesDe(usuarioId: string) {
+    return this.db.query<{ ip: string | null; creada_en: string; expira: string; dos_pasos: boolean }>(
+      "select ip, creada_en, expira, dos_pasos from sesiones where usuario_id = $1 and expira > now() order by creada_en desc",
+      [usuarioId],
+    );
+  }
+
+  /** Cierra todas las sesiones del usuario menos la actual. */
+  async cerrarOtrasSesiones(usuarioId: string, tokenActual: string) {
+    const filas = await this.db.query("delete from sesiones where usuario_id = $1 and id <> $2 returning id", [usuarioId, hashToken(tokenActual)]);
+    return filas.length;
   }
 
   /**
@@ -247,15 +376,18 @@ export class Usuarios {
    * Pone la contraseña con un enlace válido, lo gasta, cierra las sesiones abiertas y
    * abre una nueva. Devuelve el token de sesión o null si el enlace no vale.
    */
-  async usarEnlaceContrasena(token: string, contrasena: string, ahora = new Date()): Promise<string | null> {
+  async usarEnlaceContrasena(token: string, contrasena: string, ahora = new Date(), ip?: string): Promise<string | null> {
     if (contrasena.length < 10) throw new Error("La contraseña debe tener al menos 10 caracteres");
-    const [f] = await this.db.query("delete from enlaces_contrasena where id = $1 and expira > $2 returning usuario_id", [hashToken(token), ahora.toISOString()]);
+    const [f] = await this.db.query(
+      "delete from enlaces_contrasena e using usuarios u where e.id = $1 and e.expira > $2 and u.id = e.usuario_id returning e.usuario_id, u.rol, u.totp_activo",
+      [hashToken(token), ahora.toISOString()],
+    );
     if (!f) return null;
     await this.cambiarContrasena(f.usuario_id, contrasena);
     await this.db.query("delete from enlaces_contrasena where usuario_id = $1", [f.usuario_id]);
-    const sesion = crypto.randomBytes(32).toString("base64url");
-    await this.db.query("insert into sesiones (id, usuario_id, expira) values ($1, $2, $3)", [hashToken(sesion), f.usuario_id, new Date(Date.now() + DURACION_SESION_MS).toISOString()]);
-    return sesion;
+    // Con la verificación en dos pasos, el email no basta para entrar: luego hay que poner el código
+    if (f.totp_activo) return "";
+    return this.abrirSesion(f.usuario_id, f.rol, false, ip);
   }
 
   async cerrarSesion(token: string) {
@@ -271,12 +403,13 @@ export function leerCookie(req: Request, nombre: string): string | undefined {
   return undefined;
 }
 
-export function ponerCookieSesion(res: Response, token: string | null) {
+export function ponerCookieSesion(res: Response, token: string | null, rol?: Rol) {
   const seguro = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  const dura = (rol === "superadmin" ? DURACION_SESION_SUPERADMIN_MS : DURACION_SESION_MS) / 1000;
   res.setHeader(
     "Set-Cookie",
     token
-      ? `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${DURACION_SESION_MS / 1000}${seguro}`
+      ? `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${dura}${seguro}`
       : `${COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${seguro}`,
   );
 }
@@ -307,8 +440,11 @@ async function usuarioSeguro(usuarios: Usuarios, token?: string) {
   }
 }
 
+export const esSuperadminVerificado = (u: Usuario | undefined) => u?.rol === "superadmin" && u.dosPasosActivo === true && u.sesionVerificada === true;
+
 /** Comprueba que el usuario puede tocar esa agencia (y con qué rol). */
 export function puedeEnAgencia(u: Usuario, agenciaId: string, roles: Rol[] = ["admin", "comercial"]) {
-  if (u.rol === "superadmin") return true;
+  // El superadmin entra en cualquier agencia, pero solo con una sesión abierta con el segundo paso
+  if (u.rol === "superadmin") return esSuperadminVerificado(u);
   return u.agenciaId === agenciaId && roles.includes(u.rol);
 }

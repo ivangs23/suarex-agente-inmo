@@ -2351,7 +2351,9 @@ $("#col-acciones").addEventListener("click", (e) => {
 });
 
 function exportarSeleccionCsv() {
-  const celda = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  // Sin fórmulas: un nombre como =HYPERLINK(…) escrito por un desconocido no se ejecuta en Excel
+  const sinFormula = (s) => (/^[=+\-@\t\r]/.test(s) && !/^[+-]?[\d\s.,]+$/.test(s) ? "'" + s : s);
+  const celda = (v) => `"${sinFormula(String(v ?? "")).replace(/"/g, '""')}"`;
   const cab = ["Nombre", "Teléfono", "Email", "Canal", "Intención %", "Piso", "Busca", "Ficha", "Última actividad", "Comercial"];
   const filas = seleccionados().map((l) => [nombreLead(l), l.telefono, l.email, l.canal, l.crm.puntos, l.inmuebleRef, resumenBusca(l),
     `${l.crm.datos.tiene}/${l.crm.datos.total}`, new Date(l.crm.ultimaActividad).toLocaleString("es-ES"), nombreComercial(l.comercialId)]);
@@ -2757,7 +2759,9 @@ $("#cl-filas").addEventListener("click", (e) => {
 });
 
 function csvClientes(lista, nombre) {
-  const celda = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  // Sin fórmulas: un nombre como =HYPERLINK(…) escrito por un desconocido no se ejecuta en Excel
+  const sinFormula = (s) => (/^[=+\-@\t\r]/.test(s) && !/^[+-]?[\d\s.,]+$/.test(s) ? "'" + s : s);
+  const celda = (v) => `"${sinFormula(String(v ?? "")).replace(/"/g, '""')}"`;
   const cab = ["Nombre", "Teléfono", "Email", "Canal", "Origen", "Etapa", "Temperatura", "Piso", "Busca", "Búsquedas guardadas", "Comercial", "Mensajes", "Visitas", "Notas", "Alta", "Última actividad"];
   const filas = lista.map((c) => [c.nombre, c.telefono, c.email, CANAL[c.canal] ?? c.canal, c.origen, nombreEstado[c.estado] ?? c.estado, c.temperatura, c.inmuebleRef,
     Object.entries(c.cualificacion ?? {}).map(([k, v]) => `${etiquetaPregunta(k)}: ${v}`).join(" | "),
