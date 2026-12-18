@@ -1,9 +1,14 @@
 import express, { type Request, type Response, type NextFunction } from "express";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { entorno } from "./config.js";
 import type { Db } from "./db/index.js";
 import { Agencias } from "./agencias.js";
-import { Usuarios, requiereSesion, puedeEnAgencia, ponerCookieSesion, leerCookie, COOKIE, leerFoto } from "./auth.js";
+import { Usuarios, requiereSesion, puedeEnAgencia, ponerCookieSesion, leerCookie, COOKIE, leerFoto, esSuperadminVerificado } from "./auth.js";
+import { Registro } from "./registro.js";
+import { urlOtpauth } from "./dosPasos.js";
+import QRCode from "qrcode";
+import { puertoImapValido } from "./buzon.js";
 import { ErrorDePlan, Motor, plantillasParaEquipo } from "./motor.js";
 import { llamadaReal, type LlamadaModelo } from "./agente.js";
 import { bus } from "./repo.js";
@@ -46,13 +51,44 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     descargarIcs: opciones.descargarIcs,
   });
 
+  const registro = new Registro(db);
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
-  app.use((_req, res, next) => {
-    res.set({ "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin", "X-Frame-Options": "DENY" });
+  const https = entorno.urlBase.startsWith("https://");
+  app.use((req, res, next) => {
+    res.set({
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "same-origin",
+      "X-Frame-Options": "DENY",
+      "Cross-Origin-Opener-Policy": "same-origin-allow-popups", // el alta de WhatsApp abre una ventana de Meta
+      "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+      ...(https ? { "Strict-Transport-Security": "max-age=31536000; includeSubDomains" } : {}),
+    });
+    // Nada de lo que devuelve la API se guarda en la caché del navegador ni de un proxy
+    if (req.path.startsWith("/api/")) res.set("Cache-Control", "no-store");
     next();
   });
+
+  /** Contador de intentos por clave en una ventana de tiempo (entrar, recuperar, códigos). */
+  function limitador(maximo: number, ventanaMs: number) {
+    const mapa = new Map<string, { n: number; desde: number }>();
+    const vigente = (k: string, ahora: number) => {
+      const x = mapa.get(k);
+      return x && ahora - x.desde < ventanaMs ? x : undefined;
+    };
+    return {
+      bloqueado: (k: string, ahora = Date.now()) => (vigente(k, ahora)?.n ?? 0) >= maximo,
+      fallo(k: string, ahora = Date.now()) {
+        const x = vigente(k, ahora);
+        mapa.set(k, x ? { n: x.n + 1, desde: x.desde } : { n: 1, desde: ahora });
+        // Limpieza: el mapa no crece sin fin con IPs o emails que ya no vuelven
+        if (mapa.size > 10_000) for (const [c, v] of mapa) if (ahora - v.desde >= ventanaMs) mapa.delete(c);
+        return mapa.get(k)!.n;
+      },
+      limpiar: (k: string) => mapa.delete(k),
+    };
+  }
 
   // ---------- Webhooks (sin sesión) ----------
 
@@ -89,7 +125,8 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
   // Telegram: cada bot apunta a su URL secreta y Telegram repite el secreto en una cabecera
   app.post("/webhooks/telegram/:secreto", (req, res) => {
     const secreto = String(req.params.secreto);
-    if (req.header("x-telegram-bot-api-secret-token") !== secreto) return res.sendStatus(401);
+    const cabecera = Buffer.from(String(req.header("x-telegram-bot-api-secret-token") ?? ""));
+    if (cabecera.length !== Buffer.byteLength(secreto) || !crypto.timingSafeEqual(cabecera, Buffer.from(secreto))) return res.sendStatus(401);
     (async () => {
       const ag = await agencias.porSecretoTelegram(secreto);
       if (!ag) return res.sendStatus(404);
@@ -172,20 +209,33 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
 
   // ---------- Sesión ----------
 
-  const intentos = new Map<string, { n: number; desde: number }>();
+  // Por IP: 10 fallos en 15 min. Por cuenta: 8 fallos en 15 min (aunque cambien de IP).
+  const intentosIp = limitador(10, 15 * 60_000);
+  const intentosCuenta = limitador(8, 15 * 60_000);
   app.post(
     "/api/auth/entrar",
     a(async (req, res) => {
       const ip = req.ip ?? "?";
-      const i = intentos.get(ip);
-      if (i && Date.now() - i.desde < 15 * 60_000 && i.n >= 10) return res.status(429).json({ error: "Demasiados intentos. Prueba en unos minutos." });
-      const token = await usuarios.iniciarSesion(String(req.body?.email ?? ""), String(req.body?.contrasena ?? ""));
-      if (!token) {
-        intentos.set(ip, i && Date.now() - i.desde < 15 * 60_000 ? { n: i.n + 1, desde: i.desde } : { n: 1, desde: Date.now() });
+      const email = String(req.body?.email ?? "").trim().toLowerCase().slice(0, 200);
+      const ahora = reloj().getTime();
+      if (intentosIp.bloqueado(ip, ahora) || intentosCuenta.bloqueado(email, ahora)) {
+        return res.status(429).json({ error: "Demasiados intentos. Prueba en unos minutos." });
+      }
+      const r = await usuarios.entrar(email, String(req.body?.contrasena ?? ""), String(req.body?.codigo ?? ""), { ip, ahora: reloj() });
+      if (r.estado === "falta_codigo") return res.status(401).json({ necesitaCodigo: true, error: "Escribe el código de tu app de verificación" });
+      if (r.estado !== "ok") {
+        intentosIp.fallo(ip, ahora);
+        const n = intentosCuenta.fallo(email, ahora);
+        const usuario = r.estado === "codigo_mal" ? r.usuario : undefined;
+        await registro.anotar(req, r.estado === "codigo_mal" ? "codigo_fallido" : "entrada_fallida", { usuarioId: usuario?.id, email });
+        if (n === 8) await registro.anotar(req, "cuenta_bloqueada", { usuarioId: usuario?.id, email, detalle: { minutos: 15 } });
+        if (r.estado === "codigo_mal") return res.status(401).json({ necesitaCodigo: true, error: "El código no es correcto o ya se usó" });
         return res.status(401).json({ error: "Email o contraseña incorrectos" });
       }
-      intentos.delete(ip);
-      ponerCookieSesion(res, token);
+      intentosIp.limpiar(ip);
+      intentosCuenta.limpiar(email);
+      if (r.usuario.rol === "superadmin") await registro.anotar(req, "entrada", { usuarioId: r.usuario.id, email, detalle: { dosPasos: r.usuario.sesionVerificada === true } });
+      ponerCookieSesion(res, r.token, r.usuario.rol);
       res.json({ ok: true });
     }),
   );
@@ -194,7 +244,11 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     "/api/auth/salir",
     a(async (req, res) => {
       const t = leerCookie(req, COOKIE);
-      if (t) await usuarios.cerrarSesion(t);
+      if (t) {
+        const u = await usuarios.usuarioDeSesion(t).catch(() => undefined);
+        if (u?.rol === "superadmin") await registro.anotar(req, "salida", { usuarioId: u.id, email: u.email });
+        await usuarios.cerrarSesion(t);
+      }
       ponerCookieSesion(res, null);
       res.json({ ok: true });
     }),
@@ -203,16 +257,15 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
   // ---------- Recuperar la contraseña (y poner la primera, al ser invitado) ----------
 
   const correo = opciones.correo ?? canales.enviarEmail;
-  const pedidosRecuperar = new Map<string, { n: number; desde: number }>();
+  const pedidosRecuperar = limitador(5, 15 * 60_000);
+  const enlacesProbados = limitador(30, 15 * 60_000);
   app.post(
     "/api/auth/recuperar",
     a(async (req, res) => {
       const ip = req.ip ?? "?";
       const ahora = reloj().getTime();
-      const p = pedidosRecuperar.get(ip);
-      const vigente = p && ahora - p.desde < 15 * 60_000;
-      if (vigente && p.n >= 5) return res.status(429).json({ error: "Demasiados intentos. Prueba en unos minutos." });
-      pedidosRecuperar.set(ip, vigente ? { n: p.n + 1, desde: p.desde } : { n: 1, desde: ahora });
+      if (pedidosRecuperar.bloqueado(ip, ahora)) return res.status(429).json({ error: "Demasiados intentos. Prueba en unos minutos." });
+      pedidosRecuperar.fallo(ip, ahora);
       const email = String(req.body?.email ?? "").trim();
       // Siempre la misma respuesta: no se revela si el email tiene cuenta
       const u = email ? await usuarios.paraRecuperar(email) : undefined;
@@ -239,7 +292,10 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
   app.post(
     "/api/auth/enlace",
     a(async (req, res) => {
+      const ip = req.ip ?? "?";
+      if (enlacesProbados.bloqueado(ip)) return res.status(429).json({ error: "Demasiados intentos. Prueba en unos minutos." });
       const d = await usuarios.verEnlaceContrasena(String(req.body?.token ?? ""), reloj());
+      if (!d) enlacesProbados.fallo(ip);
       if (!d) return res.status(404).json({ error: "El enlace ha caducado o ya se usó. Pide otro desde la pantalla de entrada." });
       res.json(d);
     }),
@@ -248,8 +304,15 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     "/api/auth/contrasena-nueva",
     a(async (req, res) => {
       try {
-        const sesionNueva = await usuarios.usarEnlaceContrasena(String(req.body?.token ?? ""), String(req.body?.contrasena ?? ""), reloj());
-        if (!sesionNueva) return res.status(400).json({ error: "El enlace ha caducado o ya se usó. Pide otro desde la pantalla de entrada." });
+        const ip = req.ip ?? "?";
+        if (enlacesProbados.bloqueado(ip)) return res.status(429).json({ error: "Demasiados intentos. Prueba en unos minutos." });
+        const sesionNueva = await usuarios.usarEnlaceContrasena(String(req.body?.token ?? ""), String(req.body?.contrasena ?? ""), reloj(), ip);
+        if (sesionNueva === null) {
+          enlacesProbados.fallo(ip);
+          return res.status(400).json({ error: "El enlace ha caducado o ya se usó. Pide otro desde la pantalla de entrada." });
+        }
+        // Con verificación en dos pasos no se abre sesión: hay que entrar con la contraseña y el código
+        if (!sesionNueva) return res.json({ ok: true, entrar: true });
         ponerCookieSesion(res, sesionNueva);
         res.json({ ok: true });
       } catch (e) {
@@ -265,7 +328,8 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     sesion,
     a(async (req, res) => {
       const u = req.usuario!;
-      const lista = u.rol === "superadmin" ? await agencias.listar() : [await agencias.porId(u.agenciaId!)].filter(Boolean);
+      // Un superadmin sin el segundo paso no ve ninguna agencia: el panel le lleva a /admin a activarlo
+      const lista = u.rol === "superadmin" ? (esSuperadminVerificado(u) ? await agencias.listar() : []) : [await agencias.porId(u.agenciaId!)].filter(Boolean);
       res.json({ usuario: u, agencias: lista.map((x) => ({ id: x!.id, nombre: x!.nombre, slug: x!.slug, modoDemo: x!.modoDemo, activa: x!.activa, plan: x!.plan })) });
     }),
   );
@@ -281,6 +345,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       } catch (e) {
         return res.status(400).json({ error: (e as Error).message });
       }
+      if (req.usuario!.rol === "superadmin") await registro.anotar(req, "contrasena_cambiada", { usuarioId: req.usuario!.id, email: req.usuario!.email });
       ponerCookieSesion(res, null);
       res.json({ ok: true });
     }),
@@ -353,7 +418,118 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
 
   // ---------- Superadmin (SuarEx) ----------
 
-  const soloSuperadmin = (req: Request, res: Response, next: NextFunction) => (req.usuario?.rol === "superadmin" ? next() : res.sendStatus(403));
+  // Lista opcional de IPs desde las que se puede usar el panel de SuarEx (ADMIN_IPS="1.2.3.4, 5.6.7.8")
+  const ipsAdmin = (process.env.ADMIN_IPS ?? "").split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+  const ipPermitida = (req: Request) => !ipsAdmin.length || ipsAdmin.includes(String(req.ip ?? "").replace(/^::ffff:/, ""));
+  /**
+   * Panel y API de SuarEx: solo el superadmin, con la sesión abierta con el segundo paso y desde
+   * una IP permitida. A los demás se les responde 404, como si no existiera.
+   */
+  const soloSuperadmin = (req: Request, res: Response, next: NextFunction) => {
+    const u = req.usuario;
+    if (esSuperadminVerificado(u) && ipPermitida(req)) return next();
+    if (u?.rol === "superadmin" && ipPermitida(req)) return res.status(403).json({ error: "Activa la verificación en dos pasos en /admin para usar el panel de SuarEx", dosPasos: true });
+    void registro.anotar(req, "acceso_denegado", { usuarioId: u?.id, email: u?.email, detalle: { ruta: req.originalUrl.slice(0, 200), rol: u?.rol ?? null } });
+    return res.status(404).json({ error: "No encontrado" });
+  };
+  /** Solo el rol superadmin (aunque aún no tenga el segundo paso): para activarlo. */
+  const superadminSinVerificar = (req: Request, res: Response, next: NextFunction) =>
+    req.usuario?.rol === "superadmin" && ipPermitida(req) ? next() : res.status(404).json({ error: "No encontrado" });
+
+  // ----- Verificación en dos pasos del superadmin -----
+  app.get(
+    "/api/admin/dos-pasos",
+    sesion,
+    superadminSinVerificar,
+    a(async (req, res) => {
+      const u = req.usuario!;
+      res.json({ activa: Boolean(u.dosPasosActivo), sesionVerificada: esSuperadminVerificado(u), codigosRestantes: u.dosPasosActivo ? await usuarios.codigosRecuperacionRestantes(u.id) : 0 });
+    }),
+  );
+  app.post(
+    "/api/admin/dos-pasos/preparar",
+    sesion,
+    superadminSinVerificar,
+    a(async (req, res) => {
+      const u = req.usuario!;
+      const secreto = await usuarios.prepararDosPasos(u.id);
+      if (!secreto) return res.status(409).json({ error: "La verificación en dos pasos ya está activada" });
+      const url = urlOtpauth(secreto, u.email, entorno.suarex.nombreComercial.split(" ")[0] || "SuarEx");
+      const qr = await QRCode.toString(url, { type: "svg", margin: 1, errorCorrectionLevel: "M" });
+      res.json({ secreto: secreto.replace(/(.{4})/g, "$1 ").trim(), url, qr });
+    }),
+  );
+  const codigosActivacion = limitador(6, 15 * 60_000);
+  app.post(
+    "/api/admin/dos-pasos/activar",
+    sesion,
+    superadminSinVerificar,
+    a(async (req, res) => {
+      const u = req.usuario!;
+      if (codigosActivacion.bloqueado(u.id)) return res.status(429).json({ error: "Demasiados intentos. Prueba en unos minutos." });
+      // Se pide otra vez la contraseña: una cookie robada no basta para poner un móvil ajeno
+      if (!(await usuarios.contrasenaCorrecta(u.id, String(req.body?.contrasena ?? "")))) {
+        codigosActivacion.fallo(u.id);
+        return res.status(400).json({ error: "La contraseña no es correcta" });
+      }
+      const codigos = await usuarios.activarDosPasos(u.id, String(req.body?.codigo ?? ""), leerCookie(req, COOKIE)!, reloj());
+      if (!codigos) {
+        codigosActivacion.fallo(u.id);
+        return res.status(400).json({ error: "El código no es correcto. Mira la hora del móvil y escribe el que sale ahora." });
+      }
+      await registro.anotar(req, "dos_pasos_activada", { usuarioId: u.id, email: u.email });
+      // Aviso por email: si no lo ha hecho él, sabrá que alguien tiene su contraseña
+      await correo({
+        para: u.email,
+        asunto: "Verificación en dos pasos activada",
+        nombreRemitente: entorno.suarex.nombreComercial,
+        texto: [
+          `Hola, ${u.nombre}:`,
+          "",
+          `Se acaba de activar la verificación en dos pasos en tu cuenta del panel de SuarEx desde la IP ${req.ip ?? "desconocida"}.`,
+          "",
+          "Si no has sido tú, cambia la contraseña y quita la verificación desde el servidor (npx tsx src/quitarDosPasos.ts tu@email) para volver a ponerla con tu móvil.",
+        ].join("\n"),
+      }).catch((e: Error) => console.error("[dos-pasos] No se pudo enviar el aviso:", e.message));
+      res.json({ ok: true, codigosRecuperacion: codigos });
+    }),
+  );
+  app.post(
+    "/api/admin/dos-pasos/codigos",
+    sesion,
+    soloSuperadmin,
+    a(async (req, res) => {
+      const u = req.usuario!;
+      if (!(await usuarios.contrasenaCorrecta(u.id, String(req.body?.contrasena ?? "")))) return res.status(400).json({ error: "La contraseña no es correcta" });
+      const codigos = await usuarios.nuevosCodigosRecuperacion(u.id);
+      await registro.anotar(req, "codigos_recuperacion_nuevos", { usuarioId: u.id, email: u.email });
+      res.json({ codigosRecuperacion: codigos });
+    }),
+  );
+
+  // ----- Registro de seguridad y sesiones abiertas -----
+  app.get(
+    "/api/admin/registro",
+    sesion,
+    soloSuperadmin,
+    a(async (req, res) => res.json(await registro.ultimas(Number(req.query.limite) || 100))),
+  );
+  app.get(
+    "/api/admin/sesiones",
+    sesion,
+    soloSuperadmin,
+    a(async (req, res) => res.json(await usuarios.sesionesDe(req.usuario!.id))),
+  );
+  app.post(
+    "/api/admin/sesiones/cerrar-otras",
+    sesion,
+    soloSuperadmin,
+    a(async (req, res) => {
+      const n = await usuarios.cerrarOtrasSesiones(req.usuario!.id, leerCookie(req, COOKIE)!);
+      await registro.anotar(req, "sesiones_cerradas", { usuarioId: req.usuario!.id, email: req.usuario!.email, detalle: { cerradas: n } });
+      res.json({ cerradas: n });
+    }),
+  );
 
   // Personas con acceso al panel de cada agencia (para el límite de usuarios del plan)
   const usuariosPorAgencia = async () =>
@@ -396,6 +572,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
         await db.query("delete from agencias where id = $1", [ag.id]);
         throw e;
       }
+      await registro.anotar(req, "agencia_creada", { usuarioId: req.usuario!.id, email: req.usuario!.email, detalle: { agenciaId: ag.id, nombre: ag.nombre, plan: ag.plan, adminEmail: String(admin.email).toLowerCase() } });
       res.json(ag);
     }),
   );
@@ -430,6 +607,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       if (!r.success) return res.status(400).json({ error: "Escribe la respuesta" });
       const inc = await motor.responderIncidenciaSuarex(String(req.params.id), req.usuario!, r.data.texto, r.data.estado);
       if (!inc) return res.sendStatus(404);
+      await registro.anotar(req, "incidencia_respondida", { usuarioId: req.usuario!.id, email: req.usuario!.email, detalle: { incidenciaId: inc.id, agenciaId: inc.agenciaId } });
       res.json(inc);
     }),
   );
@@ -443,6 +621,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       const inc = await motor.incidencias.porId(String(req.params.id));
       if (!inc) return res.sendStatus(404);
       await motor.incidencias.cambiarEstado(inc.id, estado as any);
+      await registro.anotar(req, "incidencia_estado", { usuarioId: req.usuario!.id, email: req.usuario!.email, detalle: { incidenciaId: inc.id, estado } });
       res.json(await motor.incidencias.porId(inc.id));
     }),
   );
@@ -457,7 +636,10 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       if (!p.success) return res.status(400).json({ error: p.error.issues[0].message });
       const id = String(req.params.id);
       if (!(await agencias.porId(id))) return res.sendStatus(404);
+      if (activa !== undefined && typeof activa !== "boolean") return res.status(400).json({ error: "activa tiene que ser true o false" });
+      if (modoDemo !== undefined && typeof modoDemo !== "boolean") return res.status(400).json({ error: "modoDemo tiene que ser true o false" });
       if (activa !== undefined || modoDemo !== undefined) await agencias.actualizar(id, { activa, modoDemo });
+      await registro.anotar(req, "agencia_cambiada", { usuarioId: req.usuario!.id, email: req.usuario!.email, detalle: { agenciaId: id, cambios: { activa, modoDemo, ...p.data } } });
       // Cambiar de plan es inmediato. Bajar no borra ni desactiva nada (ni usuarios ni datos).
       if (p.data.plan || p.data.plazo || p.data.planHasta !== undefined) await agencias.cambiarPlan(id, p.data, opciones.ahora?.() ?? new Date());
       const x = (await agencias.porId(id))!;
@@ -1014,10 +1196,12 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
 
   ag.get(
     "/incidencias",
+    lectura,
     a(async (req, res) => res.json(await motor.incidencias.listar({ agenciaId: idAg(req) }))),
   );
   ag.post(
     "/incidencias",
+    lectura,
     a(async (req, res) => {
       const r = esquemaIncidencia.safeParse(req.body);
       if (!r.success) return res.status(400).json({ error: "Pon un título y cuéntanos qué pasa" });
@@ -1027,6 +1211,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
   );
   ag.get(
     "/incidencias/:incId",
+    lectura,
     a(async (req, res) => {
       const inc = await motor.incidencias.porId(String(req.params.incId), idAg(req));
       if (!inc) return res.sendStatus(404);
@@ -1035,6 +1220,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
   );
   ag.post(
     "/incidencias/:incId/mensajes",
+    lectura,
     a(async (req, res) => {
       const texto = String(req.body?.texto ?? "").trim();
       if (!texto || texto.length > 5000) return res.status(400).json({ error: "Escribe el mensaje" });
@@ -1154,7 +1340,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       const puerto = Number(req.body?.puerto ?? 993) || 993;
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(usuario) || !contrasena) return res.status(400).json({ error: "Faltan el email y la contraseña de aplicación" });
       if (!host) return res.status(400).json({ error: "Indica el servidor IMAP de tu correo (por ejemplo imap.hostinger.com)" });
-      if (!/^[a-z0-9.-]+$/i.test(host) || puerto < 1 || puerto > 65535) return res.status(400).json({ error: "Servidor o puerto no válidos" });
+      if (!/^[a-z0-9.-]+$/i.test(host) || !puertoImapValido(puerto)) return res.status(400).json({ error: "Servidor o puerto no válidos (IMAP usa el 993 o el 143)" });
       const cred = { host, puerto, usuario, contrasena };
       try {
         await (opciones.imap ?? imapReal).probar(cred);
@@ -1809,7 +1995,31 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
   app.get("/app", (_req, res) => res.sendFile(path.join(publico, "app.html")));
   app.get("/entrar", (_req, res) => res.sendFile(path.join(publico, "entrar.html")));
   app.get("/contrasena", (_req, res) => res.sendFile(path.join(publico, "contrasena.html")));
-  app.get("/admin", (_req, res) => res.sendFile(path.join(publico, "admin.html")));
+  // Panel de SuarEx: las páginas no están en /public. Solo se sirven al superadmin con sesión (y
+  // con el segundo paso para el panel en sí). Para cualquier otro, /admin no existe (404).
+  const paginas = path.join(path.dirname(fileURLToPath(import.meta.url)), "paginas");
+  const cabecerasAdmin = {
+    "Cache-Control": "no-store",
+    "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    "X-Robots-Tag": "noindex, nofollow",
+  };
+  const paginaAdmin = (archivo: string, soloVerificado: boolean) =>
+    a(async (req, res) => {
+      const u = await usuarios.usuarioDeSesion(leerCookie(req, COOKIE)).catch(() => undefined);
+      const vale = u?.rol === "superadmin" && ipPermitida(req) && (!soloVerificado || esSuperadminVerificado(u));
+      if (!vale) {
+        if (u) void registro.anotar(req, "acceso_denegado", { usuarioId: u.id, email: u.email, detalle: { ruta: req.path, rol: u.rol } });
+        return res.status(404).type("text").send("Not found");
+      }
+      res.set(cabecerasAdmin);
+      // Sin el segundo paso, en /admin solo se puede activar
+      const elegido = archivo === "admin.html" && !esSuperadminVerificado(u) ? "admin-dos-pasos.html" : archivo;
+      res.sendFile(path.join(paginas, elegido));
+    });
+  app.get("/admin", paginaAdmin("admin.html", false));
+  app.get("/admin/panel.js", paginaAdmin("admin.js", true));
+  app.get("/admin/dos-pasos.js", paginaAdmin("admin-dos-pasos.js", false));
+  app.get("/admin.html", (_req, res) => res.status(404).type("text").send("Not found"));
   app.use(express.static(publico, { index: false }));
 
   app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {

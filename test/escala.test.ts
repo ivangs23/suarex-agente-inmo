@@ -75,7 +75,7 @@ test("F10: el panel de SuarEx ve el uso y el gasto del mes por agencia; las agen
   await t.motor.esperar();
   await t.post(t.A + "/prueba", { texto: "Hola" });
 
-  assert.equal((await t.pedir("GET", "/api/admin/uso")).status, 403);
+  assert.equal((await t.pedir("GET", "/api/admin/uso")).status, 404);
   const yo = (await t.entrar("yo@suarex.es"))!;
   const r = await t.pedir("GET", "/api/admin/uso", undefined, yo);
   assert.equal(r.status, 200);

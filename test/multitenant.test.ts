@@ -76,7 +76,7 @@ test("roles: un comercial atiende pero no configura; solo SuarEx crea agencias",
   assert.equal((await t.pedir("GET", t.A + "/estado", undefined, marta)).status, 200);
   assert.equal((await t.pedir("GET", t.A + "/config", undefined, marta)).status, 403);
   assert.equal((await t.pedir("PUT", t.A + "/inmuebles/X-1", {}, marta)).status, 403);
-  assert.equal((await t.pedir("POST", "/api/admin/agencias", { nombre: "X" })).status, 403, "un admin de agencia no crea agencias");
+  assert.equal((await t.pedir("POST", "/api/admin/agencias", { nombre: "X" })).status, 404, "un admin de agencia no crea agencias");
   assert.equal((await t.pedir("POST", t.A + "/usuarios", { email: "x@x.es", nombre: "X", contrasena: CLAVE, rol: "superadmin" })).status, 400);
 });
 

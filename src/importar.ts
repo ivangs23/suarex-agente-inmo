@@ -1,3 +1,4 @@
+import { sinFormula } from "./csv.js";
 import type { Comercial } from "./tipos.js";
 import { esquemaInmueble } from "./validacion.js";
 
@@ -158,7 +159,7 @@ export function filasAInmuebles(csv: string, comerciales: Comercial[]): Resultad
 /** Exporta la cartera al mismo formato que se importa (separador «;», como el Excel español). */
 export function inmueblesACsv(inmuebles: Record<string, unknown>[], comerciales: Comercial[]): string {
   const celda = (x: unknown) => {
-    const s = Array.isArray(x) ? x.join(", ") : x == null ? "" : String(x);
+    const s = sinFormula(Array.isArray(x) ? x.join(", ") : x == null ? "" : String(x));
     return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const nombre = (id: unknown) => comerciales.find((c) => c.id === id)?.nombre ?? "";

@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import nodemailer, { type Transporter } from "nodemailer";
 import { entorno } from "./config.js";
 import { normalizarTelefono } from "./repo.js";
+import { postExterno } from "./redSegura.js";
 
 /**
  * Envío real por WhatsApp Cloud API, email (SMTP) y webhook de CRM.
@@ -295,11 +296,9 @@ export async function enviarEmail(d: { para: string; asunto: string; texto: stri
 export async function notificarCrm(url: string | undefined, evento: string, datos: unknown) {
   if (!url) return;
   try {
-    await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ evento, datos, en: new Date().toISOString() }),
-    });
+    // Solo a una dirección https pública, sin seguir redirecciones (evita usar el webhook para
+    // llegar a la red interna del servidor) y con 10 s como mucho
+    await postExterno(url, JSON.stringify({ evento, datos, en: new Date().toISOString() }));
   } catch (err) {
     console.error("[crm] no se pudo notificar:", (err as Error).message);
   }

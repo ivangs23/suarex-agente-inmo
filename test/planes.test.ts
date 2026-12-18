@@ -82,7 +82,7 @@ test("planes: SuarEx elige y cambia el plan desde /admin y la agencia lo ve en Â
   assert.equal(cfg.plan.funciones.ia_autonoma.planNecesarioNombre, "Asistente");
 
   // La agencia no puede cambiar su plan
-  assert.equal((await t.pedir("PUT", `/api/admin/agencias/${b.id}`, { plan: "agencia" }, cookieB)).status, 403);
+  assert.equal((await t.pedir("PUT", `/api/admin/agencias/${b.id}`, { plan: "agencia" }, cookieB)).status, 404);
   const tras = (await t.pedir("PUT", `/api/agencias/${b.id}/config`, { nombre: "Fincas Sur", config: cfg.config, plan: "agencia" }, cookieB));
   assert.ok(tras.status < 500);
   assert.equal((await t.agencias.porId(b.id))!.plan, "esencial");

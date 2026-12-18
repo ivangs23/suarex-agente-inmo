@@ -5,6 +5,7 @@
 import { ImapFlow } from "imapflow";
 import { simpleParser, type AddressObject } from "mailparser";
 import { normalizarEmailEntrante, type EmailEntrante } from "./emailEntrante.js";
+import { comprobarHostPublico } from "./redSegura.js";
 
 export interface CredencialesBuzon {
   host: string;
@@ -85,8 +86,13 @@ export async function leerMensaje(fuente: Buffer | string): Promise<EmailEntrant
   });
 }
 
+/** Puertos de IMAP que se aceptan: los habituales o uno alto (nunca 22, 80, 5432…). */
+export const puertoImapValido = (p: number) => Number.isInteger(p) && (p === 143 || p === 993 || (p >= 1024 && p <= 65535));
+
 export const imapReal: ClienteBuzon = {
   async probar(cred) {
+    // Nunca contra la red interna del servidor (SSRF): ni localhost, ni Docker, ni la red local
+    await comprobarHostPublico(cred.host);
     const c = cliente(cred);
     try {
       await c.connect();
@@ -99,6 +105,7 @@ export const imapReal: ClienteBuzon = {
   },
 
   async leer(cred, desde, maximo) {
+    await comprobarHostPublico(cred.host);
     const c = cliente(cred);
     try {
       await c.connect();

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex, nofollow" />
+<title>Verificación en dos pasos · SuarEx</title>
+<link rel="stylesheet" href="/estilos.css" />
+</head>
+<body class="acceso">
+<form class="tarjeta caja" id="form" style="max-width:460px">
+  <h1>Activa la <span class="serif">verificación en dos pasos</span></h1>
+  <div class="ayuda">El panel de SuarEx abre todas las agencias. Para usarlo, además de la contraseña hace falta un código de tu móvil que cambia cada 30 segundos.</div>
+  <ol class="ayuda" style="padding-left:18px">
+    <li>Instala en el móvil una app de verificación: Google Authenticator, Microsoft Authenticator, 1Password o Authy.</li>
+    <li>Escanea este código QR con la app (o escribe la clave a mano).</li>
+    <li>Escribe aquí el código de 6 cifras que te sale y tu contraseña.</li>
+  </ol>
+  <div id="qr" style="width:220px;height:220px;margin:8px auto;background:#fff"></div>
+  <p class="ayuda" style="text-align:center">Clave: <code id="secreto" style="user-select:all"></code></p>
+  <div class="campo"><label>Código de 6 cifras</label><input name="codigo" inputmode="numeric" autocomplete="one-time-code" pattern="\d{3}\s?\d{3}" maxlength="7" required /></div>
+  <div class="campo"><label>Tu contraseña</label><input name="contrasena" type="password" autocomplete="current-password" required /></div>
+  <p class="error" id="error"></p>
+  <button class="primario">Activar</button>
+  <p class="ayuda" style="text-align:center;margin-top:14px"><button type="button" class="enlace" id="salir">Salir</button></p>
+</form>
+<div class="tarjeta caja" id="hecho" hidden style="max-width:460px">
+  <h1>Listo, <span class="serif">activada</span></h1>
+  <div class="ayuda">Guarda estos códigos de recuperación en un sitio seguro (fuera del ordenador). Cada uno sirve una vez en lugar del código del móvil, por si lo pierdes. No se vuelven a enseñar.</div>
+  <pre id="codigos" style="font-size:16px;letter-spacing:1px;text-align:center"></pre>
+  <button class="primario" id="seguir">Ya los he guardado, ir al panel</button>
+</div>
+<script type="module" src="/admin/dos-pasos.js"></script>
+</body>
+</html>

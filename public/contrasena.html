@@ -63,9 +63,10 @@
     if (f.contrasena.value !== f.repetida.value) return ($("error").textContent = "Las dos contraseñas no coinciden");
     $("boton").disabled = true;
     try {
-      await post("/api/auth/contrasena-nueva", { token, contrasena: f.contrasena.value });
+      const r = await post("/api/auth/contrasena-nueva", { token, contrasena: f.contrasena.value });
       history.replaceState(null, "", "/contrasena");
-      location.href = "/app";
+      // Con verificación en dos pasos hay que entrar con la contraseña nueva y el código del móvil
+      location.href = r.entrar ? "/entrar" : "/app";
     } catch (err) {
       $("error").textContent = err.message;
       $("boton").disabled = false;

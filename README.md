@@ -33,9 +33,11 @@ En el primer arranque se crean tu usuario de SuarEx y la agencia demo. Sin `DATA
 
 | Quién | Qué ve |
 |---|---|
-| **SuarEx** (superadmin) | `/admin`: da de alta agencias con su primer administrador, las activa o desactiva y pone o quita el modo demo. Puede abrir el panel de cualquier agencia. |
+| **SuarEx** (superadmin) | `/admin` (con verificación en dos pasos obligatoria; para cualquier otro usuario `/admin` no existe): da de alta agencias con su primer administrador, las activa o desactiva y pone o quita el modo demo. Puede abrir el panel de cualquier agencia. |
 | **Administrador de la agencia** | `/app`: conversaciones, inmuebles, equipo (comerciales y usuarios), configuración del asistente y conexión de WhatsApp y email. |
 | **Comercial** | `/app`: conversaciones, agenda, avisos y cartera. Puede tomar una conversación y responder él. No configura nada. |
+
+**Seguridad.** Ver [docs/seguridad.md](docs/seguridad.md): verificación en dos pasos del superadmin, bloqueo por intentos, registro de seguridad y qué hacer si se pierde el móvil.
 
 **Accesos.** Al crear un usuario sin contraseña le llega un email para ponerla él (caduca en 3 días). En la entrada, «¿Has olvidado tu contraseña?» manda un enlace de un solo uso que caduca en 1 hora. Ambos necesitan el email saliente (`SMTP_HOST`); sin él, al crear el usuario el panel enseña el enlace para pasárselo a mano.
 
