@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { Contexto } from "./herramientas.js";
-import { definiciones, ejecutar } from "./herramientas.js";
+import { definicionesPara, ejecutar } from "./herramientas.js";
 import { promptSistema } from "./prompt.js";
 import { entorno } from "./config.js";
 import type { Canal, Lead } from "./tipos.js";
@@ -75,7 +75,7 @@ export class Agente {
    * Redacta (sin enviar ni tocar el historial) la próxima respuesta para que una persona del
    * equipo la revise. No usa herramientas: trabaja con la conversación visible y la ficha.
    */
-  async sugerir(lead: Lead, quien: string): Promise<string> {
+  async sugerir(lead: Lead, quien: string, o: { privacidad?: string } = {}): Promise<string> {
     const nombres = { lead: lead.nombre ?? "Cliente", agente: "Asistente", comercial: "Agencia", sistema: "Nota interna" };
     const conversacion = lead.mensajes
       .slice(-30)
@@ -87,7 +87,7 @@ export class Agente {
     ].filter(Boolean).join("\n");
     const canal = lead.canal === "email" ? "email" : lead.canal === "telegram" ? "Telegram" : "WhatsApp";
     const peticion = `${this.cabecera(lead.canal)}
-[Petición interna del equipo, no del cliente: ${quien}, de la agencia, lleva esta conversación y quiere un borrador de su próxima respuesta al cliente por ${canal}. Escríbelo en primera persona como ${quien} (una persona de la agencia, no el asistente automático), breve y en el tono de la agencia. Usa solo datos de la cartera y de esta conversación; si falta un dato, déjalo entre [corchetes] para que lo complete. Devuelve solo el texto del mensaje, sin comillas ni explicaciones.]
+[Petición interna del equipo, no del cliente: ${quien}, de la agencia, lleva esta conversación y quiere un borrador de su próxima respuesta al cliente por ${canal}. Escríbelo en primera persona como ${quien} (una persona de la agencia, no el asistente automático), breve y en el tono de la agencia. Usa solo datos de la cartera y de esta conversación; si falta un dato, déjalo entre [corchetes] para que lo complete. Devuelve solo el texto del mensaje, sin comillas ni explicaciones.${o.privacidad ? ` Es la primera respuesta a este contacto: añade al final una línea breve de privacidad (usaremos sus datos solo para gestionar su consulta; política en ${o.privacidad}).` : ""}]
 
 Ficha del contacto:
 ${ficha || "(sin datos)"}
@@ -143,7 +143,7 @@ ${conversacion || "(sin mensajes)"}`;
         model: entorno.modelo,
         max_tokens: 16000,
         system: [{ type: "text", text: this.sistema, cache_control: { type: "ephemeral" } }],
-        tools: definiciones,
+        tools: definicionesPara(this.ctx.agencia),
         messages: historial,
         cache_control: { type: "ephemeral" },
         output_config: { effort: entorno.esfuerzo },

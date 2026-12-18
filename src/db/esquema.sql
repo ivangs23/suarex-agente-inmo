@@ -340,3 +340,8 @@ alter table agencias add column if not exists plan text not null default 'agenci
 alter table agencias add column if not exists plazo text not null default 'mensual' check (plazo in ('mensual', 'anual', 'bianual'));
 alter table agencias add column if not exists plan_desde timestamptz not null default now();
 alter table agencias add column if not exists plan_hasta date;
+
+-- Plan Esencial: el asistente no contesta solo; deja aquí la respuesta sugerida para que una persona
+-- la revise y la envíe. Se borra al enviar cualquier respuesta del equipo.
+alter table leads add column if not exists borrador text;
+alter table leads add column if not exists borrador_en timestamptz;

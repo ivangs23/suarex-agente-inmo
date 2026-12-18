@@ -1,5 +1,6 @@
 import type { Agencia, Comercial, Inmueble } from "./tipos.js";
 import { urlPrivacidad } from "./legal.js";
+import { tiene } from "./planes.js";
 
 /**
  * Prompt de sistema. Es estable entre peticiones (sin fecha ni datos del lead)
@@ -71,10 +72,19 @@ Comerciales:
 ${comerciales}
 
 Cartera actual (resumen; usa las herramientas para el detalle):
-${cartera || "(la agencia todavía no ha cargado inmuebles)"}`;
+${cartera || "(la agencia todavía no ha cargado inmuebles)"}${limitesDelPlan(ag)}`;
 }
 
 export function formatoPrecio(i: Inmueble) {
   const n = new Intl.NumberFormat("es-ES").format(i.precio);
   return i.operacion === "venta" ? `${n} €` : `${n} €/mes`;
+}
+
+/** Lo que el plan de la agencia no incluye, para que el asistente no prometa lo que no hará. */
+function limitesDelPlan(ag: Agencia): string {
+  const l: string[] = [];
+  if (!tiene(ag, "agenda_ia"))
+    l.push("- No puedes agendar visitas ni valoraciones (no tienes esas herramientas). Cuando quiera visitar, pídele nombre, teléfono y qué días y horas le van bien, y pásaselo al comercial con avisar_comercial: él le confirma la hora.");
+  if (!tiene(ag, "cualificacion")) l.push("- No puntúes la temperatura del contacto: guarda solo los datos que te dé.");
+  return l.length ? `\n\nLímites de esta agencia (mandan sobre lo anterior):\n${l.join("\n")}` : "";
 }

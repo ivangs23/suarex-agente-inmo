@@ -19,6 +19,8 @@ import { AsistenteInterno } from "./interno.js";
 import { Incidencias, type Incidencia, type TipoIncidencia } from "./incidencias.js";
 import { aQuienLeEncaja, cruzables, motivoDeCambio, textoPropuesta } from "./cruce.js";
 import { formatoPrecio } from "./prompt.js";
+import { PLANES, planMinimo, tiene } from "./planes.js";
+import { urlPrivacidad } from "./legal.js";
 
 /** Plantilla de WhatsApp para proponer un piso pasadas las 24 h: {{1}} nombre, {{2}} el piso, {{3}} precio y zona. */
 export const PLANTILLA_NOVEDAD = "novedad_inmueble";
@@ -30,6 +32,9 @@ export const urlFoto = (id: string) => `${entorno.urlBase}/fotos/${id}.jpg`;
 const VENTANA_WHATSAPP_MS = 24 * 3_600_000;
 
 type Ctx = Contexto & { cred: canales.CredWhatsApp | null; tg: string | null };
+
+/** El webhook de eventos solo se llama si el plan lo incluye. */
+const urlWebhook = (a: Agencia) => (tiene(a, "webhook") ? a.config.crmWebhookUrl : undefined);
 
 /**
  * Orquesta todas las agencias: entrada de mensajes, cola por contacto, envíos
@@ -224,7 +229,7 @@ export class Motor {
       cred,
       tg: tg?.token ?? null,
       ahora: this.opciones.ahora,
-      alNotificar: (evento, datos) => canales.notificarCrm(agencia.config.crmWebhookUrl, evento, datos),
+      alNotificar: (evento, datos) => canales.notificarCrm(urlWebhook(agencia), evento, datos),
       refrescarCalendario: (comercialId) => this.refrescarCalendarios(agencia, { soloComercial: comercialId, edadMaxMs: 2 * 60_000 }).then(() => {}),
       enviarFotos: (lead, i, ids) => this.enviarFotos({ agencia, repo, cred, tg: tg?.token ?? null }, lead, i, ids),
     };
@@ -268,6 +273,9 @@ export class Motor {
   async cruzarInmueble(agenciaId: string, antes: Inmueble | undefined, despues: Inmueble, motivoForzado?: PropuestaCruce["motivo"]) {
     const motivo = motivoForzado ?? motivoDeCambio(antes, despues);
     if (!motivo) return [];
+    // Oportunidades (cruce de cartera con demanda): solo en el plan que las incluye
+    const ag = await this.agencias.porId(agenciaId);
+    if (!ag || !tiene(ag, "oportunidades")) return [];
     const repo = this.repo(agenciaId);
     const [leads, inmuebles, operaciones, ya] = await Promise.all([repo.leads(500), repo.inmuebles(), repo.operaciones(), repo.yaPropuestos()]);
     const actual = inmuebles.find((i) => i.ref === despues.ref) ?? despues;
@@ -302,6 +310,8 @@ export class Motor {
   /** Envía la propuesta al contacto (con el texto que haya dejado el equipo) y la anota para el asistente. */
   async enviarPropuesta(agenciaId: string, id: string, texto: string, quien: string) {
     const ctx = await this.contexto(agenciaId);
+    // Al bajar de plan, las oportunidades pendientes se quedan como están, pero no se envían
+    if (!tiene(ctx.agencia, "oportunidades")) throw new ErrorDePlan("oportunidades");
     const p = await ctx.repo.propuesta(id);
     if (!p || p.estado !== "pendiente") throw new Error("Esta propuesta ya no está pendiente");
     const lead = await ctx.repo.lead(p.leadId);
@@ -647,6 +657,11 @@ export class Motor {
     }
     await repo.anadirMensaje(lead.id, { de: "lead", canal: "email", texto: emailOriginal.texto, asunto: emailOriginal.asunto });
     const id = lead.id;
+    // Plan sin respuesta automática: se deja la respuesta sugerida para que el equipo la envíe
+    if (!tiene(ctx.agencia, "ia_autonoma")) {
+      await this.encolar(id, () => this.dejarBorrador(ctx, id, `Nuevo contacto de ${d.portal}${d.ref ? ` por ${d.ref}` : ""}: ${d.mensaje || "(sin mensaje)"}`));
+      return (await repo.lead(id))!;
+    }
     const agente = new Agente(ctx, this.llamar);
     const contexto = `${agente.cabecera("email")}
 [Evento interno: nuevo contacto desde el portal ${d.portal} por el inmueble ${d.ref ?? "(sin referencia)"}. Respóndele por email. Datos que dejó: nombre ${d.nombre ?? "-"}, email ${d.email ?? "-"}, teléfono ${d.telefono ?? "-"}. Si tiene teléfono, el sistema le enviará además un WhatsApp para que pueda seguir por ahí si lo prefiere.]
@@ -710,9 +725,32 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
       const ctx = await this.contexto(p.agenciaId);
       const lead = await ctx.repo.lead(leadId);
       if (!lead || lead.estado === "humano" || lead.estado === "descartado") return;
+      if (!tiene(ctx.agencia, "ia_autonoma")) return this.dejarBorrador(ctx, leadId, p.textos.join(" "));
       const agente = new Agente(ctx, this.llamar);
       await this.turnoYEnviar(ctx, leadId, `${agente.cabecera(lead.canal)}\n${p.textos.join("\n")}`, lead.canal, p.archivos);
     });
+  }
+
+  /**
+   * Plan sin respuesta automática (Esencial): el asistente redacta la respuesta pero no la envía.
+   * La deja en la ficha como respuesta sugerida y avisa al equipo, que la revisa y la envía.
+   */
+  private async dejarBorrador(ctx: Ctx, leadId: string, recibido: string) {
+    const lead = await ctx.repo.lead(leadId);
+    if (!lead) return;
+    const quien = ctx.comerciales.find((c) => c.id === lead.comercialId)?.nombre ?? `el equipo de ${ctx.agencia.nombre}`;
+    const primera = !lead.mensajes.some((m) => m.de === "agente" || m.de === "comercial");
+    const nombre = lead.nombre ?? "Un contacto";
+    try {
+      const texto = await new Agente(ctx, this.llamar).sugerir(lead, quien, primera ? { privacidad: urlPrivacidad(ctx.agencia) } : {});
+      await ctx.repo.actualizarLead(leadId, { borrador: texto, borradorEn: this.opciones.ahora().toISOString() });
+      const aviso = await ctx.repo.crearAviso({ leadId, comercialId: lead.comercialId, tipo: "humano", urgencia: "normal", texto: `${nombre} ha escrito: ${recibido.slice(0, 200)}. Tienes una respuesta sugerida para revisar y enviar.` });
+      ctx.alNotificar?.("humano", { aviso, lead: await ctx.repo.lead(leadId) });
+      await this.arreglado(ctx.agencia.id, "asistente");
+    } catch (err) {
+      console.error(`[borrador ${ctx.agencia.slug}]`, (err as Error).message);
+      await ctx.repo.crearAviso({ leadId, comercialId: lead.comercialId, tipo: "humano", urgencia: "alta", texto: `${nombre} ha escrito: ${recibido.slice(0, 200)}. No se ha podido preparar una respuesta sugerida: contéstale tú.` });
+    }
   }
 
   private async turnoYEnviar(ctx: Ctx, leadId: string, texto: string, canal: Canal, archivos: ArchivoParaModelo[] = []) {
@@ -769,7 +807,7 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
       });
       await ctx.repo.anadirMensaje(leadId, { de, canal, texto, asunto });
     }
-    canales.notificarCrm(ctx.agencia.config.crmWebhookUrl, "mensaje_enviado", { leadId, canal, texto, de });
+    canales.notificarCrm(urlWebhook(ctx.agencia), "mensaje_enviado", { leadId, canal, texto, de });
   }
 
   private async enviarPlantilla(ctx: Ctx, lead: Lead, nombre: string, extra: string[] = [], ref = lead.inmuebleRef, de: "agente" | "comercial" = "agente") {
@@ -798,6 +836,7 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
     }
     await this.encolar(leadId, async () => {
       await this.enviar(ctx, leadId, texto, lead.canal, "comercial");
+      if (lead.borrador) await ctx.repo.actualizarLead(leadId, { borrador: null, borradorEn: null });
       await ctx.repo.anadirHistorial(
         leadId,
         { role: "user", content: [{ type: "text", text: `[Evento interno: ${quien}, de la agencia, ha escrito al contacto: «${texto}»]` }] },
@@ -865,6 +904,7 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
     await this.encolar(leadId, async () => {
       await this.enviarPlantilla(ctx, lead, nombre, [], lead.inmuebleRef, "comercial");
       if (lead.canal !== "whatsapp") await ctx.repo.actualizarLead(leadId, { canal: "whatsapp" });
+      if (lead.borrador) await ctx.repo.actualizarLead(leadId, { borrador: null, borradorEn: null });
       await ctx.repo.anadirHistorial(
         leadId,
         { role: "user", content: [{ type: "text", text: `[Evento interno: ${quien}, de la agencia, ha escrito al contacto por WhatsApp con la plantilla «${nombre}».]` }] },
@@ -1060,6 +1100,11 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
             await this.enviarPlantilla(ctx, lead, PLANTILLA_OPINION, [], v.ref);
             return;
           }
+          if (!tiene(ctx.agencia, "ia_autonoma")) {
+            // Sin respuesta automática, la pregunta la hace una persona
+            await ctx.repo.crearAviso({ comercialId: v.comercialId, leadId: lead.id, tipo: "visita", urgencia: "normal", texto: `Pregunta a ${lead.nombre ?? "el contacto"} qué le pareció ${v.ref}.` });
+            return;
+          }
           const agente = new Agente(ctx, this.llamar);
           await this.turnoYEnviar(
             ctx,
@@ -1082,6 +1127,8 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
   /** Envía el siguiente seguimiento a quien lleve el tiempo configurado sin responder. `forzar` ignora los tiempos (demo). */
   async seguimientos(agenciaId: string, forzar = false) {
     const ctx = await this.contexto(agenciaId);
+    // Seguimiento automático: solo en los planes que lo incluyen
+    if (!tiene(ctx.agencia, "seguimiento_auto")) return [];
     const tiempos = ctx.agencia.config.seguimientos.minutosTrasSilencio;
     const ahora = this.opciones.ahora().getTime();
     const enviados: string[] = [];
@@ -1155,4 +1202,11 @@ export function plantillasParaEquipo(config: Agencia["config"]) {
   return Object.entries(config.whatsapp.plantillas)
     .filter(([, texto]) => Math.max(0, ...[...texto.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1]))) <= 2)
     .map(([nombre, texto]) => ({ nombre, texto }));
+}
+
+/** Una acción que el plan de la agencia no incluye: el panel responde 403 con el plan necesario. */
+export class ErrorDePlan extends Error {
+  constructor(public funcion: import("./planes.js").Funcion) {
+    super(`Tu plan no incluye esta función. Está disponible en el plan ${PLANES[planMinimo(funcion)].nombre}.`);
+  }
 }

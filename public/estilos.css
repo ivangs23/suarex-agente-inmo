@@ -966,3 +966,5 @@ dialog.dlg-cliente[open] { display: flex; }
 .plan-funciones .incluida span { color: #0f766e; font-weight: 600; }
 .plan-funciones .bloqueada { color: var(--muted); }
 .plan-funciones small { font-size: 11px; border-radius: 999px; padding: 1px 8px; background: rgba(15, 44, 38, .06); }
+.candado { font-size: 11px; font-weight: 500; color: var(--muted); border-radius: 999px; padding: 1px 8px; background: rgba(15, 44, 38, .06); white-space: nowrap; }
+.aviso-borrador { margin: 0 12px 6px; padding: 7px 11px; border-radius: 10px; font-size: 12.5px; background: #fef9c3; color: #713f12; }
