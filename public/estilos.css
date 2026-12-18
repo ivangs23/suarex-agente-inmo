@@ -957,3 +957,12 @@ dialog.dlg-cliente[open] { display: flex; }
   .cl-tabla td:nth-child(2) { padding-right: 48px; flex-wrap: wrap; gap: 4px 8px; }
   .cl-tabla td:nth-child(2) .cl-origen { flex-basis: 100%; text-align: right; }
 }
+
+/* Tarjeta «Tu plan» (Configuración) */
+.plan-resumen { margin: 2px 0 10px; font-size: 13.5px; }
+.plan-nombre { font-size: 15px; }
+.plan-funciones { list-style: none; padding: 0; margin: 0 0 6px; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px 16px; font-size: 13px; }
+.plan-funciones li { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.plan-funciones .incluida span { color: #0f766e; font-weight: 600; }
+.plan-funciones .bloqueada { color: var(--muted); }
+.plan-funciones small { font-size: 11px; border-radius: 999px; padding: 1px 8px; background: rgba(15, 44, 38, .06); }

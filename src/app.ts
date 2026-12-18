@@ -9,7 +9,8 @@ import { llamadaReal, type LlamadaModelo } from "./agente.js";
 import { bus } from "./repo.js";
 import * as canales from "./canales.js";
 import { emailDePortalDeEjemplo, esEmailDePortal, leerEmailPortal } from "./portal.js";
-import { esquemaBusquedas, esquemaComercial, esquemaConfig, esquemaEdicionLead, esquemaInmueble, esquemaNuevoLead } from "./validacion.js";
+import { esquemaBusquedas, esquemaComercial, esquemaConfig, esquemaEdicionLead, esquemaInmueble, esquemaNuevoLead, esquemaPlanAgencia } from "./validacion.js";
+import { resumenPlan } from "./planes.js";
 import crypto, { randomUUID } from "node:crypto";
 import { normalizarEmailEntrante } from "./emailEntrante.js";
 import { calendarioIcs } from "./ical.js";
@@ -265,7 +266,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     a(async (req, res) => {
       const u = req.usuario!;
       const lista = u.rol === "superadmin" ? await agencias.listar() : [await agencias.porId(u.agenciaId!)].filter(Boolean);
-      res.json({ usuario: u, agencias: lista.map((x) => ({ id: x!.id, nombre: x!.nombre, slug: x!.slug, modoDemo: x!.modoDemo, activa: x!.activa })) });
+      res.json({ usuario: u, agencias: lista.map((x) => ({ id: x!.id, nombre: x!.nombre, slug: x!.slug, modoDemo: x!.modoDemo, activa: x!.activa, plan: x!.plan })) });
     }),
   );
 
@@ -354,7 +355,18 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
 
   const soloSuperadmin = (req: Request, res: Response, next: NextFunction) => (req.usuario?.rol === "superadmin" ? next() : res.sendStatus(403));
 
-  app.get("/api/admin/agencias", sesion, soloSuperadmin, a(async (_req, res) => res.json(await agencias.listar())));
+  // Personas con acceso al panel de cada agencia (para el límite de usuarios del plan)
+  const usuariosPorAgencia = async () =>
+    new Map((await db.query("select agencia_id, count(*)::int as n from usuarios where agencia_id is not null group by agencia_id")).map((f: any) => [f.agencia_id, f.n]));
+  app.get(
+    "/api/admin/agencias",
+    sesion,
+    soloSuperadmin,
+    a(async (_req, res) => {
+      const [lista, n] = await Promise.all([agencias.listar(), usuariosPorAgencia()]);
+      res.json(lista.map((x) => ({ ...x, usuarios: n.get(x.id) ?? 0 })));
+    }),
+  );
   // Uso y gasto por agencia en un mes, para el panel de SuarEx
   app.get(
     "/api/admin/uso",
@@ -375,7 +387,9 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     a(async (req, res) => {
       const { nombre, modoDemo = false, admin } = req.body ?? {};
       if (!nombre || !admin?.email || !admin?.contrasena) return res.status(400).json({ error: "Faltan el nombre de la agencia y el email y la contraseña de su administrador" });
-      const ag = await agencias.crear({ nombre, modoDemo });
+      const p = esquemaPlanAgencia.safeParse({ plan: req.body?.plan, plazo: req.body?.plazo });
+      if (!p.success) return res.status(400).json({ error: p.error.issues[0].message });
+      const ag = await agencias.crear({ nombre, modoDemo, plan: p.data.plan, plazo: p.data.plazo });
       try {
         await usuarios.crear({ email: admin.email, nombre: admin.nombre ?? admin.email, contrasena: admin.contrasena, rol: "admin", agenciaId: ag.id });
       } catch (e) {
@@ -438,8 +452,16 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     sesion,
     soloSuperadmin,
     a(async (req, res) => {
-      const { activa, modoDemo } = req.body ?? {};
-      res.json(await agencias.actualizar(String(req.params.id), { activa, modoDemo }));
+      const { activa, modoDemo, plan, plazo, planHasta } = req.body ?? {};
+      const p = esquemaPlanAgencia.safeParse({ plan, plazo, planHasta });
+      if (!p.success) return res.status(400).json({ error: p.error.issues[0].message });
+      const id = String(req.params.id);
+      if (!(await agencias.porId(id))) return res.sendStatus(404);
+      if (activa !== undefined || modoDemo !== undefined) await agencias.actualizar(id, { activa, modoDemo });
+      // Cambiar de plan es inmediato. Bajar no borra ni desactiva nada (ni usuarios ni datos).
+      if (p.data.plan || p.data.plazo || p.data.planHasta !== undefined) await agencias.cambiarPlan(id, p.data, opciones.ahora?.() ?? new Date());
+      const x = (await agencias.porId(id))!;
+      res.json({ ...x, usuarios: (await usuariosPorAgencia()).get(id) ?? 0 });
     }),
   );
 
@@ -894,6 +916,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       res.json({
         nombre: x.nombre,
         config: x.config,
+        plan: resumenPlan(x, (await usuarios.deAgencia(x.id)).length),
         integraciones: {
           emailWebhook: `${entorno.urlBase}/webhooks/email/${x.emailToken}`,
           emailDireccion: entorno.email.dominioEntrante ? `${x.emailToken}@${entorno.email.dominioEntrante}` : null,

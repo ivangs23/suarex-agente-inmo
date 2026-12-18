@@ -28,8 +28,8 @@
     </div>
     <div class="tarjeta">
       <h3>Clientes</h3>
-      <table><thead><tr><th>Agencia</th><th>Alta</th><th>WhatsApp</th><th>Activa</th><th>Modo demo</th><th></th></tr></thead><tbody id="tabla"></tbody></table>
-      <p class="ayuda">Una agencia inactiva no puede entrar al panel. En modo demo aparece el simulador de leads.</p>
+      <div style="overflow-x:auto"><table><thead><tr><th>Agencia</th><th>Alta</th><th>Plan</th><th>Plazo</th><th>Pagado hasta</th><th>Usuarios</th><th>WhatsApp</th><th>Activa</th><th>Modo demo</th><th></th></tr></thead><tbody id="tabla"></tbody></table></div>
+      <p class="ayuda">Una agencia inactiva no puede entrar al panel. En modo demo aparece el simulador de leads. El cambio de plan es inmediato; bajar de plan no borra datos ni usuarios, solo impide crear más de los que incluye. La app no cobra: el plan y el plazo son lo contratado fuera.</p>
     </div>
     <form class="tarjeta" id="form-alta">
       <h3>Dar de alta una agencia</h3>
@@ -38,6 +38,8 @@
         <div class="campo"><label>Nombre del administrador</label><input name="adminNombre" required /></div>
         <div class="campo"><label>Email del administrador</label><input name="adminEmail" type="email" required /></div>
         <div class="campo"><label>Contraseña inicial (mín. 10)</label><input name="adminContrasena" type="password" minlength="10" required autocomplete="new-password" /></div>
+        <div class="campo"><label>Plan</label><select name="plan"><option value="esencial">Esencial (hasta 3 usuarios)</option><option value="asistente">Asistente (hasta 5 usuarios)</option><option value="agencia" selected>Agencia (hasta 10 usuarios)</option></select></div>
+        <div class="campo"><label>Plazo</label><select name="plazo"><option value="mensual">Mensual</option><option value="anual">Anual</option><option value="bianual">2 años</option></select></div>
         <div class="campo"><label><input type="checkbox" name="modoDemo" style="width:auto" /> Empezar en modo demo</label></div>
       </div>
       <div class="fila-botones"><span id="estado"></span><button class="primario">Crear agencia</button></div>
@@ -67,6 +69,9 @@
     return r.json();
   }
   let agencias = [];
+  const PLANES = { esencial: ["Esencial", 3], asistente: ["Asistente", 5], agencia: ["Agencia", 10] };
+  const PLAZOS = { mensual: "Mensual", anual: "Anual", bianual: "2 años" };
+  const opciones = (o, v) => Object.entries(o).map(([k, t]) => `<option value="${k}" ${k === v ? "selected" : ""}>${esc(Array.isArray(t) ? t[0] : t)}</option>`).join("");
   const usd = (n) => n.toLocaleString("es-ES", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: n < 1 ? 3 : 2 });
   async function cargarUso() {
     const { mes, agencias: uso } = await api(`/api/admin/uso${$("#mes-uso").value ? "?mes=" + $("#mes-uso").value : ""}`);
@@ -95,10 +100,15 @@
     agencias = lista;
     $("#tabla").innerHTML = lista.map((a) => `<tr>
       <td><b>${esc(a.nombre)}</b><br><span class="modo">${esc(a.slug)}</span></td>
-      <td>${new Date(a.creadaEn).toLocaleDateString("es-ES")}</td>
-      <td>${a.tieneWhatsapp ? "Conectado" : "–"}</td>
-      <td><input type="checkbox" data-id="${a.id}" data-campo="activa" ${a.activa ? "checked" : ""} /></td>
-      <td><input type="checkbox" data-id="${a.id}" data-campo="modoDemo" ${a.modoDemo ? "checked" : ""} /></td>
+      <td data-etiqueta="Alta">${new Date(a.creadaEn).toLocaleDateString("es-ES")}</td>
+      <td data-etiqueta="Plan"><select style="width:auto" data-id="${a.id}" data-campo="plan" aria-label="Plan de ${esc(a.nombre)}">${opciones(PLANES, a.plan)}</select>
+        <br><span class="modo" title="El plan actual empezó entonces">desde ${new Date(a.planDesde).toLocaleDateString("es-ES")}</span></td>
+      <td data-etiqueta="Plazo"><select style="width:auto" data-id="${a.id}" data-campo="plazo" aria-label="Plazo de ${esc(a.nombre)}">${opciones(PLAZOS, a.plazo)}</select></td>
+      <td data-etiqueta="Pagado hasta"><input type="date" style="width:auto" data-id="${a.id}" data-campo="planHasta" value="${a.planHasta ?? ""}" aria-label="Pagado hasta" />${a.planHasta && a.planHasta < new Date().toISOString().slice(0, 10) ? '<br><span class="error">vencido</span>' : ""}</td>
+      <td data-etiqueta="Usuarios">${a.usuarios} de ${PLANES[a.plan]?.[1] ?? "–"}${a.usuarios > (PLANES[a.plan]?.[1] ?? Infinity) ? ' <span class="error">· por encima</span>' : ""}</td>
+      <td data-etiqueta="WhatsApp">${a.tieneWhatsapp ? "Conectado" : "–"}</td>
+      <td data-etiqueta="Activa"><input type="checkbox" data-id="${a.id}" data-campo="activa" ${a.activa ? "checked" : ""} /></td>
+      <td data-etiqueta="Modo demo"><input type="checkbox" data-id="${a.id}" data-campo="modoDemo" ${a.modoDemo ? "checked" : ""} /></td>
       <td><a href="/app?agencia=${a.id}">Abrir</a></td></tr>`).join("");
   }
   const TIPO = { fallo: "No funciona", duda: "Duda", peticion: "Petición", automatica: "Automática" };
@@ -157,7 +167,13 @@
   $("#tabla").addEventListener("change", async (e) => {
     const { id, campo } = e.target.dataset;
     if (!id) return;
-    await api(`/api/admin/agencias/${id}`, "PUT", { [campo]: e.target.checked }).catch((err) => alert(err.message));
+    const valor = e.target.type === "checkbox" ? e.target.checked : e.target.value;
+    if (campo === "plan") {
+      const a = agencias.find((x) => x.id === id);
+      const orden = Object.keys(PLANES);
+      if (orden.indexOf(valor) < orden.indexOf(a.plan) && !confirm(`¿Bajar ${a.nombre} a ${PLANES[valor][0]}? Pierde al momento las funciones que no incluye. No se borra nada.`)) return cargar();
+    }
+    await api(`/api/admin/agencias/${id}`, "PUT", { [campo]: valor }).catch((err) => alert(err.message));
     cargar();
   });
   $("#form-alta").addEventListener("submit", async (e) => {
@@ -168,6 +184,8 @@
       await api("/api/admin/agencias", "POST", {
         nombre: f.nombre.value.trim(),
         modoDemo: f.modoDemo.checked,
+        plan: f.plan.value,
+        plazo: f.plazo.value,
         admin: { nombre: f.adminNombre.value.trim(), email: f.adminEmail.value.trim(), contrasena: f.adminContrasena.value },
       });
       e.target.reset();
