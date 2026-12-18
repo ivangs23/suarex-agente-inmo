@@ -99,6 +99,7 @@
         <select id="sel-rapida" class="pequeno" aria-label="Respuestas rápidas"></select>
       </div>
       <div id="aviso-borrador" class="aviso-borrador" hidden>✍ Respuesta sugerida por el asistente. Revísala, cámbiala si hace falta y pulsa Enviar: no se envía nada sin que lo pulses.</div>
+      <div id="responder-por" hidden><label for="canal-respuesta">Responder por</label><select id="canal-respuesta"></select></div>
       <div id="composer" hidden>
         <select id="canal"><option value="whatsapp">WhatsApp</option><option value="telegram">Telegram</option><option value="messenger">Messenger</option><option value="instagram">Instagram</option><option value="email">Email</option></select>
         <textarea id="texto"></textarea>
@@ -110,6 +111,8 @@
       <div class="scroll">
         <div class="bloque" id="ficha"><div class="vacio">La ficha del contacto aparece aquí.</div></div>
         <div id="ficha-extra" hidden>
+          <h2 id="union-titulo" hidden>Mismo cliente en otros canales <small class="modo">una sola ficha y una sola conversación</small></h2>
+          <div class="bloque" id="union-lead" hidden></div>
           <h2>Visitas de este contacto</h2>
           <div class="bloque" id="visitas-lead"></div>
           <h2>Lo que busca <small class="modo">búsquedas guardadas: se cruzan con la cartera</small></h2>
