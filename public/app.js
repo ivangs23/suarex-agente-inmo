@@ -160,6 +160,7 @@ const cargar = seguro(async () => {
   revisarNovedades();
   pintar();
   if (vista === "crm") pintarCrm();
+  if (vista === "clientes") cargarClientes();
   if (vista === "inmuebles") pintarInmuebles();
   if (vista === "equipo") pintarEquipo();
   if (vista === "quejas") pintarQuejas();
@@ -231,6 +232,7 @@ function mostrarVista(v) {
   $$("#pestanas button").forEach((b) => b.classList.toggle("activa", b.dataset.vista === v));
   $$(".vista").forEach((el) => (el.hidden = el.id !== `v-${v}`));
   if (v === "crm") pintarCrm();
+  if (v === "clientes") cargarClientes();
   if (v === "inmuebles") pintarInmuebles();
   if (v === "equipo") pintarEquipo();
   if (v === "quejas") pintarQuejas();
@@ -613,9 +615,11 @@ $("#ficha").addEventListener("click", seguro(async (e) => {
 
 // Editar la ficha a mano
 const ETAPAS_EDITABLES = [["nuevo", "Nuevo"], ["conversando", "Conversando"], ["cualificado", "Cualificado"], ["descartado", "Baja (no le interesa)"]];
-function abrirEditarLead() {
-  const lead = estado.leads.find((l) => l.id === actual);
+// Contacto que se está editando: el abierto en Conversaciones o uno de la pestaña Clientes
+let leadEditando = null;
+function abrirEditarLead(lead = estado.leads.find((l) => l.id === actual)) {
   if (!lead) return;
+  leadEditando = lead;
   const f = $("#form-lead");
   f.reset();
   $("#error-lead").textContent = "";
@@ -639,11 +643,11 @@ function abrirEditarLead() {
   }).join("");
   $("#dlg-lead").showModal();
 }
-$("#editar-lead").addEventListener("click", abrirEditarLead);
+$("#editar-lead").addEventListener("click", () => abrirEditarLead());
 $("#form-lead").addEventListener("submit", async (e) => {
   if (e.submitter?.value !== "ok") return;
   e.preventDefault();
-  const lead = estado.leads.find((l) => l.id === actual);
+  const lead = leadEditando;
   if (!lead) return $("#dlg-lead").close();
   const f = e.target.elements;
   const datos = {
@@ -656,6 +660,7 @@ $("#form-lead").addEventListener("submit", async (e) => {
     await A(`/leads/${lead.id}`, "PATCH", datos);
     $("#dlg-lead").close();
     aviso("Ficha guardada");
+    if ($("#dlg-cliente").open && clienteAbierto?.id === lead.id) abrirCliente(lead.id);
   } catch (err) {
     $("#error-lead").textContent = err.message;
   }
@@ -2544,3 +2549,273 @@ $("#banda-no").addEventListener("click", () => {
   $("#banda-avisos").hidden = true;
 });
 setTimeout(ofrecerAvisos, 4000);
+
+// ---------- Clientes ----------
+// Todos los contactos de la agencia en una tabla (no solo los recientes del CRM), con buscador y
+// filtros. Cada uno se abre en una ficha desglosada y se puede borrar, de uno en uno o varios a la vez.
+
+let clientes = null;
+const clVista = { limite: 100, sel: new Set() };
+let pidiendoClientes = null;
+let repetirClientes = false;
+const fechaDia = (iso) => (iso ? new Date(iso).toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" }) : "");
+
+async function cargarClientes() {
+  // Si llegan varios cambios seguidos, se pide una vez y, al acabar, otra más con lo último
+  if (pidiendoClientes) { repetirClientes = true; return pidiendoClientes; }
+  pidiendoClientes = (async () => {
+    try {
+      clientes = await A("/clientes");
+      pintarClientes();
+    } catch (err) {
+      aviso(err.message, true);
+    } finally {
+      pidiendoClientes = null;
+      if (repetirClientes) { repetirClientes = false; cargarClientes(); }
+    }
+  })();
+  return pidiendoClientes;
+}
+
+function opcionesComercialClientes() {
+  const sel = $("#cl-comercial");
+  const antes = sel.value;
+  sel.innerHTML = `<option value="">Todos los comerciales</option>${estado.comerciales.map((c) => `<option value="${c.id}">${esc(c.nombre)}</option>`).join("")}<option value="_sin">Sin comercial</option>`;
+  sel.value = [...sel.options].some((o) => o.value === antes) ? antes : "";
+}
+
+function clientesFiltrados() {
+  const q = $("#cl-buscar").value.trim().toLowerCase();
+  const digitos = q.replace(/\D/g, "");
+  const etapa = $("#cl-etapa").value;
+  const com = $("#cl-comercial").value;
+  const canal = $("#cl-canal").value;
+  const lista = clientes.filter((c) => {
+    if (etapa && c.estado !== etapa) return false;
+    if (com === "_sin" ? c.comercialId : com && c.comercialId !== com) return false;
+    if (canal && c.canal !== canal) return false;
+    if (!q) return true;
+    if (digitos.length >= 3 && String(c.telefono ?? "").replace(/\D/g, "").includes(digitos)) return true;
+    return [c.nombre, c.email, c.inmuebleRef, c.origen, c.notas, ...Object.values(c.cualificacion ?? {}), ...(c.busquedas ?? []).flatMap((b) => [b.tipo, ...(b.zonas ?? [])])]
+      .some((x) => String(x ?? "").toLowerCase().includes(q));
+  });
+  const orden = $("#cl-orden").value;
+  const por = {
+    actividad: (a, b) => b.ultimaActividad.localeCompare(a.ultimaActividad),
+    alta: (a, b) => b.creadoEn.localeCompare(a.creadoEn),
+    antiguos: (a, b) => a.creadoEn.localeCompare(b.creadoEn),
+    nombre: (a, b) => nombreLead(a).localeCompare(nombreLead(b), "es", { sensitivity: "base" }),
+  }[orden];
+  return por ? lista.sort(por) : lista;
+}
+
+function historialCliente(c) {
+  const n = c.cuenta;
+  const partes = [
+    `${n.mensajes} ${n.mensajes === 1 ? "mensaje" : "mensajes"}`,
+    n.visitas ? `${n.visitas} ${n.visitas === 1 ? "visita" : "visitas"}` : "",
+    n.notas ? `${n.notas} ${n.notas === 1 ? "nota" : "notas"}` : "",
+    n.archivos ? `${n.archivos} ${n.archivos === 1 ? "documento" : "documentos"}` : "",
+    n.operaciones ? `${n.operaciones} ${n.operaciones === 1 ? "operación" : "operaciones"}` : "",
+  ];
+  return partes.filter(Boolean).join(" · ");
+}
+
+function pintarClientes() {
+  if (!clientes || !estado) return;
+  opcionesComercialClientes();
+  const lista = clientesFiltrados();
+  // Fuera de la selección quien ya no existe o no sale con estos filtros
+  const ids = new Set(lista.map((c) => c.id));
+  for (const id of clVista.sel) if (!ids.has(id)) clVista.sel.delete(id);
+  $("#cl-cuenta").textContent = lista.length === clientes.length ? clientes.length : `${lista.length} de ${clientes.length}`;
+  const visibles = lista.slice(0, clVista.limite);
+  $("#cl-filas").innerHTML = visibles.map((c) => {
+    const i = estado.inmuebles.find((x) => x.ref === c.inmuebleRef);
+    const com = nombreComercial(c.comercialId);
+    const marcado = clVista.sel.has(c.id);
+    const busca = [resumenBusca(c), c.busquedas?.length ? `${c.busquedas.length} ${c.busquedas.length === 1 ? "búsqueda guardada" : "búsquedas guardadas"}` : ""].filter(Boolean).join(" · ");
+    return `<tr class="${marcado ? "sel" : ""}" data-cliente="${c.id}">
+      <td class="dc-check"><input type="checkbox" data-sel="${c.id}" ${marcado ? "checked" : ""} aria-label="Seleccionar ${esc(nombreLead(c))}" /></td>
+      <td><button type="button" class="enlace dc-nombre" data-abrir="${c.id}"><b>${esc(nombreLead(c))}</b></button>${c.temperatura ? ` <span class="chip ${c.temperatura}">${c.temperatura}</span>` : ""}<small class="cl-origen">${esc(CANAL[c.canal] ?? c.canal)} · ${esc(c.origen)}</small></td>
+      <td class="cl-contacto">${c.telefono ? esc(c.telefono) : ""}${c.telefono && c.email ? "<br>" : ""}${c.email ? `<small>${esc(c.email)}</small>` : ""}${!c.telefono && !c.email ? `<span class="ayuda">${c.telegramChatId ? "Solo Telegram" : "—"}</span>` : ""}</td>
+      <td><span class="chip ${c.estado}">${esc(nombreEstado[c.estado] ?? c.estado)}</span></td>
+      <td>${i ? `${esc(i.ref)} · ${esc(i.titulo)}` : c.inmuebleRef ? esc(c.inmuebleRef) : `<span class="ayuda">—</span>`}</td>
+      <td class="dc-busca">${esc(busca) || `<span class="ayuda">—</span>`}</td>
+      <td>${com ? esc(com) : `<span class="ayuda">—</span>`}</td>
+      <td class="cl-historial">${historialCliente(c)}</td>
+      <td class="dc-cuando">${fechaDia(c.creadoEn)}</td>
+      <td class="dc-cuando">${haceCuanto(c.ultimaActividad)}</td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="10" class="vacio">${clientes.length ? "Nadie con estos filtros." : "Aún no hay clientes. Aparecen aquí en cuanto alguien escribe o lo apuntas a mano."}</td></tr>`;
+  $("#cl-mas").hidden = lista.length <= clVista.limite;
+  $("#cl-ver-mas").textContent = `Mostrando ${visibles.length} de ${lista.length}. Ver ${Math.min(100, lista.length - visibles.length)} más`;
+  $("#cl-todos").checked = visibles.length > 0 && visibles.every((c) => clVista.sel.has(c.id));
+  $("#cl-todos").indeterminate = !$("#cl-todos").checked && visibles.some((c) => clVista.sel.has(c.id));
+  pintarSeleccionClientes();
+}
+
+function pintarSeleccionClientes() {
+  const n = clVista.sel.size;
+  $("#cl-acciones").hidden = !n;
+  $("#cl-seleccion").textContent = `${n} ${n === 1 ? "seleccionado" : "seleccionados"}`;
+  $$("#cl-filas tr[data-cliente]").forEach((tr) => tr.classList.toggle("sel", clVista.sel.has(tr.dataset.cliente)));
+}
+
+for (const id of ["#cl-etapa", "#cl-comercial", "#cl-canal", "#cl-orden"]) $(id).addEventListener("change", () => { clVista.limite = 100; pintarClientes(); });
+$("#cl-buscar").addEventListener("input", () => { clVista.limite = 100; pintarClientes(); });
+$("#cl-ver-mas").addEventListener("click", () => { clVista.limite += 100; pintarClientes(); });
+$("#cl-nuevo").addEventListener("click", () => $("#btn-nuevo-lead").click());
+$("#cl-todos").addEventListener("change", (e) => {
+  for (const c of $$("#cl-filas [data-sel]")) if (e.target.checked) clVista.sel.add(c.dataset.sel); else clVista.sel.delete(c.dataset.sel);
+  pintarClientes();
+});
+$("#cl-filas").addEventListener("click", (e) => {
+  const caja = e.target.closest("[data-sel]");
+  if (caja) {
+    if (caja.checked) clVista.sel.add(caja.dataset.sel); else clVista.sel.delete(caja.dataset.sel);
+    $("#cl-todos").checked = false;
+    return pintarSeleccionClientes();
+  }
+  if (e.target.closest(".dc-check")) return;
+  const tr = e.target.closest("tr[data-cliente]");
+  if (tr) abrirCliente(tr.dataset.cliente);
+});
+
+function csvClientes(lista, nombre) {
+  const celda = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const cab = ["Nombre", "Teléfono", "Email", "Canal", "Origen", "Etapa", "Temperatura", "Piso", "Busca", "Búsquedas guardadas", "Comercial", "Mensajes", "Visitas", "Notas", "Alta", "Última actividad"];
+  const filas = lista.map((c) => [c.nombre, c.telefono, c.email, CANAL[c.canal] ?? c.canal, c.origen, nombreEstado[c.estado] ?? c.estado, c.temperatura, c.inmuebleRef,
+    Object.entries(c.cualificacion ?? {}).map(([k, v]) => `${etiquetaPregunta(k)}: ${v}`).join(" | "),
+    (c.busquedas ?? []).map((b) => textoBusqueda(b).replace(/&[a-z#0-9]+;/g, " ")).join(" | "),
+    nombreComercial(c.comercialId), c.cuenta.mensajes, c.cuenta.visitas, c.cuenta.notas,
+    new Date(c.creadoEn).toLocaleString("es-ES"), new Date(c.ultimaActividad).toLocaleString("es-ES")]);
+  const csv = "\ufeff" + [cab, ...filas].map((f) => f.map(celda).join(";")).join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  a.download = `${nombre}-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+$("#cl-exportar").addEventListener("click", () => clientes && csvClientes(clientesFiltrados(), "clientes"));
+
+async function borrarClientes(ids) {
+  const n = ids.length;
+  const quien = n === 1 ? `a ${nombreLead(clientes?.find((c) => c.id === ids[0]) ?? clienteAbierto ?? {})}` : `a ${n} clientes`;
+  if (!confirm(`Vas a borrar ${quien} con su conversación, visitas, notas y documentos. No se puede deshacer. ¿Seguir?`)) return false;
+  const r = await A("/clientes/borrar", "POST", { ids });
+  aviso(r.borrados === 1 ? "Cliente borrado" : `${r.borrados} clientes borrados`);
+  for (const id of ids) clVista.sel.delete(id);
+  if (ids.includes(actual)) { actual = null; detalle = null; }
+  await cargar();
+  if (vista === "clientes") await cargarClientes();
+  return true;
+}
+$("#cl-acciones").addEventListener("click", seguro(async (e) => {
+  const accion = e.target.closest("[data-accion]")?.dataset.accion;
+  if (accion === "ninguno") { clVista.sel.clear(); pintarClientes(); }
+  if (accion === "csv") csvClientes(clientes.filter((c) => clVista.sel.has(c.id)), "clientes-seleccion");
+  if (accion === "borrar") {
+    e.target.disabled = true;
+    try { await borrarClientes([...clVista.sel]); } finally { e.target.disabled = false; }
+  }
+}));
+
+// Ficha completa de un cliente
+let clienteAbierto = null;
+const RESULTADO_VISITA = { hecha: "Hecha", no_vino: "No vino" };
+const fila = (t, v) => (v ? `<dt>${t}</dt><dd>${v}</dd>` : "");
+const seccion = (titulo, cuerpo, clase = "") => `<div class="cli-seccion ${clase}"><h3>${titulo}</h3>${cuerpo}</div>`;
+
+async function abrirCliente(id) {
+  const c = await A(`/clientes/${id}`).catch((err) => { aviso(err.message, true); return null; });
+  if (!c) return;
+  clienteAbierto = c;
+  const nombre = nombreLead(c);
+  $("#cli-nombre").textContent = nombre;
+  $("#cli-avatar").textContent = iniciales(c.nombre ?? nombre);
+  $("#cli-sub").textContent = [`Cliente desde el ${fechaDia(c.creadoEn)}`, `entró por ${CANAL[c.canal] ?? c.canal} (${c.origen})`].join(", ");
+  const i = estado.inmuebles.find((x) => x.ref === c.inmuebleRef);
+  const tel = c.telefono ? `<a href="tel:${esc(c.telefono.replace(/[^\d+]/g, ""))}">${esc(c.telefono)}</a>` : "";
+  const mail = c.email ? `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>` : "";
+  const conv = c.conversacion;
+  const primeraResp = c.primeraRespuestaEn ? Math.max(0, Math.round((Date.parse(c.primeraRespuestaEn) - Date.parse(c.creadoEn)) / 1000)) : null;
+  const cual = Object.entries(c.cualificacion ?? {}).filter(([, v]) => v);
+  const ahora = Date.now();
+
+  const contacto = `<dl class="ficha">
+    ${fila("Nombre", esc(c.nombre ?? "—"))}
+    ${fila("Teléfono", tel || `<span class="ayuda">—</span>`)}
+    ${fila("Email", mail || `<span class="ayuda">—</span>`)}
+    ${c.telegramChatId ? fila("Telegram", "Escribe por Telegram") : ""}
+    ${fila("Canal", esc(CANAL[c.canal] ?? c.canal))}
+    ${fila("Cómo llegó", esc(c.origen))}
+    ${fila("Alta", fmtHora(c.creadoEn))}
+  </dl>`;
+  const situacion = `<dl class="ficha">
+    ${fila("Etapa", `<span class="chip ${c.estado}">${esc(nombreEstado[c.estado] ?? c.estado)}</span>`)}
+    ${fila("Intención", `<span class="nivel ${c.crm.nivel}">${NIVEL[c.crm.nivel]}</span><div class="ct-nota">${barra(c)}<em>${c.crm.puntos} %</em></div>`)}
+    ${fila("Temperatura", c.temperatura ? `<span class="chip ${c.temperatura}">${c.temperatura}</span>` : `<span class="ayuda">sin valorar</span>`)}
+    ${fila("Siguiente paso", esc(c.crm.siguientePaso))}
+    ${fila("Comercial", esc(nombreComercial(c.comercialId)) || `<span class="ayuda">sin asignar</span>`)}
+    ${fila("Piso de interés", i ? `${esc(i.ref)} · ${esc(i.titulo)}${i.precio ? ` · ${fmtEuros(i.precio)}` : ""}` : c.inmuebleRef ? esc(c.inmuebleRef) : `<span class="ayuda">ninguno</span>`)}
+    ${c.seguimientosEnviados ? fila("Seguimientos", `El asistente le ha escrito ${c.seguimientosEnviados} ${c.seguimientosEnviados === 1 ? "vez" : "veces"} sin respuesta`) : ""}
+    ${c.crm.datos.faltan.length ? fila("Le falta", esc(c.crm.datos.faltan.map(etiquetaPregunta).join(", "))) : fila("Ficha", "Completa")}
+  </dl>`;
+  const busca = (cual.length ? `<dl class="ficha">${cual.map(([k, v]) => fila(esc(etiquetaPregunta(k)), esc(v))).join("")}</dl>` : "")
+    + ((c.busquedas ?? []).length ? `<ul class="cli-lista">${c.busquedas.map((b) => `<li><b>${textoBusqueda(b)}</b>${b.notas ? `<br><small class="modo">${esc(b.notas)}</small>` : ""}</li>`).join("")}</ul>` : "")
+    + (c.notas ? `<p class="cli-asistente"><b>Notas del asistente:</b> ${esc(c.notas)}</p>` : "")
+    || `<p class="ayuda">Todavía no sabemos qué busca.</p>`;
+  const quien = { lead: nombre, agente: "Asistente", comercial: "Equipo" };
+  const conversacion = conv.lead + conv.agente + conv.comercial
+    ? `<dl class="ficha">
+        ${fila("Mensajes", `${conv.lead} del cliente · ${conv.agente} del asistente · ${conv.comercial} del equipo`)}
+        ${fila("Canales", esc(conv.canales.map((x) => CANAL[x] ?? x).join(", ")))}
+        ${fila("Primer mensaje", conv.primero ? fmtHora(conv.primero) : "")}
+        ${primeraResp !== null ? fila("Primera respuesta", primeraResp < 120 ? `en ${primeraResp} s` : `en ${Math.round(primeraResp / 60)} min`) : ""}
+        ${conv.ultimo ? fila("Último", `<b>${esc(quien[conv.ultimo.de] ?? conv.ultimo.de)}</b>, ${haceCuanto(conv.ultimo.en)}: <span class="cli-cita">${esc(conv.ultimo.texto)}</span>`) : ""}
+        ${conv.noEntregados ? fila("Sin entregar", `<span class="error">${conv.noEntregados} ${conv.noEntregados === 1 ? "mensaje" : "mensajes"}</span>`) : ""}
+      </dl>`
+    : `<p class="ayuda">Sin mensajes todavía.</p>`;
+  const visitas = c.visitas.length
+    ? `<ul class="cli-lista">${c.visitas.map((v) => {
+        const pasada = Date.parse(v.fin) <= ahora;
+        const est = v.estado === "cancelada" ? "Cancelada" : pasada ? (RESULTADO_VISITA[v.resultado] ?? "Pasada, sin marcar") : "Pendiente";
+        return `<li class="${v.estado === "cancelada" ? "tachada" : ""}"><b>${fmtHora(v.inicio)}</b> · ${esc(refVisita(v.ref))} <span class="chip">${est}</span><br><small class="modo">con ${esc(nombreComercial(v.comercialId) || "—")}</small>${v.opinion ? `<br><small>Le pareció${v.interes ? ` (interés ${esc(v.interes)})` : ""}: ${esc(v.opinion)}</small>` : ""}</li>`;
+      }).join("")}</ul>`
+    : `<p class="ayuda">Sin visitas.</p>`;
+  const operaciones = c.operaciones.length
+    ? `<ul class="cli-lista">${c.operaciones.map((o) => `<li><b>${o.tipo === "venta" ? "Venta" : "Alquiler"}</b> · ${esc(o.ref)}${o.precio ? ` · ${fmtEuros(o.precio)}` : ""} <small class="modo">${fechaDia(o.fecha)}</small>${o.notas ? `<br><small>${esc(o.notas)}</small>` : ""}</li>`).join("")}</ul>`
+    : "";
+  const notas = c.notasEquipo.length
+    ? `<ul class="cli-lista">${c.notasEquipo.map((n) => `<li><small class="modo">${esc(n.autor)} · ${fmtHora(n.en)}</small><br>${esc(n.texto)}</li>`).join("")}</ul>`
+    : `<p class="ayuda">Sin notas del equipo.</p>`;
+  const archivos = c.archivos.length
+    ? `<ul class="cli-lista">${c.archivos.map((f) => `<li><a href="/api/agencias/${agenciaId}/archivos/${f.id}" target="_blank" rel="noopener">${/^image\//.test(f.tipo) ? "🖼" : "📄"} ${esc(f.nombre || (f.tipo === "application/pdf" ? "Documento PDF" : /^image\//.test(f.tipo) ? "Foto" : "Archivo"))}</a> <small class="modo">${fechaDia(f.en)}</small></li>`).join("")}</ul>`
+    : "";
+
+  $("#cli-cuerpo").innerHTML = [
+    seccion("Datos de contacto", contacto),
+    seccion("Situación", situacion),
+    seccion("Lo que busca", busca),
+    seccion("Conversación", conversacion),
+    seccion(`Visitas <span class="cuenta">${c.visitas.length}</span>`, visitas),
+    seccion(`Notas del equipo <span class="cuenta">${c.notasEquipo.length}</span>`, notas),
+    operaciones ? seccion("Operaciones cerradas", operaciones) : "",
+    archivos ? seccion(`Documentos que ha mandado <span class="cuenta">${c.archivos.length}</span>`, archivos) : "",
+  ].join("");
+  if (!$("#dlg-cliente").open) $("#dlg-cliente").showModal();
+}
+
+$("#cli-conversacion").addEventListener("click", () => {
+  if (!clienteAbierto) return;
+  $("#dlg-cliente").close();
+  mostrarVista("conversaciones");
+  abrirLead(clienteAbierto.id);
+});
+$("#cli-editar").addEventListener("click", () => clienteAbierto && abrirEditarLead(clienteAbierto));
+$("#cli-borrar").addEventListener("click", seguro(async () => {
+  if (!clienteAbierto) return;
+  if (await borrarClientes([clienteAbierto.id])) $("#dlg-cliente").close();
+}));
+$("#dlg-cliente").addEventListener("close", () => { clienteAbierto = null; });

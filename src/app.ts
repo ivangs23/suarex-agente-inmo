@@ -682,6 +682,57 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       res.json({ ok: true });
     }),
   );
+
+  // Pestaña Clientes: todos los contactos (no solo los 200 recientes de /estado), sin conversación
+  ag.get("/clientes", lectura, a(async (req, res) => res.json(await motor.repo(idAg(req)).clientes())));
+  // Ficha completa de un cliente, desglosada: datos, visitas (también las pasadas y canceladas),
+  // notas del equipo, documentos que ha mandado, operaciones y un resumen de la conversación
+  ag.get(
+    "/clientes/:leadId",
+    lectura,
+    a(async (req, res) => {
+      const agencia = await agencias.porId(idAg(req));
+      if (!agencia) return res.sendStatus(404);
+      const repo = motor.repo(agencia.id);
+      const id = String(req.params.leadId);
+      if (!/^[0-9a-f-]{36}$/i.test(id)) return res.sendStatus(404);
+      const lead = await repo.lead(id);
+      if (!lead || lead.prueba) return res.sendStatus(404);
+      const [visitas, notas, archivos, operaciones] = await Promise.all([repo.visitasDe(id), repo.notas(id), repo.archivosDe(id), repo.operaciones()]);
+      const { mensajes, ...ficha } = lead;
+      const porQuien = { lead: 0, agente: 0, comercial: 0 };
+      for (const m of mensajes) if (m.de in porQuien) porQuien[m.de as keyof typeof porQuien]++;
+      const reales = mensajes.filter((m) => m.de !== "sistema");
+      res.json({
+        ...ficha,
+        crm: fichaCrm(lead, visitas, agencia.config.cualificacion ?? [], reloj(), agencia.config.horarioVisitas.zonaHoraria),
+        conversacion: {
+          ...porQuien,
+          canales: [...new Set(reales.map((m) => m.canal))],
+          primero: reales[0]?.en ?? null,
+          ultimo: reales.at(-1) ? { de: reales.at(-1)!.de, texto: reales.at(-1)!.texto.slice(0, 300), en: reales.at(-1)!.en } : null,
+          noEntregados: mensajes.filter((m) => m.error).length,
+        },
+        visitas,
+        notasEquipo: notas,
+        archivos,
+        operaciones: operaciones.filter((o) => o.leadId === id),
+      });
+    }),
+  );
+  // Borrar varios clientes a la vez, con su conversación, visitas, notas y documentos
+  ag.post(
+    "/clientes/borrar",
+    admin,
+    a(async (req, res) => {
+      const ids = Array.isArray(req.body?.ids) ? [...new Set(req.body.ids.map(String))] as string[] : [];
+      if (!ids.length) return res.status(400).json({ error: "Elige al menos un cliente" });
+      if (ids.length > 500) return res.status(400).json({ error: "Como mucho 500 de una vez" });
+      if (ids.some((x) => !/^[0-9a-f-]{36}$/i.test(x))) return res.status(400).json({ error: "Identificador no válido" });
+      const borrados = await motor.repo(idAg(req)).borrarLeads(ids);
+      res.json({ borrados: borrados.length });
+    }),
+  );
   // Envía ya el resumen diario a sus destinatarios (para probarlo desde Configuración)
   ag.post(
     "/resumen",
