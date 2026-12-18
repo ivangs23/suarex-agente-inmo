@@ -332,3 +332,11 @@ create table if not exists consumo_ia (
 
 -- Búsquedas guardadas de cada contacto (lo que busca: operación, tipo, precio, dormitorios y zonas)
 alter table leads add column if not exists busquedas jsonb not null default '[]';
+
+-- Plan contratado (Esencial, Asistente o Agencia) y plazo de pago. La app no cobra: solo guarda
+-- el plan y activa o limita funciones según src/planes.ts. Las agencias que ya existían quedan en
+-- «agencia» para que nadie pierda funciones al desplegar. plan_hasta: hasta cuándo está pagado (opcional).
+alter table agencias add column if not exists plan text not null default 'agencia' check (plan in ('esencial', 'asistente', 'agencia'));
+alter table agencias add column if not exists plazo text not null default 'mensual' check (plazo in ('mensual', 'anual', 'bianual'));
+alter table agencias add column if not exists plan_desde timestamptz not null default now();
+alter table agencias add column if not exists plan_hasta date;

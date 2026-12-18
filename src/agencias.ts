@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Db } from "./db/index.js";
-import type { Agencia, AgenciaConfig } from "./tipos.js";
+import type { Agencia, AgenciaConfig, PlanId, PlazoId } from "./tipos.js";
 import type { CredencialesBuzon, PosicionBuzon } from "./buzon.js";
 import { cifrar, descifrar, tokenAleatorio } from "./cifrado.js";
 import { bus } from "./repo.js";
@@ -78,8 +78,15 @@ const filaAAgencia = (f: any): Agencia => ({
   telegramBot: f.telegram_bot ?? null,
   tieneTelegram: Boolean(f.telegram_credenciales),
   buzon: f.buzon_credenciales ? { usuario: f.buzon_usuario, revisado: f.buzon_revisado ? new Date(f.buzon_revisado).toISOString() : null, error: f.buzon_error ?? null } : null,
+  plan: f.plan ?? "agencia",
+  plazo: f.plazo ?? "mensual",
+  planDesde: f.plan_desde ? new Date(f.plan_desde).toISOString() : new Date(f.creada_en).toISOString(),
+  planHasta: f.plan_hasta ? fechaYmd(f.plan_hasta) : null,
   creadaEn: f.creada_en,
 });
+
+/** Una columna date llega como Date (pg) o como texto; siempre AAAA-MM-DD. */
+const fechaYmd = (v: unknown) => (v instanceof Date ? `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, "0")}-${String(v.getDate()).padStart(2, "0")}` : String(v).slice(0, 10));
 
 export function slugDe(nombre: string) {
   return nombre.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "agencia";
@@ -88,14 +95,14 @@ export function slugDe(nombre: string) {
 export class Agencias {
   constructor(private db: Db) {}
 
-  async crear(d: { nombre: string; slug?: string; modoDemo?: boolean; config?: AgenciaConfig }): Promise<Agencia> {
+  async crear(d: { nombre: string; slug?: string; modoDemo?: boolean; config?: AgenciaConfig; plan?: PlanId; plazo?: PlazoId }): Promise<Agencia> {
     const id = randomUUID();
     let slug = d.slug ?? slugDe(d.nombre);
     const [existe] = await this.db.query("select 1 from agencias where slug = $1", [slug]);
     if (existe) slug = `${slug}-${id.slice(0, 4)}`;
     await this.db.query(
-      "insert into agencias (id, slug, nombre, config, modo_demo, email_token) values ($1, $2, $3, $4::jsonb, $5, $6)",
-      [id, slug, d.nombre, JSON.stringify(d.config ?? configPorDefecto(d.nombre)), d.modoDemo ?? false, tokenAleatorio(18)],
+      "insert into agencias (id, slug, nombre, config, modo_demo, email_token, plan, plazo) values ($1, $2, $3, $4::jsonb, $5, $6, $7, $8)",
+      [id, slug, d.nombre, JSON.stringify(d.config ?? configPorDefecto(d.nombre)), d.modoDemo ?? false, tokenAleatorio(18), d.plan ?? "agencia", d.plazo ?? "mensual"],
     );
     return (await this.porId(id))!;
   }
@@ -129,6 +136,23 @@ export class Agencias {
       `update agencias set nombre = coalesce($2, nombre), config = coalesce($3::jsonb, config),
        modo_demo = coalesce($4, modo_demo), activa = coalesce($5, activa) where id = $1`,
       [id, c.nombre ?? null, c.config ? JSON.stringify(c.config) : null, c.modoDemo ?? null, c.activa ?? null],
+    );
+    bus.emit("cambio", { agenciaId: id, evento: "agencia" });
+    return this.porId(id);
+  }
+
+  /**
+   * Cambia el plan, el plazo o la fecha de pago. Cambiar de plan es inmediato y renueva plan_desde.
+   * `planHasta`: undefined = no tocar, null = quitar.
+   */
+  async cambiarPlan(id: string, c: { plan?: PlanId; plazo?: PlazoId; planHasta?: string | null }, ahora = new Date()) {
+    await this.db.query(
+      `update agencias set
+         plan_desde = case when $2::text is not null and $2::text <> plan then $6 else plan_desde end,
+         plan = coalesce($2, plan), plazo = coalesce($3, plazo),
+         plan_hasta = case when $5 then $4::date else plan_hasta end
+       where id = $1`,
+      [id, c.plan ?? null, c.plazo ?? null, c.planHasta ?? null, c.planHasta !== undefined, ahora],
     );
     bus.emit("cambio", { agenciaId: id, evento: "agencia" });
     return this.porId(id);

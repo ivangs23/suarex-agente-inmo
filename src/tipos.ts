@@ -48,6 +48,11 @@ export interface AgenciaConfig {
   crmWebhookUrl?: string;
 }
 
+/** Planes que vende SuarEx. Qué incluye cada uno: src/planes.ts. */
+export type PlanId = "esencial" | "asistente" | "agencia";
+/** Plazo de pago del plan (bianual = 2 años). */
+export type PlazoId = "mensual" | "anual" | "bianual";
+
 export interface Agencia {
   id: string;
   slug: string;
@@ -63,6 +68,12 @@ export interface Agencia {
   tieneTelegram: boolean;
   /** Buzón leído por IMAP: email, última revisión y último error. */
   buzon: { usuario: string; revisado: string | null; error: string | null } | null;
+  plan: PlanId;
+  plazo: PlazoId;
+  /** Cuándo empezó el plan actual (se renueva al cambiar de plan). */
+  planDesde: string;
+  /** Hasta cuándo está pagado (AAAA-MM-DD), si SuarEx lo apunta. */
+  planHasta: string | null;
   creadaEn: string;
 }
 

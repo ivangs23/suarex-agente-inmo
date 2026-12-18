@@ -166,3 +166,12 @@ export const esquemaBusquedas = z
     }),
   )
   .max(10);
+
+/** Plan, plazo y fecha de pago de una agencia (solo SuarEx, desde /admin). */
+export const esquemaPlanAgencia = z.object({
+  plan: z.enum(["esencial", "asistente", "agencia"], { error: "Plan no válido" }).optional(),
+  plazo: z.enum(["mensual", "anual", "bianual"], { error: "Plazo no válido" }).optional(),
+  planHasta: z
+    .preprocess((v) => (v === "" ? null : v), z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha no válida (AAAA-MM-DD)").nullable())
+    .optional(),
+});

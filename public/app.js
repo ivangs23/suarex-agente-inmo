@@ -1381,8 +1381,24 @@ $("#prueba-reiniciar").addEventListener("click", seguro(async () => {
   pintarPrueba(mensajesPrueba);
 }));
 
+// Tarjeta «Tu plan»: lo incluido, y lo que no, con candado y el plan que lo trae
+function pintarPlan(p) {
+  $("#tu-plan").hidden = !p;
+  if (!p) return;
+  const fecha = (x) => new Date(x).toLocaleDateString("es-ES", { day: "numeric", month: "long", year: "numeric" });
+  const lleno = p.usuarios >= p.maxUsuarios;
+  $("#plan-resumen").innerHTML = `<b class="plan-nombre">${esc(p.nombre)}</b> · ${esc(p.plazoNombre)}
+    · <span class="${lleno ? "error" : ""}">${p.usuarios} de ${p.maxUsuarios} usuarios</span>
+    · desde el ${esc(fecha(p.desde))}${p.hasta ? ` · pagado hasta el ${esc(fecha(p.hasta + "T12:00:00"))}` : ""}`;
+  $("#plan-funciones").innerHTML = Object.values(p.funciones).map((f) => f.incluida
+    ? `<li class="incluida"><span aria-hidden="true">✓</span> ${esc(f.nombre)}</li>`
+    : `<li class="bloqueada"><span aria-hidden="true">🔒</span> ${esc(f.nombre)} <small>Disponible en ${esc(f.planNecesarioNombre)}</small></li>`).join("");
+}
+$("#plan-escribir").addEventListener("click", () => abrirAyuda());
+
 const cargarConfig = seguro(async () => {
-  const { nombre, config: c } = await A("/config");
+  const { nombre, config: c, plan } = await A("/config");
+  pintarPlan(plan);
   const f = $("#form-config").elements;
   f.nombre.value = nombre;
   for (const k of ["ciudad", "telefono", "web", "politicaPrivacidadUrl", "crmWebhookUrl"]) f[k].value = c[k] ?? "";
