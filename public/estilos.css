@@ -988,6 +988,10 @@ dialog.dlg-cliente[open] { display: flex; }
 .wa-contactos .wa-contacto span, .wa-contactos label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 .wa-contactos small { color: var(--muted); }
 .wa-contactos .wa-contacto button { padding: 2px 8px; font-size: 12px; }
+.wa-revisar { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-top: 8px; font-size: 13px; }
+.wa-revisar small { color: var(--muted); }
+.wa-revisar blockquote { margin: 6px 0 0; padding: 6px 10px; border-left: 3px solid var(--line); color: var(--ink); white-space: pre-wrap; word-break: break-word; }
+.wa-revisar .fila-botones { margin-top: 8px; }
 /* Ficha única: varios canales en una conversación */
 .msg .canal-msg { font-size: 10px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; opacity: .75; margin-bottom: 3px; }
 .msg.sistema.union { background: #eef4ff; color: var(--ink); }

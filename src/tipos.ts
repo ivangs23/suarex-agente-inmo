@@ -223,6 +223,8 @@ export interface Lead {
   /** Plan Esencial: respuesta sugerida por el asistente, pendiente de que una persona la revise y la envíe. */
   borrador?: string | null;
   borradorEn?: string | null;
+  /** WhatsApp compartido: el dueño ha contestado desde el móvil y el asistente calla hasta esta hora. */
+  pausaHasta?: string | null;
   mensajes: MensajeVisible[];
 }
 
@@ -345,4 +347,14 @@ export interface ContactoWhatsApp {
   /** personal: el asistente no le contesta · pendiente: sin clasificar (tampoco) · cliente: normal. */
   estado: "personal" | "pendiente" | "cliente";
   origen: "agenda" | "manual" | "conversacion";
+}
+
+/** Número desconocido del WhatsApp compartido que espera a que la agencia diga si es cliente o personal. */
+export interface PorRevisarWA {
+  telefono: string;
+  nombre: string | null;
+  mensajes: { texto: string; en: string }[];
+  /** personal: la IA dice que no va de inmuebles · contestado: el dueño le contestó desde el móvil. */
+  motivo: "personal" | "contestado";
+  en: string;
 }

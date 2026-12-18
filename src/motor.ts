@@ -1,9 +1,9 @@
-import { Agente, type LlamadaModelo } from "./agente.js";
+import { Agente, conConsumo, type LlamadaModelo } from "./agente.js";
 import type { Contexto } from "./herramientas.js";
 import { REF_VALORACION } from "./herramientas.js";
 import type { Agencia, Aviso, Canal, Inmueble, Lead, PropuestaCruce, Usuario } from "./tipos.js";
 import { CANALES_VENTANA_24H } from "./tipos.js";
-import { Repo } from "./repo.js";
+import { normalizarTelefono, Repo } from "./repo.js";
 import type { Db } from "./db/index.js";
 import { Agencias } from "./agencias.js";
 import { entorno } from "./config.js";
@@ -12,7 +12,7 @@ import { esEmailDePortal, leerEmailPortal, type LeadPortal } from "./portal.js";
 import { imapReal, leerDireccionDe, MAXIMO_POR_VUELTA, type ClienteBuzon } from "./buzon.js";
 import type { EmailEntrante } from "./emailEntrante.js";
 import { descargarReal, franjasOcupadas, type DescargarIcs } from "./calendarioExterno.js";
-import { diaYHora, fechaLocal } from "./tiempo.js";
+import { diaYHora, fechaLocal, finDelDia } from "./tiempo.js";
 import { CONSERVACION_MESES_POR_DEFECTO } from "./legal.js";
 import { construirResumen } from "./resumen.js";
 import { Usuarios } from "./auth.js";
@@ -53,6 +53,13 @@ export class Motor {
   private pendientes = new Map<string, { agenciaId: string; textos: string[]; archivos: ArchivoParaModelo[] }>();
   private temporizadores = new Map<string, NodeJS.Timeout>();
   private intervalo: NodeJS.Timeout | null = null;
+  /**
+   * WhatsApp compartido: primeros mensajes de números desconocidos que la IA no sabe si van de
+   * inmuebles («hola» a secas). Se esperan unos minutos por si el dueño contesta desde el móvil.
+   */
+  private dudosos = new Map<string, { mensajes: Parameters<Motor["recibirWhatsApp"]>[1][]; temporizador: NodeJS.Timeout }>();
+  /** Cuánto se espera a un mensaje dudoso antes de que conteste el asistente (10 minutos). */
+  esperaDudosoMs = 10 * 60_000;
   private agencias: Agencias;
   private usuarios: Usuarios;
   private interno: AsistenteInterno;
@@ -477,6 +484,118 @@ export class Motor {
   async recibirWhatsApp(agenciaId: string, e: { telefono: string; nombre?: string; texto: string; archivo?: canales.MensajeEntranteWA["archivo"] }): Promise<Lead | null> {
     const repo = this.repo(agenciaId);
     if (await this.esChatPersonal(agenciaId, e.telefono)) return null;
+    // Número compartido y alguien que no es cliente todavía: ¿va de inmuebles?
+    const ag = await this.agencias.porId(agenciaId);
+    if (ag?.whatsappModo === "compartido" && !(await repo.buscarLead({ telefono: e.telefono }, { incluirDescartados: true }))) {
+      const contacto = await repo.contactoWhatsApp(e.telefono);
+      if (contacto?.estado !== "cliente") {
+        const clave = `${agenciaId}:${normalizarTelefono(e.telefono)}`;
+        const esperando = this.dudosos.get(clave);
+        if (esperando) {
+          esperando.mensajes.push(e);
+          return null;
+        }
+        if (await repo.porRevisar(e.telefono)) {
+          await repo.anotarPorRevisar({ telefono: e.telefono, nombre: e.nombre, textos: [e.texto], motivo: "personal" });
+          return null;
+        }
+        const tipo = await this.clasificarPrimerMensaje(agenciaId, e.texto);
+        if (tipo === "personal") {
+          await repo.anotarPorRevisar({ telefono: e.telefono, nombre: e.nombre, textos: [e.texto], motivo: "personal" });
+          return null;
+        }
+        if (tipo === "dudoso") {
+          this.dudosos.set(clave, {
+            mensajes: [e],
+            temporizador: setTimeout(() => {
+              const d = this.dudosos.get(clave);
+              this.dudosos.delete(clave);
+              if (!d) return;
+              // Nadie le ha contestado desde el móvil: le atiende el asistente
+              (async () => {
+                for (const m of d.mensajes) await this.entrarWhatsApp(agenciaId, m);
+              })().catch((err) => console.error("[whatsapp dudoso]", err));
+            }, this.esperaDudosoMs),
+          });
+          return null;
+        }
+      }
+    }
+    return this.entrarWhatsApp(agenciaId, e);
+  }
+
+  /**
+   * WhatsApp compartido: la IA mira si el primer mensaje de un número desconocido va de inmuebles.
+   * Si el modelo falla, se trata como dudoso (se espera al dueño y luego contesta el asistente).
+   */
+  private async clasificarPrimerMensaje(agenciaId: string, texto: string): Promise<"inmobiliario" | "personal" | "dudoso"> {
+    try {
+      const llamar = conConsumo(this.llamar, this.repo(agenciaId));
+      const resp = await llamar({
+        model: entorno.modeloRapido,
+        max_tokens: 10,
+        system: [
+          {
+            type: "text",
+            text:
+              "Una inmobiliaria usa el mismo número de WhatsApp para sus clientes y para su vida personal. Te llega el primer mensaje de un número que no está en su agenda. " +
+              "Responde solo con una palabra: «inmobiliario» si trata de comprar, vender, alquilar, visitar o tasar un inmueble, o de un anuncio o un portal; " +
+              "«personal» si claramente no tiene nada que ver (familia, amigos, planes, proveedores, publicidad, bromas); " +
+              "«dudoso» si no se puede saber (un saludo a secas, «¿estás?», un audio o una foto sin texto).",
+          },
+        ],
+        messages: [{ role: "user", content: [{ type: "text", text: texto.slice(0, 1000) }] }],
+      });
+      const r = resp.content
+        .map((b: any) => (b.type === "text" ? b.text : ""))
+        .join(" ")
+        .toLowerCase();
+      if (r.includes("inmobiliario")) return "inmobiliario";
+      if (r.includes("personal")) return "personal";
+      return "dudoso";
+    } catch (err) {
+      console.error("[whatsapp clasificar]", (err as Error).message);
+      return "dudoso";
+    }
+  }
+
+  /**
+   * Lo que escribe el dueño desde la app del móvil (número compartido). Si es a un cliente, se guarda
+   * en la conversación y el asistente calla con él el resto del día. Si es a alguien que esperaba
+   * por un mensaje dudoso, esa conversación es del dueño y pasa a «Por revisar».
+   */
+  async ecoWhatsApp(agenciaId: string, e: { telefono: string; texto: string }) {
+    const repo = this.repo(agenciaId);
+    const clave = `${agenciaId}:${normalizarTelefono(e.telefono)}`;
+    const esperando = this.dudosos.get(clave);
+    if (esperando) {
+      clearTimeout(esperando.temporizador);
+      this.dudosos.delete(clave);
+      await repo.anotarPorRevisar({ telefono: e.telefono, nombre: esperando.mensajes[0]?.nombre, textos: esperando.mensajes.map((m) => m.texto), motivo: "contestado" });
+      return;
+    }
+    const contacto = await repo.contactoWhatsApp(e.telefono);
+    if (contacto?.estado === "personal") return;
+    const lead = await repo.buscarLead({ telefono: e.telefono }, { incluirDescartados: true });
+    if (!lead) return; // conversación del dueño con alguien que no es cliente: no entra en el CRM
+    const ag = await this.agencias.porId(agenciaId);
+    const hasta = finDelDia(this.opciones.ahora(), ag?.config.horarioVisitas.zonaHoraria ?? "Europe/Madrid");
+    // Lo que el asistente iba a contestar ya no sale: ahora lo lleva el dueño
+    clearTimeout(this.temporizadores.get(lead.id));
+    this.temporizadores.delete(lead.id);
+    this.pendientes.delete(lead.id);
+    await repo.anadirMensaje(lead.id, { de: "comercial", canal: "whatsapp", texto: e.texto });
+    await repo.actualizarLead(lead.id, { pausaHasta: hasta.toISOString(), ...(lead.borrador ? { borrador: null, borradorEn: null } : {}) });
+    await repo.anadirHistorial(
+      lead.id,
+      { role: "user", content: [{ type: "text", text: `[Evento interno: alguien de la agencia ha escrito al contacto desde el WhatsApp del móvil: «${e.texto.slice(0, 1000)}». Hoy lleva la conversación una persona.]` }] },
+      { role: "assistant", content: [{ type: "text", text: "(Anotado.)" }] },
+    );
+  }
+
+  /** El contacto ya ha pasado los filtros del WhatsApp compartido: entra en el CRM como siempre. */
+  private async entrarWhatsApp(agenciaId: string, e: { telefono: string; nombre?: string; texto: string; archivo?: canales.MensajeEntranteWA["archivo"] }): Promise<Lead> {
+    const repo = this.repo(agenciaId);
     let lead = await repo.buscarLead({ telefono: e.telefono }, { incluirDescartados: true });
     if (!lead) lead = await repo.crearLead({ canal: "whatsapp", origen: "whatsapp", telefono: e.telefono, nombre: e.nombre });
     else if (lead.canal !== "whatsapp") lead = await repo.actualizarLead(lead.id, { canal: "whatsapp" });
@@ -742,6 +861,10 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
 
   private async trasMensajeDelContacto(agenciaId: string, lead: Lead, texto: string, archivo?: ArchivoParaModelo) {
     const repo = this.repo(agenciaId);
+    if (lead.pausaHasta && Date.parse(lead.pausaHasta) > this.opciones.ahora().getTime()) {
+      await repo.crearAviso({ comercialId: lead.comercialId, leadId: lead.id, tipo: "humano", urgencia: "normal", texto: `${lead.nombre ?? "Un contacto"} te ha contestado (hoy lo llevas tú desde el móvil): ${texto.slice(0, 200)}` });
+      return;
+    }
     if (lead.estado === "humano") {
       await repo.crearAviso({ comercialId: lead.comercialId, leadId: lead.id, tipo: "humano", urgencia: "alta", texto: `Nuevo mensaje de ${lead.nombre ?? "un contacto"} (lo llevas tú): ${texto.slice(0, 200)}` });
       return;
@@ -789,6 +912,7 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
       const ctx = await this.contexto(p.agenciaId);
       const lead = await ctx.repo.lead(leadId);
       if (!lead || lead.estado === "humano" || lead.estado === "descartado") return;
+      if (lead.pausaHasta && Date.parse(lead.pausaHasta) > this.opciones.ahora().getTime()) return;
       if (!tiene(ctx.agencia, "ia_autonoma")) return this.dejarBorrador(ctx, leadId, p.textos.join(" "));
       const agente = new Agente(ctx, this.llamar);
       await this.turnoYEnviar(ctx, leadId, `${agente.cabecera(lead.canal)}\n${p.textos.join("\n")}`, lead.canal, p.archivos);
@@ -1109,7 +1233,7 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
 
   async devolverAlAgente(agenciaId: string, leadId: string) {
     const repo = this.repo(agenciaId);
-    await repo.actualizarLead(leadId, { estado: "conversando" });
+    await repo.actualizarLead(leadId, { estado: "conversando", pausaHasta: null });
     await repo.anadirHistorial(
       leadId,
       { role: "user", content: [{ type: "text", text: "[Evento interno: la agencia te devuelve la conversación. Vuelves a atender tú al contacto: contesta a lo que te escriba, aunque responda a algo que le preguntó una persona de la agencia.]" }] },
@@ -1129,6 +1253,22 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
     p.textos.unshift(...sinContestar.filter((t) => !p.textos.includes(t)));
     this.pendientes.set(leadId, p);
     this.procesar(leadId).catch((err) => console.error("[motor]", err));
+  }
+
+  /**
+   * «Por revisar» → es cliente: entra en el CRM con los mensajes que dejó. El asistente no contesta
+   * a esos mensajes viejos (el equipo decide); sí a lo que escriba a partir de ahora.
+   */
+  async porRevisarACliente(agenciaId: string, telefono: string): Promise<Lead | null> {
+    const repo = this.repo(agenciaId);
+    const p = await repo.quitarPorRevisar(telefono);
+    if (!p) return null;
+    await repo.clasificarContactosWhatsApp([{ telefono: p.telefono, nombre: p.nombre }], "cliente");
+    let lead = await repo.buscarLead({ telefono: p.telefono }, { incluirDescartados: true });
+    if (!lead) lead = await repo.crearLead({ canal: "whatsapp", origen: "whatsapp", telefono: p.telefono, nombre: p.nombre });
+    for (const m of p.mensajes) await repo.anadirMensaje(lead.id, { de: "lead", canal: "whatsapp", texto: m.texto });
+    await repo.crearAviso({ comercialId: lead.comercialId, leadId: lead.id, tipo: "humano", urgencia: "normal", texto: `${p.nombre ?? "Un contacto"} estaba en «Por revisar» y ahora es cliente. Contéstale tú; lo siguiente que escriba lo atiende el asistente.` });
+    return (await repo.lead(lead.id))!;
   }
 
   async pasarAPersona(agenciaId: string, leadId: string) {
@@ -1172,6 +1312,7 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
     await this.purgarAntiguos().catch((e) => console.error("[conservación]", e));
     const semana = new Date(this.opciones.ahora().getTime() - 7 * 86_400_000);
     await this.db.query("delete from entrantes_vistos where en < $1", [semana]).catch((e) => console.error("[entrantes]", (e as Error).message));
+    await this.db.query("delete from whatsapp_por_revisar where en < $1", [semana]).catch((e) => console.error("[por revisar]", (e as Error).message));
     for (const a of await this.agencias.listar()) {
       if (!a.activa) continue;
       await this.revisarBuzon(a.id).catch((e) => console.error(`[buzón ${a.slug}]`, (e as Error).message));
@@ -1211,7 +1352,8 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
       para = admins.map((f) => f.email);
     }
     if (!para.length) return [];
-    const r = construirResumen({ agencia, leads, visitas, inmuebles, comerciales, solicitudes, ahora: this.opciones.ahora(), urlPanel: `${entorno.urlBase}/app?agencia=${agenciaId}` });
+    const whatsapp = agencia.whatsappModo === "compartido" ? { porRevisar: await repo.contarPorRevisar(), sinClasificar: await repo.contarContactosPendientes() } : undefined;
+    const r = construirResumen({ agencia, leads, visitas, inmuebles, comerciales, solicitudes, whatsapp, ahora: this.opciones.ahora(), urlPanel: `${entorno.urlBase}/app?agencia=${agenciaId}` });
     await this.correo({ para: para.join(", "), asunto: r.asunto, texto: r.texto, nombreRemitente: `Asistente de ${agencia.nombre}` });
     return para;
   }
@@ -1345,6 +1487,7 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
       if (this.pendientes.has(id) || this.colas.has(id)) continue;
       const lead = (await ctx.repo.lead(id))!;
       if (lead.seguimientosEnviados >= tiempos.length || !lead.ultimoMensajeAgenteEn) continue;
+      if (lead.pausaHasta && Date.parse(lead.pausaHasta) > ahora) continue; // hoy lo lleva el dueño desde el móvil
       if (lead.mensajes.at(-1)?.de === "lead") continue;
       const espera = tiempos[lead.seguimientosEnviados] * 60_000 * entorno.escalaSeguimientos;
       if (!forzar && ahora - Date.parse(lead.ultimoMensajeAgenteEn) < espera) continue;

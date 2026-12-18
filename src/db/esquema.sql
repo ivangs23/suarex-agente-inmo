@@ -431,3 +431,20 @@ create table if not exists leads_distintos (
   en timestamptz not null default now(),
   primary key (agencia_id, a, b)
 );
+
+-- WhatsApp compartido: si el dueño contesta desde la app del móvil, el asistente no contesta a ese
+-- contacto hasta el final del día (hora de la agencia).
+alter table leads add column if not exists pausa_hasta timestamptz;
+
+-- WhatsApp compartido: números desconocidos cuyo primer mensaje no va de inmuebles (lo decide la IA)
+-- o a los que el dueño contestó desde el móvil. No entran en el CRM ni se les contesta hasta que la
+-- agencia diga si es cliente o personal. Se borran solos a los 7 días.
+create table if not exists whatsapp_por_revisar (
+  agencia_id uuid not null references agencias(id) on delete cascade,
+  telefono_norm text not null,
+  nombre text,
+  mensajes jsonb not null default '[]', -- [{ texto, en }], como mucho los 20 primeros
+  motivo text not null check (motivo in ('personal', 'contestado')),
+  en timestamptz not null,
+  primary key (agencia_id, telefono_norm)
+);

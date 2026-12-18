@@ -4,7 +4,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type { Db } from "./db/index.js";
 import { actividad, canalesDeFicha, cuentasEnConflicto, juntarFichas, MOTIVO_UNION, NOMBRE_CANAL, transcripcion, type FichaParaCruce } from "./fichaUnica.js";
-import type { Aviso, Canal, Comercial, ContactoWhatsApp, HistorialModelo, Inmueble, Lead, MensajeVisible, NotaLead, Operacion, PropuestaCruce, Visita, Solicitud } from "./tipos.js";
+import type { Aviso, Canal, Comercial, ContactoWhatsApp, HistorialModelo, PorRevisarWA, Inmueble, Lead, MensajeVisible, NotaLead, Operacion, PropuestaCruce, Visita, Solicitud } from "./tipos.js";
 
 /** Avisa de cambios para refrescar los paneles en vivo (SSE). */
 export const bus = new EventEmitter();
@@ -38,6 +38,7 @@ const COLUMNAS_LEAD: Record<string, string> = {
   ultimoMensajeAgenteEn: "ultimo_mensaje_agente_en",
   borrador: "borrador",
   borradorEn: "borrador_en",
+  pausaHasta: "pausa_hasta",
 };
 
 function filaALead(f: any, mensajes: MensajeVisible[] = []): Lead {
@@ -66,6 +67,7 @@ function filaALead(f: any, mensajes: MensajeVisible[] = []): Lead {
     ultimoMensajeLeadEn: f.ultimo_mensaje_lead_en,
     ultimoMensajeAgenteEn: f.ultimo_mensaje_agente_en,
     ...(f.borrador ? { borrador: f.borrador, borradorEn: f.borrador_en } : {}),
+    ...(f.pausa_hasta ? { pausaHasta: f.pausa_hasta } : {}),
     mensajes,
   };
 }
@@ -78,6 +80,14 @@ export type Cliente = Omit<Lead, "mensajes"> & {
 };
 
 const filaAContactoWA = (f: any): ContactoWhatsApp => ({ telefono: f.telefono_norm, nombre: f.nombre ?? null, estado: f.estado, origen: f.origen });
+
+const filaAPorRevisar = (f: any): PorRevisarWA => ({
+  telefono: f.telefono_norm,
+  nombre: f.nombre ?? null,
+  mensajes: typeof f.mensajes === "string" ? JSON.parse(f.mensajes) : (f.mensajes ?? []),
+  motivo: f.motivo,
+  en: f.en,
+});
 
 const filaAOperacion = (f: any): Operacion => ({
   id: f.id,
@@ -247,6 +257,41 @@ export class Repo {
     const r = await this.db.query("delete from contactos_whatsapp where agencia_id = $1 and telefono_norm = $2 returning telefono_norm", [this.agenciaId, normalizarTelefono(telefono)]);
     if (r.length) this.avisar("contactos-whatsapp");
     return r.length > 0;
+  }
+
+  // ----- WhatsApp compartido: números por revisar -----
+
+  async porRevisar(telefono: string): Promise<PorRevisarWA | undefined> {
+    const [f] = await this.db.query("select * from whatsapp_por_revisar where agencia_id = $1 and telefono_norm = $2", [this.agenciaId, normalizarTelefono(telefono)]);
+    return f ? filaAPorRevisar(f) : undefined;
+  }
+
+  async listaPorRevisar(): Promise<PorRevisarWA[]> {
+    return (await this.db.query("select * from whatsapp_por_revisar where agencia_id = $1 order by en desc", [this.agenciaId])).map(filaAPorRevisar);
+  }
+
+  /** Apunta (o añade a) un número por revisar. Guarda como mucho los 20 primeros mensajes. */
+  async anotarPorRevisar(d: { telefono: string; nombre?: string | null; textos: string[]; motivo: PorRevisarWA["motivo"] }) {
+    const nuevos = d.textos.map((texto) => ({ texto: texto.slice(0, 2000), en: this.ahora() }));
+    await this.db.query(
+      `insert into whatsapp_por_revisar (agencia_id, telefono_norm, nombre, mensajes, motivo, en) values ($1, $2, $3, $4::jsonb, $5, $6)
+       on conflict (agencia_id, telefono_norm) do update set
+         nombre = coalesce(whatsapp_por_revisar.nombre, excluded.nombre),
+         mensajes = (select coalesce(jsonb_agg(x), '[]'::jsonb) from (select x from jsonb_array_elements(whatsapp_por_revisar.mensajes || excluded.mensajes) x limit 20) t)`,
+      [this.agenciaId, normalizarTelefono(d.telefono), d.nombre?.trim() || null, JSON.stringify(nuevos.slice(0, 20)), d.motivo, this.ahora()],
+    );
+    this.avisar("contactos-whatsapp");
+  }
+
+  async quitarPorRevisar(telefono: string): Promise<PorRevisarWA | undefined> {
+    const [f] = await this.db.query("delete from whatsapp_por_revisar where agencia_id = $1 and telefono_norm = $2 returning *", [this.agenciaId, normalizarTelefono(telefono)]);
+    if (f) this.avisar("contactos-whatsapp");
+    return f ? filaAPorRevisar(f) : undefined;
+  }
+
+  async contarPorRevisar(): Promise<number> {
+    const [f] = await this.db.query("select count(*)::int as n from whatsapp_por_revisar where agencia_id = $1", [this.agenciaId]);
+    return Number(f?.n ?? 0);
   }
 
   // ----- Cartera y equipo -----

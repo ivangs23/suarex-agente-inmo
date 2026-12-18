@@ -108,6 +108,13 @@ Número compartido, al conectar:
 3. A los personales el asistente no les contesta, y sus mensajes no se guardan ni entran en el CRM. Se pueden añadir a mano o con **Es personal** en la ficha de una conversación (que además la borra del CRM).
 4. El historial de chats de la app no se importa.
 
+Número compartido, en el día a día:
+
+- **Si el dueño contesta desde el móvil** a un cliente, su mensaje sale en la conversación del panel y el asistente no le contesta el resto del día (hasta las 00:00, hora de la agencia), ni le manda seguimientos. Lo que escriba el cliente mientras tanto llega como aviso. **Devolver al asistente** quita la pausa antes. Lo que se escribe desde WhatsApp para Windows no llega a SuarEx y no pausa.
+- **Números que no están en la agenda ni en el CRM**: la IA (modelo rápido, `CLAUDE_MODEL_RAPIDO`) lee el primer mensaje. Si va de inmuebles, contesta el asistente como siempre. Si claramente no va de inmuebles, no se contesta y queda en **Canales → Contactos personales del WhatsApp → Por revisar**, sin entrar en el CRM; desde ahí, **Es cliente** lo pasa al CRM (los mensajes viejos los contesta el equipo) y **Es personal** lo añade a los personales. Si no se decide nada, se borra a los 7 días.
+- **«Hola» a secas y otros mensajes dudosos**: se esperan 10 minutos. Si en ese rato el dueño contesta desde el móvil, la conversación es suya y queda en «Por revisar». Si no, contesta el asistente. La espera se guarda en memoria: si la app se reinicia en esos 10 minutos, ese contacto se queda sin respuesta automática hasta que vuelva a escribir.
+- El resumen diario dice cuántos números hay por revisar y cuántos contactos de la agenda siguen sin clasificar.
+
 Por cada agencia (número independiente):
 
 1. **(agencia)** Un número que no esté en la app normal de WhatsApp (una SIM nueva vale).

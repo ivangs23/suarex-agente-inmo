@@ -87,7 +87,7 @@ Para enseñarlo con los inmuebles de un cliente en la llamada de venta, crea una
 
 **Separación de datos.** Todas las tablas llevan `agencia_id` y todo el acceso pasa por un repositorio que filtra por agencia. La API comprueba en cada petición que el usuario pertenece a la agencia que pide. Los tests lo cubren.
 
-Modelo por defecto: `claude-opus-5-5` con esfuerzo bajo, que va rápido para chat. Se cambia con `CLAUDE_MODEL` y `CLAUDE_EFFORT`. Las peticiones llevan caché de prompts y el respaldo automático del servidor si el modelo rechaza una respuesta. Si aun así no responde, el contacto pasa a una persona con un aviso.
+Modelo por defecto: `claude-opus-5-5` con esfuerzo bajo, que va rápido para chat. Se cambia con `CLAUDE_MODEL` y `CLAUDE_EFFORT`. Para tareas cortas (decidir si el primer WhatsApp de un desconocido va de inmuebles, con número compartido) se usa `CLAUDE_MODEL_RAPIDO`, por defecto `claude-haiku-5-5`. Las peticiones llevan caché de prompts y el respaldo automático del servidor si el modelo rechaza una respuesta. Si aun así no responde, el contacto pasa a una persona con un aviso.
 
 Se usa la Messages API con el bucle en tu servidor (no Managed Agents) porque cada mensaje es un turno corto que tiene que responder en segundos, y así controlas tú el paso a persona y los datos.
 
