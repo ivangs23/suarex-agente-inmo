@@ -1346,7 +1346,7 @@ function delta(ahora, antes, menosEsMejor = false) {
   const bueno = menosEsMejor ? p < 0 : p > 0;
   return `<em class="mt-d ${bueno ? "sube" : "baja"}">${p > 0 ? "▲" : "▼"} ${Math.abs(p)} %</em>`;
 }
-const CANAL_METRICAS = { whatsapp: "WhatsApp", portal: "Portales", email: "Email", telegram: "Telegram" };
+const CANAL_METRICAS = { whatsapp: "WhatsApp", portal: "Portales", email: "Email", telegram: "Telegram", messenger: "Messenger", instagram: "Instagram" };
 
 let metricasPeticion = 0;
 async function pintarMetricas() {
