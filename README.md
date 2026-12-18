@@ -127,7 +127,7 @@ Por cada agencia:
 ### Email
 
 - **Entrada.** Cada agencia reenvía los avisos de los portales y su buzón de contacto a un proveedor de email entrante (Postmark, Mailgun, CloudMailin…) que haga `POST /webhooks/email/<token-de-la-agencia>` con `{from, fromName, subject, text}`. Con `EMAIL_DOMINIO_ENTRANTE`, cada agencia tiene además su dirección `<token>@tu-dominio`.
-- **Portales.** `src/portal.ts` lee un formato genérico «Clave: valor». Con cada cliente, guarda 2 o 3 emails reales de cada portal que use y ajusta el lector.
+- **Portales.** `src/portal.ts` lee un formato genérico «Clave: valor». Cualquier otro email que venga de un portal (Idealista, Fotocasa, Habitaclia, pisos.com, Milanuncios, yaencontre, Kyero…, por el remitente o porque el asunto lo nombra, también reenviado) lo lee la IA (`src/portalIA.ts`): si es una persona interesada saca nombre, email, teléfono, referencia y mensaje y entra como lead; si es publicidad o un aviso de la cuenta no se contesta. Si no se puede leer o no trae cómo contactar, queda en el CRM pasado a una persona con un aviso urgente, y se abre una incidencia automática.
 - **Salida.** SMTP en `.env`. El remitente lleva el nombre de la agencia y el *Reply-To* apunta a su dirección de entrada.
 
 ### CRM

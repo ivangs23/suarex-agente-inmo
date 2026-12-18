@@ -14,6 +14,7 @@ import { llamadaReal, type LlamadaModelo } from "./agente.js";
 import { bus } from "./repo.js";
 import * as canales from "./canales.js";
 import { emailDePortalDeEjemplo, esEmailDePortal, leerEmailPortal } from "./portal.js";
+import { portalDelEmail } from "./portalIA.js";
 import { esquemaBusquedas, esquemaComercial, esquemaConfig, esquemaEdicionLead, esquemaInmueble, esquemaNuevoLead, esquemaPlanAgencia } from "./validacion.js";
 import { PLANES, planDe, planMinimo, resumenPlan, tiene, type Funcion } from "./planes.js";
 import crypto, { randomUUID } from "node:crypto";
@@ -195,7 +196,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       }
       const e = normalizarEmailEntrante(req.body);
       if (!e) return res.status(400).json({ error: "No se reconoce el remitente del email" });
-      if (!esEmailDePortal(e.asunto, e.completo)) {
+      if (!esEmailDePortal(e.asunto, e.completo) && !portalDelEmail(e)) {
         // Rebotes y respuestas automáticas no se contestan: evita bucles entre contestadores
         if (e.automatico) return res.status(202).json({ ignorado: "respuesta automática" });
         if (!e.texto) return res.status(202).json({ ignorado: "sin texto" });
