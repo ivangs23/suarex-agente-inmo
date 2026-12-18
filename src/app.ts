@@ -761,10 +761,50 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       });
     }),
   );
-  // Borrar varios clientes a la vez, con su conversación, visitas, notas y documentos
+  // Acciones en bloque sobre la lista de clientes (plan Agencia): asignar comercial, mover de etapa
+  // o poner temperatura a muchos a la vez. Quien tenga una visita pendiente no se mueve de etapa.
+  ag.post(
+    "/clientes/lote",
+    lectura,
+    requierePlan("acciones_bloque"),
+    a(async (req, res) => {
+      const ids = Array.isArray(req.body?.ids) ? ([...new Set(req.body.ids.map(String))] as string[]) : [];
+      if (!ids.length) return res.status(400).json({ error: "Elige al menos un cliente" });
+      if (ids.length > 500) return res.status(400).json({ error: "Como mucho 500 de una vez" });
+      if (ids.some((x) => !/^[0-9a-f-]{36}$/i.test(x))) return res.status(400).json({ error: "Identificador no válido" });
+      const r = esquemaEdicionLead.pick({ comercialId: true, estado: true, temperatura: true }).safeParse(req.body?.cambios ?? {});
+      if (!r.success || !Object.keys(r.data).length) return res.status(400).json({ error: "Elige qué cambiar: comercial, etapa o temperatura" });
+      const repo = motor.repo(idAg(req));
+      if (r.data.comercialId && !(await repo.comerciales()).some((c) => c.id === r.data.comercialId)) return res.status(400).json({ error: "Ese comercial no es de esta agencia" });
+      const ahora = reloj().getTime();
+      const conVisita = new Set((await repo.visitas()).filter((v) => Date.parse(v.fin) > ahora).map((v) => v.leadId));
+      let cambiados = 0;
+      const saltados: string[] = [];
+      for (const id of ids) {
+        const lead = await repo.lead(id);
+        if (!lead || lead.prueba) continue;
+        const cambios = { ...r.data };
+        if (cambios.estado && cambios.estado !== lead.estado && conVisita.has(id)) {
+          delete cambios.estado;
+          saltados.push(id);
+          if (!Object.keys(cambios).length) continue;
+        }
+        await repo.actualizarLead(id, cambios);
+        cambiados++;
+      }
+      res.json({ cambiados, saltados: saltados.length });
+    }),
+  );
+  // Borrar varios clientes a la vez, con su conversación, visitas, notas y documentos.
+  // Borrar uno solo (desde su ficha) está en todos los planes.
   ag.post(
     "/clientes/borrar",
     admin,
+    (req: Request, res: Response, next: NextFunction) => {
+      const ids = Array.isArray(req.body?.ids) ? req.body.ids : [];
+      if (ids.length > 1) return requierePlan("acciones_bloque")(req, res, next);
+      next();
+    },
     a(async (req, res) => {
       const ids = Array.isArray(req.body?.ids) ? [...new Set(req.body.ids.map(String))] as string[] : [];
       if (!ids.length) return res.status(400).json({ error: "Elige al menos un cliente" });

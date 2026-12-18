@@ -234,6 +234,10 @@
       <p class="dc-mas" id="cl-mas" hidden><button type="button" class="enlace" id="cl-ver-mas"></button></p>
       <div class="dc-acciones cl-acciones" id="cl-acciones" hidden>
         <b id="cl-seleccion"></b>
+        <select id="cl-lote-comercial" aria-label="Asignar a un comercial" class="cl-lote"><option value="">Asignar a…</option></select>
+        <select id="cl-lote-etapa" aria-label="Mover a una etapa" class="cl-lote"><option value="">Mover a…</option><option value="nuevo">Nuevo</option><option value="conversando">Conversando</option><option value="cualificado">Cualificado</option><option value="descartado">Baja</option></select>
+        <select id="cl-lote-temperatura" aria-label="Poner temperatura" class="cl-lote"><option value="">Temperatura…</option><option value="caliente">Caliente</option><option value="templado">Templado</option><option value="frio">Frío</option></select>
+        <span id="cl-lote-candado" hidden></span>
         <button type="button" data-accion="csv">Exportar CSV</button>
         <button type="button" class="peligro" data-accion="borrar" data-admin>Borrar seleccionados</button>
         <button type="button" class="enlace" data-accion="ninguno">Quitar selección</button>

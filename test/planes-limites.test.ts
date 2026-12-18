@@ -153,3 +153,31 @@ test("herramientas y prompt según el plan", async (tc) => {
   assert.doesNotMatch(promptSistema(ag, [], []), /Límites de esta agencia/);
   assert.match(promptSistema({ ...ag, plan: "esencial" }, [], []), /No puedes agendar visitas/);
 });
+
+test("acciones en bloque: plan Agencia; en los demás, 403 (borrar uno sigue en todos)", async (tc) => {
+  const t = await montar(tc, [[{ texto: "Hola" }], [{ texto: "Hola" }], [{ texto: "Hola" }]]);
+  const ids: string[] = [];
+  for (const tel of ["600000001", "600000002", "600000003"]) ids.push((await t.post(t.A + "/sim/whatsapp", { telefono: tel, texto: "Hola" })).leadId);
+  await t.motor.esperar();
+  const [c1] = await t.repo.comerciales();
+
+  const r = await t.pedir("POST", `${t.A}/clientes/lote`, { ids: ids.slice(0, 2), cambios: { comercialId: c1.id, temperatura: "caliente", estado: "cualificado" } });
+  assert.equal(r.status, 200, r.texto);
+  assert.equal(r.json.cambiados, 2);
+  const a = (await t.repo.lead(ids[0]))!;
+  assert.equal(a.comercialId, c1.id);
+  assert.equal(a.temperatura, "caliente");
+  assert.equal(a.estado, "cualificado");
+  assert.equal((await t.repo.lead(ids[2]))!.temperatura ?? null, null, "el no seleccionado no cambia");
+  assert.equal((await t.pedir("POST", `${t.A}/clientes/lote`, { ids, cambios: {} })).status, 400);
+  assert.equal((await t.pedir("POST", `${t.A}/clientes/lote`, { ids, cambios: { estado: "humano" } })).status, 400);
+
+  await ponerPlan(t, "asistente");
+  const no = await t.pedir("POST", `${t.A}/clientes/lote`, { ids, cambios: { temperatura: "frio" } });
+  assert.equal(no.status, 403);
+  assert.equal(no.json.planNecesario, "agencia");
+  assert.equal((await t.pedir("POST", `${t.A}/clientes/borrar`, { ids: ids.slice(0, 2) })).status, 403);
+  assert.equal((await t.pedir("POST", `${t.A}/clientes/borrar`, { ids: [ids[2]] })).json.borrados, 1);
+  // La exportación de inmuebles sigue en todos los planes
+  assert.equal((await t.pedir("GET", `${t.A}/inmuebles/exportar.csv`)).status, 200);
+});

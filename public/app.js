@@ -2721,6 +2721,17 @@ function pintarClientes() {
 function pintarSeleccionClientes() {
   const n = clVista.sel.size;
   $("#cl-acciones").hidden = !n;
+  // Acciones en bloque y exportar: plan Agencia. Se ven, pero bloqueadas
+  const puede = tieneF("acciones_bloque");
+  for (const el of $$("#cl-acciones .cl-lote, #cl-acciones [data-accion=csv]")) el.disabled = !puede;
+  // Borrar uno está en todos los planes; varios a la vez, no
+  $("#cl-acciones [data-accion=borrar]").disabled = !puede && n > 1;
+  $("#cl-lote-candado").hidden = puede;
+  $("#cl-lote-candado").innerHTML = puede ? "" : candado("acciones_bloque");
+  $("#cl-exportar").disabled = !puede;
+  $("#cl-exportar").title = puede ? "" : `Disponible en ${enPlan("acciones_bloque")}`;
+  const sel = $("#cl-lote-comercial");
+  if (sel.options.length !== estado.comerciales.length + 1) sel.innerHTML = `<option value="">Asignar a…</option>` + estado.comerciales.filter((c) => c.activo).map((c) => `<option value="${c.id}">${esc(c.nombre)}</option>`).join("");
   $("#cl-seleccion").textContent = `${n} ${n === 1 ? "seleccionado" : "seleccionados"}`;
   $$("#cl-filas tr[data-cliente]").forEach((tr) => tr.classList.toggle("sel", clVista.sel.has(tr.dataset.cliente)));
 }
@@ -2774,6 +2785,23 @@ async function borrarClientes(ids) {
   if (vista === "clientes") await cargarClientes();
   return true;
 }
+// Cambia comercial, etapa o temperatura de todos los seleccionados
+async function loteClientes(cambios, el) {
+  const ids = [...clVista.sel];
+  el.disabled = true;
+  try {
+    const r = await A("/clientes/lote", "POST", { ids, cambios });
+    aviso(`${r.cambiados} ${r.cambiados === 1 ? "cliente actualizado" : "clientes actualizados"}${r.saltados ? `. ${r.saltados} con visita pendiente no se han movido de etapa` : ""}`);
+    await cargar();
+    await cargarClientes();
+  } finally {
+    el.value = "";
+    el.disabled = false;
+  }
+}
+$("#cl-lote-comercial").addEventListener("change", seguro((e) => e.target.value && loteClientes({ comercialId: e.target.value }, e.target)));
+$("#cl-lote-etapa").addEventListener("change", seguro((e) => e.target.value && loteClientes({ estado: e.target.value }, e.target)));
+$("#cl-lote-temperatura").addEventListener("change", seguro((e) => e.target.value && loteClientes({ temperatura: e.target.value }, e.target)));
 $("#cl-acciones").addEventListener("click", seguro(async (e) => {
   const accion = e.target.closest("[data-accion]")?.dataset.accion;
   if (accion === "ninguno") { clVista.sel.clear(); pintarClientes(); }
