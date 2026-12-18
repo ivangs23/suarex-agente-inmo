@@ -988,3 +988,14 @@ dialog.dlg-cliente[open] { display: flex; }
 .wa-contactos .wa-contacto span, .wa-contactos label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 .wa-contactos small { color: var(--muted); }
 .wa-contactos .wa-contacto button { padding: 2px 8px; font-size: 12px; }
+/* Ficha única: varios canales en una conversación */
+.msg .canal-msg { font-size: 10px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; opacity: .75; margin-bottom: 3px; }
+.msg.sistema.union { background: #eef4ff; color: var(--ink); }
+.chip.duplicado { background: #fff4e0; color: #8a5a00; }
+#responder-por { display: flex; align-items: center; gap: 8px; padding: 6px 12px 0; font-size: 12px; color: var(--muted); }
+#responder-por select { font-size: 12px; padding: 3px 6px; }
+#responder-por[hidden] { display: none; }
+.union-fila { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line, #eee); font-size: 13px; }
+.union-fila:last-child { border-bottom: 0; }
+.union-fila.posible { background: #fffaf0; margin: 0 -10px; padding: 8px 10px; border-radius: 8px; }
+.union-botones { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }

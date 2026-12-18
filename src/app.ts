@@ -33,6 +33,7 @@ import { imapReal, servidorPorDefecto, type ClienteBuzon } from "./buzon.js";
 import { descargarReal, franjasOcupadas, normalizarUrlCalendario, type DescargarIcs } from "./calendarioExterno.js";
 import type { Lead, Rol } from "./tipos.js";
 import { fichaCrm } from "./crm.js";
+import { posiblesDuplicados } from "./fichaUnica.js";
 import { queLeEncaja } from "./cruce.js";
 import type { Inmueble, PropuestaCruce } from "./tipos.js";
 
@@ -745,10 +746,15 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       nMensajes: l.mensajes.length,
       mensajesAgente: l.mensajes.filter((m) => m.de === "agente").length,
       contestado: l.mensajes.some((m) => m.de !== "lead"),
+      // Canales por los que ha escrito (una ficha puede juntar varios) y si se le puede escribir libremente por cada red de Meta
+      canales: [...new Set(l.mensajes.filter((m) => m.de === "lead").map((m) => m.canal))],
+      ventanas: Object.fromEntries((["whatsapp", "messenger", "instagram"] as const).map((c) => [c, !motor.fueraDeVentana(l, c)])),
       // Cambia cuando hay mensajes nuevos o alguno no se ha entregado: el panel vuelve a pedir la conversación
       version: `${l.mensajes.length}-${ult?.id ?? ""}-${l.mensajes.filter((m) => m.error).length}`,
     };
   };
+
+  const duplicadosDe = async (repo: ReturnType<typeof motor.repo>) => posiblesDuplicados(await repo.fichasParaCruce(), await repo.distintos());
 
   ag.get(
     "/estado",
@@ -757,11 +763,16 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       const agencia = await agencias.porId(idAg(req));
       if (!agencia) return res.sendStatus(404);
       const repo = motor.repo(agencia.id);
-      const [leads, visitas, avisos, inmuebles, comerciales, notas, pendientes, nUsuarios] = await Promise.all([
+      const [leads, visitas, avisos, inmuebles, comerciales, notas, pendientes, nUsuarios, duplicados, absorbidos] = await Promise.all([
         repo.leads(), repo.visitas(), repo.avisos(), repo.inmuebles(), repo.comerciales(), repo.cuentaNotas(),
         tiene(agencia, "oportunidades") ? repo.propuestas("pendiente") : Promise.resolve([]),
         cuantosUsuarios(agencia.id),
+        duplicadosDe(repo),
+        repo.absorbidos(),
       ]);
+      // Cuántos posibles duplicados tiene cada contacto (la tarjeta de la lista lo marca)
+      const nDuplicados: Record<string, number> = {};
+      for (const d of duplicados) for (const id of [d.a, d.b]) nDuplicados[id] = (nDuplicados[id] ?? 0) + 1;
       res.json({
         agencia: { id: agencia.id, slug: agencia.slug, nombre: agencia.nombre, asistente: agencia.config.asistente.nombre, zonaHoraria: agencia.config.horarioVisitas.zonaHoraria, modoDemo: agencia.modoDemo, preguntas: agencia.config.cualificacion ?? [], plantillas: plantillasParaEquipo(agencia.config), respuestasRapidas: agencia.config.respuestasRapidas ?? [], plan: resumenPlan(agencia, nUsuarios) },
         // La lista lleva solo el último mensaje de cada contacto: la conversación entera se pide al
@@ -773,6 +784,7 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
           // Messenger e Instagram no tienen plantillas: pasadas 24 h no se le puede contestar por ahí
           ventanaCerrada: (l.canal === "messenger" || l.canal === "instagram") && motor.fueraDeVentana(l),
           notasEquipo: notas.get(l.id) ?? 0,
+          nDuplicados: nDuplicados[l.id] ?? 0,
           crm: fichaCrm(l, visitas, agencia.config.cualificacion ?? [], new Date(), agencia.config.horarioVisitas.zonaHoraria, !tiene(agencia, "ia_autonoma")),
         })),
         visitas,
@@ -781,6 +793,8 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
         comerciales,
         propuestas: await conBorrador(agencia.id, pendientes, leads, inmuebles),
         metricas: metricas(leads, visitas.length),
+        // Fichas que se han unido en otra: si el panel tenía abierta una, salta a la que queda
+        absorbidos,
         modo: { whatsappReal: agencia.tieneWhatsapp, whatsappCompartido: agencia.tieneWhatsapp && agencia.whatsappModo === "compartido", telegramBot: agencia.telegramBot, paginaFacebook: agencia.metaPagina?.nombre ?? null, instagram: agencia.metaPagina?.instagramUsuario ?? null, emailReal: entorno.email.activo, modelo: entorno.modelo },
       });
     }),
@@ -808,7 +822,9 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       const texto = String(req.body?.texto ?? "").trim();
       if (!texto) return res.status(400).json({ error: "Escribe un mensaje" });
       try {
-        await motor.responderComoComercial(idAg(req), String(req.params.leadId), texto, req.usuario!.nombre);
+        const canal = req.body?.canal;
+        if (canal !== undefined && !["whatsapp", "email", "telegram", "messenger", "instagram"].includes(canal)) return res.status(400).json({ error: "Canal no válido" });
+        await motor.responderComoComercial(idAg(req), String(req.params.leadId), texto, req.usuario!.nombre, canal);
       } catch (e) {
         return res.status(400).json({ error: (e as Error).message });
       }
@@ -937,13 +953,31 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
     "/leads/:leadId",
     lectura,
     a(async (req, res) => {
-      const lead = await motor.repo(idAg(req)).lead(String(req.params.leadId));
-      if (!lead) return res.sendStatus(404);
+      const repo = motor.repo(idAg(req));
+      const id = String(req.params.leadId);
+      if (!/^[0-9a-f-]{36}$/i.test(id)) return res.sendStatus(404);
+      const lead = await repo.lead(id);
+      if (!lead) {
+        const unidoA = (await repo.absorbidos(3650))[id];
+        return unidoA ? res.status(404).json({ unidoA }) : res.sendStatus(404);
+      }
+      const [uniones, duplicados] = await Promise.all([repo.uniones(lead.id), duplicadosDe(repo)]);
+      const mios = duplicados.filter((d) => d.a === lead.id || d.b === lead.id);
+      const otros = await Promise.all(mios.map((d) => repo.lead(d.a === lead.id ? d.b : d.a)));
+      const r = resumenLead(lead);
       res.json({
         ...sinHistorial(lead),
         fueraDeVentana: lead.canal === "whatsapp" && motor.fueraDeVentana(lead),
         ventanaCerrada: (lead.canal === "messenger" || lead.canal === "instagram") && motor.fueraDeVentana(lead),
-        version: resumenLead(lead).version,
+        canales: r.canales,
+        ventanas: r.ventanas,
+        version: r.version,
+        uniones,
+        duplicados: mios.flatMap((d, i) => {
+          const o = otros[i];
+          if (!o) return [];
+          return [{ id: o.id, nombre: o.nombre ?? null, telefono: o.telefono ?? null, email: o.email ?? null, canal: o.canal, canales: motor.canalesDe(o), inmuebleRef: o.inmuebleRef ?? null, creadoEn: o.creadoEn, motivos: d.motivos, fuerte: d.fuerte }];
+        }),
       });
     }),
   );
@@ -1071,6 +1105,50 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
       res.json({ ok: true, para });
     }),
   );
+  // Ficha única: unir dos fichas del mismo cliente, decir que no son la misma persona o separar una unión
+  const esId = (x: unknown) => typeof x === "string" && /^[0-9a-f-]{36}$/i.test(x);
+  ag.post(
+    "/leads/:leadId/unir",
+    lectura,
+    a(async (req, res) => {
+      const id = String(req.params.leadId);
+      const con = req.body?.con;
+      if (!esId(id) || !esId(con) || id === con) return res.status(400).json({ error: "Elige otra ficha para unir" });
+      try {
+        const r = await motor.unir(idAg(req), id, con, "manual", req.usuario!.nombre);
+        if (!r) return res.sendStatus(404);
+        res.json(r);
+      } catch (e) {
+        res.status(400).json({ error: (e as Error).message });
+      }
+    }),
+  );
+  ag.post(
+    "/leads/:leadId/distintos",
+    lectura,
+    a(async (req, res) => {
+      const id = String(req.params.leadId);
+      const con = req.body?.con;
+      if (!esId(id) || !esId(con) || id === con) return res.status(400).json({ error: "Elige otra ficha" });
+      if (!(await motor.repo(idAg(req)).marcarDistintos(id, con))) return res.sendStatus(404);
+      res.json({ ok: true });
+    }),
+  );
+  ag.post(
+    "/uniones/:unionId/separar",
+    lectura,
+    a(async (req, res) => {
+      const id = String(req.params.unionId);
+      if (!esId(id)) return res.sendStatus(404);
+      try {
+        const r = await motor.separar(idAg(req), id, req.usuario!.nombre);
+        if (!r) return res.sendStatus(404);
+        res.json(r);
+      } catch (e) {
+        res.status(400).json({ error: (e as Error).message });
+      }
+    }),
+  );
   ag.post("/leads/:leadId/devolver", lectura, a(async (req, res) => res.json(await motor.devolverAlAgente(idAg(req), String(req.params.leadId)))));
   ag.post("/leads/:leadId/pasar-a-persona", lectura, a(async (req, res) => res.json(await motor.pasarAPersona(idAg(req), String(req.params.leadId)))));
 
@@ -1102,6 +1180,11 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
         cambios.cualificacion = nueva;
       }
       const actualizado = await repo.actualizarLead(lead.id, cambios);
+      // Si ahora tiene el teléfono o el email de otra ficha, es el mismo cliente: se unen
+      if (d.telefono || d.email) {
+        const queda = await motor.unirSiCoincide(idAg(req), lead.id);
+        return res.json({ ...(await repo.lead(queda)), ...(queda !== lead.id ? { unidoA: queda } : {}) });
+      }
       res.json(actualizado);
     }),
   );

@@ -400,3 +400,34 @@ create table if not exists contactos_whatsapp (
   creado_en timestamptz not null default now(),
   primary key (agencia_id, telefono_norm)
 );
+
+-- Ficha única de cliente: la misma persona que escribe por varios canales (WhatsApp, email, Telegram,
+-- Messenger, Instagram) queda en una sola ficha. Al unir, la ficha absorbida se borra, pero se guarda
+-- aquí entera (y qué filas se movieron y qué datos se rellenaron) para poder separarla si fue un error.
+create table if not exists uniones (
+  id uuid primary key,
+  agencia_id uuid not null references agencias(id) on delete cascade,
+  principal_id uuid not null references leads(id) on delete cascade,
+  absorbido_id uuid not null,
+  motivo text not null check (motivo in ('telefono', 'email', 'manual')),
+  quien text,
+  ficha jsonb not null, -- la fila completa del contacto absorbido
+  antes jsonb not null default '{}', -- columnas de la principal que cambiaron, con su valor anterior
+  despues jsonb not null default '{}', -- y el valor que se les puso
+  historial_principal jsonb, -- historial del asistente de la principal, si se sustituyó por el de la absorbida
+  canales jsonb not null default '[]', -- canales que solo tenía la absorbida
+  movidos jsonb not null default '{}', -- ids de mensajes, visitas, notas… que se pasaron a la principal
+  en timestamptz not null,
+  separada_en timestamptz
+);
+create index if not exists uniones_principal on uniones(agencia_id, principal_id);
+create index if not exists uniones_absorbido on uniones(agencia_id, absorbido_id);
+-- Parejas que alguien del equipo ha dicho que no son la misma persona (o que se separaron):
+-- no se vuelven a unir solas ni se proponen como posible duplicado. a < b.
+create table if not exists leads_distintos (
+  agencia_id uuid not null references agencias(id) on delete cascade,
+  a uuid not null references leads(id) on delete cascade,
+  b uuid not null references leads(id) on delete cascade,
+  en timestamptz not null default now(),
+  primary key (agencia_id, a, b)
+);
