@@ -758,7 +758,21 @@ function irAPaso(paso) {
   $("#v-conversaciones").dataset.paso = paso;
   if (paso !== "lista") $("#v-conversaciones").scrollTop = 0;
 }
+// Lo escrito en la caja es de cada contacto: al cambiar de conversación se guarda y se recupera,
+// para que un texto pensado para uno no se envíe nunca a otro.
+const textoPorLead = new Map();
 function abrirLead(id, paso = "chat") {
+  if (id !== actual) {
+    const t = $("#texto");
+    if (actual) {
+      if (t.value.trim()) textoPorLead.set(actual, t.value);
+      else textoPorLead.delete(actual);
+    }
+    t.value = textoPorLead.get(id) ?? "";
+    ajustarTexto();
+    // Al volver a un contacto con la caja vacía, su respuesta sugerida se carga otra vez
+    if (!t.value) borradorCargado.delete(id);
+  }
   actual = id;
   const url = new URL(location.href);
   url.searchParams.set("lead", id);
@@ -780,6 +794,7 @@ const enviar = seguro(async () => {
   const lead = estado.leads.find((l) => l.id === actual);
   if (!texto || !lead) return;
   $("#texto").value = "";
+  textoPorLead.delete(lead.id);
   if (lead.estado === "humano" || !tieneF("ia_autonoma")) return A(`/leads/${lead.id}/responder`, "POST", { texto });
   if ($("#canal").value === "whatsapp") await A("/sim/whatsapp", "POST", { telefono: lead.telefono, nombre: lead.nombre, texto });
   else if ($("#canal").value === "telegram") await A("/sim/telegram", "POST", { chatId: lead.telegramChatId, nombre: lead.nombre, texto });
