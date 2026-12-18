@@ -166,6 +166,43 @@ export async function registrarNumero(cred: CredWhatsApp, pin: string) {
   await graphJson(cred.token, `${encodeURIComponent(cred.phoneNumberId)}/register`, { method: "POST", cuerpo: { messaging_product: "whatsapp", pin } });
 }
 
+/**
+ * Número compartido con la app WhatsApp Business (coexistencia): pide a Meta que mande la agenda
+ * del móvil al webhook (`smb_app_state_sync`). Solo se puede pedir una vez y en las 24 h tras el alta.
+ */
+export async function sincronizarContactosApp(cred: CredWhatsApp) {
+  await graphJson(cred.token, `${encodeURIComponent(cred.phoneNumberId)}/smb_app_data`, { method: "POST", cuerpo: { messaging_product: "whatsapp", sync_type: "smb_app_state_sync" } });
+}
+
+/** Contacto de la agenda de la app WhatsApp Business que llega al webhook `smb_app_state_sync`. */
+export interface ContactoAgendaWA {
+  phoneNumberId: string;
+  telefono: string;
+  nombre?: string;
+  accion: "add" | "remove";
+}
+
+export function contactosAgendaWhatsApp(payload: any): ContactoAgendaWA[] {
+  const res: ContactoAgendaWA[] = [];
+  for (const entry of payload?.entry ?? []) {
+    for (const change of entry?.changes ?? []) {
+      if (change?.field && change.field !== "smb_app_state_sync") continue;
+      const v = change?.value;
+      const phoneNumberId = String(v?.metadata?.phone_number_id ?? "");
+      for (const s of v?.state_sync ?? []) {
+        if (s?.type !== "contact" || !s.contact?.phone_number) continue;
+        res.push({
+          phoneNumberId,
+          telefono: String(s.contact.phone_number),
+          nombre: s.contact.full_name || s.contact.first_name || undefined,
+          accion: s.action === "remove" ? "remove" : "add",
+        });
+      }
+    }
+  }
+  return res;
+}
+
 async function graph(cred: CredWhatsApp, cuerpo: unknown) {
   const r = await fetch(`https://graph.facebook.com/${entorno.whatsapp.apiVersion}/${cred.phoneNumberId}/messages`, {
     method: "POST",

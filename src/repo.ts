@@ -4,7 +4,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type { Db } from "./db/index.js";
 import { actividad, canalesDeFicha, cuentasEnConflicto, juntarFichas, MOTIVO_UNION, NOMBRE_CANAL, transcripcion, type FichaParaCruce } from "./fichaUnica.js";
-import type { Aviso, Canal, Comercial, HistorialModelo, Inmueble, Lead, MensajeVisible, NotaLead, Operacion, PropuestaCruce, Visita, Solicitud } from "./tipos.js";
+import type { Aviso, Canal, Comercial, ContactoWhatsApp, HistorialModelo, Inmueble, Lead, MensajeVisible, NotaLead, Operacion, PropuestaCruce, Visita, Solicitud } from "./tipos.js";
 
 /** Avisa de cambios para refrescar los paneles en vivo (SSE). */
 export const bus = new EventEmitter();
@@ -76,6 +76,8 @@ export type Cliente = Omit<Lead, "mensajes"> & {
   ultimaActividad: string;
   cuenta: { mensajes: number; visitas: number; notas: number; archivos: number; operaciones: number };
 };
+
+const filaAContactoWA = (f: any): ContactoWhatsApp => ({ telefono: f.telefono_norm, nombre: f.nombre ?? null, estado: f.estado, origen: f.origen });
 
 const filaAOperacion = (f: any): Operacion => ({
   id: f.id,
@@ -185,6 +187,66 @@ export class Repo {
 
   private avisar(evento: string) {
     bus.emit("cambio", { agenciaId: this.agenciaId, evento });
+  }
+
+  // ----- Agenda del WhatsApp compartido -----
+
+  /** Cómo está clasificado ese número en la agenda del WhatsApp, o undefined si no está. */
+  async contactoWhatsApp(telefono: string): Promise<ContactoWhatsApp | undefined> {
+    const [f] = await this.db.query("select * from contactos_whatsapp where agencia_id = $1 and telefono_norm = $2", [this.agenciaId, normalizarTelefono(telefono)]);
+    return f ? filaAContactoWA(f) : undefined;
+  }
+
+  async contactosWhatsApp(): Promise<ContactoWhatsApp[]> {
+    const filas = await this.db.query("select * from contactos_whatsapp where agencia_id = $1 order by estado, lower(coalesce(nombre, '')), telefono_norm", [this.agenciaId]);
+    return filas.map(filaAContactoWA);
+  }
+
+  async contarContactosPendientes(): Promise<number> {
+    const [f] = await this.db.query("select count(*)::int as n from contactos_whatsapp where agencia_id = $1 and estado = 'pendiente'", [this.agenciaId]);
+    return Number(f?.n ?? 0);
+  }
+
+  /**
+   * Un contacto de la agenda del móvil (sincronización de Meta). Si ya está clasificado solo se
+   * actualiza el nombre; si es nuevo y ya es contacto del CRM, queda como cliente; si no, pendiente.
+   * Al borrarlo de la agenda se olvida solo si aún no estaba clasificado.
+   */
+  async contactoDeAgenda(d: { telefono: string; nombre?: string | null; accion: "add" | "remove" }) {
+    const tel = normalizarTelefono(d.telefono);
+    if (!tel) return;
+    if (d.accion === "remove") {
+      await this.db.query("delete from contactos_whatsapp where agencia_id = $1 and telefono_norm = $2 and estado = 'pendiente'", [this.agenciaId, tel]);
+    } else {
+      const lead = await this.buscarLead({ telefono: tel }, { incluirDescartados: true });
+      await this.db.query(
+        `insert into contactos_whatsapp (agencia_id, telefono_norm, nombre, estado, origen, creado_en) values ($1, $2, $3, $4, 'agenda', $5)
+         on conflict (agencia_id, telefono_norm) do update set nombre = coalesce(excluded.nombre, contactos_whatsapp.nombre)`,
+        [this.agenciaId, tel, d.nombre?.trim() || null, lead ? "cliente" : "pendiente", this.ahora()],
+      );
+    }
+    this.avisar("contactos-whatsapp");
+  }
+
+  /** Marca números como personales o como clientes (alta manual o revisión de la agenda). */
+  async clasificarContactosWhatsApp(lista: { telefono: string; nombre?: string | null }[], estado: "personal" | "cliente", origen: "manual" | "conversacion" = "manual") {
+    for (const c of lista) {
+      const tel = normalizarTelefono(c.telefono);
+      if (!tel) continue;
+      await this.db.query(
+        `insert into contactos_whatsapp (agencia_id, telefono_norm, nombre, estado, origen, creado_en) values ($1, $2, $3, $4, $5, $6)
+         on conflict (agencia_id, telefono_norm) do update set estado = excluded.estado, nombre = coalesce(excluded.nombre, contactos_whatsapp.nombre)`,
+        [this.agenciaId, tel, c.nombre?.trim() || null, estado, origen, this.ahora()],
+      );
+    }
+    this.avisar("contactos-whatsapp");
+  }
+
+  /** Quita un número de la agenda: deja de ser personal y vuelve a tratarse como cualquier desconocido. */
+  async quitarContactoWhatsApp(telefono: string) {
+    const r = await this.db.query("delete from contactos_whatsapp where agencia_id = $1 and telefono_norm = $2 returning telefono_norm", [this.agenciaId, normalizarTelefono(telefono)]);
+    if (r.length) this.avisar("contactos-whatsapp");
+    return r.length > 0;
   }
 
   // ----- Cartera y equipo -----

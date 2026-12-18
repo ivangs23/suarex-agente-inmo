@@ -9,6 +9,7 @@ Lista para cada cliente, de la firma al primer lead atendido. Lo que hace SuarEx
 - [ ] **(agencia)** Cartera en Excel o CSV (ref, título, operación, precio, zona, m², habitaciones, baños, extras, estado, comercial).
 - [ ] **(agencia)** Comerciales: nombre, email, teléfono, zonas y franjas en las que enseñan pisos.
 - [ ] **(agencia)** Cómo quiere que hable el asistente, qué preguntas de cualificación hacer y cuándo pasar a una persona.
+- [ ] **(agencia)** WhatsApp: ¿número compartido (el mismo WhatsApp Business que ya usa en el móvil) o una línea aparte solo para el asistente? Ver el punto 4.
 
 ## 2. Crear la agencia (SuarEx)
 
@@ -90,13 +91,27 @@ En **Equipo → Operaciones del mes → Registrar operación** se apunta cada ve
 Una sola vez, para todas las agencias **(SuarEx)**:
 
 - App en developers.facebook.com con el producto WhatsApp, a nombre de SuarEx Soluciones Digitales.
-- Webhook `https://TU-DOMINIO/webhooks/whatsapp`, campo `messages`, con el mismo `WHATSAPP_VERIFY_TOKEN` que en el servidor. `WHATSAPP_APP_SECRET` = el secreto de la app.
+- Webhook `https://TU-DOMINIO/webhooks/whatsapp`, campos `messages`, `smb_app_state_sync`, `smb_message_echoes`, `history` y `account_update` (los cuatro últimos son del número compartido), con el mismo `WHATSAPP_VERIFY_TOKEN` que en el servidor. `WHATSAPP_APP_SECRET` = el secreto de la app.
 - Registro integrado (*Embedded Signup*): en la app, **Inicio de sesión con Facebook para empresas → Configuraciones → Crear configuración** con el tipo *WhatsApp Embedded Signup*. Su ID va en `META_ES_CONFIG_ID` y el ID de la app en `META_APP_ID`. En **Configuración de la app → Básica**, añade tu dominio en *Dominios de la app*, y en *Inicio de sesión con Facebook → Configuración* añade `https://TU-DOMINIO/` como dominio permitido para el SDK de JavaScript.
 
-Por cada agencia:
+Cada agencia elige uno de los dos casos con su botón en **Canales → WhatsApp**:
+
+- **Número nuevo solo para el asistente** (independiente): el asistente contesta a todo el que escribe. Es el alta de siempre.
+- **Usar mi WhatsApp Business (lo sigo usando en el móvil)** (compartido, *coexistencia* de Meta): la agencia sigue usando el número en la app WhatsApp Business y el asistente no contesta a sus contactos personales. El modo lo fija el evento que devuelve Meta al terminar, no el botón.
+
+Número compartido, requisitos de Meta: SuarEx dado de alta como Tech Provider; app WhatsApp Business 2.24.17 o superior; el número usado en la app al menos 7 días (Meta recomienda 30); el número sin conectar a la bandeja de Meta Business Suite ni a Business AI y sin mensajes de marketing; abrir la app al menos cada 13 días y no desinstalarla. Al conectar se desvinculan los dispositivos enlazados, las listas de difusión pasan a solo lectura y lo que se escriba desde WhatsApp para Windows no llega a SuarEx.
+
+Número compartido, al conectar:
+
+1. La app no registra el número (ya está en el móvil) y pide a Meta la agenda del móvil al momento. Meta solo la da una vez y en las 24 h siguientes; si falla, se abre una incidencia automática y hay que desconectar y volver a conectar.
+2. **(agencia)** En **Canales → Contactos personales del WhatsApp** aparecen los contactos de la agenda sin clasificar, todos marcados como personales salvo los que ya son clientes en el CRM. Desmarca los clientes y **Guardar**. Mientras un contacto esté sin clasificar, el asistente no le contesta.
+3. A los personales el asistente no les contesta, y sus mensajes no se guardan ni entran en el CRM. Se pueden añadir a mano o con **Es personal** en la ficha de una conversación (que además la borra del CRM).
+4. El historial de chats de la app no se importa.
+
+Por cada agencia (número independiente):
 
 1. **(agencia)** Un número que no esté en la app normal de WhatsApp (una SIM nueva vale).
-2. **(agencia)** En **Canales → WhatsApp → Conectar con Meta**: se abre la ventana de Meta, entra con su Facebook, elige o crea su cuenta de Meta Business y de WhatsApp Business y verifica el número con un código. Al terminar, la app canjea el código por un token, suscribe la app de SuarEx a su cuenta y registra el número en la Cloud API. Sin `META_APP_ID` y `META_ES_CONFIG_ID` el botón no sale y queda **Conectar a mano** (*phone number id*, ID de la cuenta de WhatsApp Business y token permanente de un usuario del sistema).
+2. **(agencia)** En **Canales → WhatsApp → Número nuevo solo para el asistente**: se abre la ventana de Meta, entra con su Facebook, elige o crea su cuenta de Meta Business y de WhatsApp Business y verifica el número con un código. Al terminar, la app canjea el código por un token, suscribe la app de SuarEx a su cuenta y registra el número en la Cloud API. Sin `META_APP_ID` y `META_ES_CONFIG_ID` el botón no sale y queda **Conectar a mano** (*phone number id*, ID de la cuenta de WhatsApp Business y token permanente de un usuario del sistema).
 3. **(agencia o SuarEx)** En **Canales → Plantillas de WhatsApp**, **Enviar a Meta** cada plantilla de la configuración (por defecto `primer_contacto_lead`, `seguimiento_visita`, `recordatorio_visita`, `opinion_visita` y `novedad_inmueble`) y esperar a que salgan como *Aprobada*. Desde ahí también se crean plantillas nuevas y se borran; las aprobadas en Meta que la app no conocía se añaden solas.
 4. **(agencia)** Método de pago en su cuenta de Meta para las plantillas fuera de la ventana de 24 h.
 
