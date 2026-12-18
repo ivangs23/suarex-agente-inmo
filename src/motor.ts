@@ -1,4 +1,4 @@
-import { Agente, type LlamadaModelo } from "./agente.js";
+import { Agente, conConsumo, type LlamadaModelo } from "./agente.js";
 import type { Contexto } from "./herramientas.js";
 import { REF_VALORACION } from "./herramientas.js";
 import type { Agencia, Aviso, Canal, Inmueble, Lead, PropuestaCruce, Usuario } from "./tipos.js";
@@ -8,6 +8,7 @@ import { Agencias } from "./agencias.js";
 import { entorno } from "./config.js";
 import * as canales from "./canales.js";
 import { esEmailDePortal, leerEmailPortal, type LeadPortal } from "./portal.js";
+import { leerAvisoConIA, portalDelEmail, type LecturaPortal } from "./portalIA.js";
 import { imapReal, leerDireccionDe, MAXIMO_POR_VUELTA, type ClienteBuzon } from "./buzon.js";
 import type { EmailEntrante } from "./emailEntrante.js";
 import { descargarReal, franjasOcupadas, type DescargarIcs } from "./calendarioExterno.js";
@@ -577,6 +578,9 @@ export class Motor {
       await this.recibirLeadPortal(agenciaId, leerEmailPortal(e.asunto, e.completo, e.de), { asunto: e.asunto, texto: e.completo });
       return "portal";
     }
+    // Viene de un portal pero no con el formato conocido: lo lee la IA (aunque llegue de un no-reply)
+    const portal = portalDelEmail(e);
+    if (portal) return this.avisoDePortalConIA(agenciaId, e, portal);
     // Rebotes y respuestas automáticas no se contestan: evita bucles entre contestadores
     if (e.automatico || !e.texto) return "ignorado";
     // En el buzón de la agencia hay de todo (proveedores, bancos, compañeros): solo se contesta
@@ -635,6 +639,42 @@ export class Motor {
     await repo.anadirMensaje(lead.id, { de: "lead", canal: "email", texto: e.texto, asunto: e.asunto });
     await this.trasMensajeDelContacto(agenciaId, lead, `Asunto: ${e.asunto}\n${e.texto}`);
     return lead;
+  }
+
+  /**
+   * Email de un portal que el lector fijo no entiende: la IA decide si es una persona interesada
+   * (entra como lead de portal), publicidad u otra cosa (no se contesta). Si no se puede leer o
+   * no trae cómo contactar, queda en el CRM para que lo mire una persona: nunca se pierde un lead.
+   */
+  private async avisoDePortalConIA(agenciaId: string, e: EmailEntrante, portal: string): Promise<"portal" | "ignorado"> {
+    let lectura: LecturaPortal;
+    try {
+      const repo = this.repo(agenciaId);
+      lectura = await leerAvisoConIA(conConsumo(this.llamar, repo), e, portal);
+    } catch (x) {
+      await this.fallo(agenciaId, "portal-ia", "No se ha podido leer un aviso de portal", `${portal} · «${e.asunto}»: ${(x as Error).message}`);
+      await this.avisoDePortalSinLeer(agenciaId, e, portal, "El asistente no ha podido leerlo");
+      return "portal";
+    }
+    if (lectura.tipo !== "cliente" || !lectura.lead) {
+      console.info(`[portal] ${agenciaId} ${portal} «${e.asunto}» → ${lectura.tipo}: ${lectura.motivo}`);
+      return "ignorado";
+    }
+    if (!lectura.lead.email && !lectura.lead.telefono) {
+      await this.avisoDePortalSinLeer(agenciaId, e, portal, "No trae ni email ni teléfono del interesado");
+      return "portal";
+    }
+    await this.recibirLeadPortal(agenciaId, lectura.lead, { asunto: e.asunto, texto: e.completo });
+    return "portal";
+  }
+
+  /** Deja el aviso en el CRM, pasado a una persona, con un aviso urgente para el equipo. */
+  private async avisoDePortalSinLeer(agenciaId: string, e: EmailEntrante, portal: string, motivo: string) {
+    const repo = this.repo(agenciaId);
+    const lead = await repo.crearLead({ canal: "email", origen: portal, asuntoEmail: e.asunto });
+    await repo.anadirMensaje(lead.id, { de: "lead", canal: "email", texto: e.completo, asunto: e.asunto });
+    await repo.actualizarLead(lead.id, { estado: "humano", notas: `Aviso de ${portal} para revisar a mano: ${motivo}.` });
+    await repo.crearAviso({ comercialId: null, leadId: lead.id, tipo: "humano", urgencia: "alta", texto: `Ha llegado un aviso de ${portal} que hay que revisar a mano (${motivo.toLowerCase()}): «${e.asunto}»` });
   }
 
   /** Lead que llega por el email de aviso de un portal: se responde ya, sin esperar. */
