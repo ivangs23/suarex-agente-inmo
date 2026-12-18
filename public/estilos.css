@@ -2,7 +2,7 @@
    Fondo cálido con brillo menta/melocotón, tarjetas de cristal, barra lateral
    en píldora verde oscuro y movimiento suave (ver /movimiento.js). */
 
-@font-face { font-family: "Inter"; src: url("/fuentes/inter.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("/fuentes/inter.woff2") format("woff2"); font-weight: 400 900; font-display: swap; }
 @font-face { font-family: "Instrument Serif"; src: url("/fuentes/instrument-serif-italic.woff2") format("woff2"); font-style: italic; font-weight: 400; font-display: swap; }
 
 :root {
@@ -79,8 +79,10 @@ nav.pestanas {
   box-shadow: 0 20px 40px -16px rgba(15, 44, 38, .55), 0 1px 0 rgba(255, 255, 255, .08) inset;
 }
 nav.pestanas::before {
-  content: ""; display: block; width: 36px; height: 36px; margin: 0 auto 14px; border-radius: 12px;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230f2c26' stroke-width='2.6' stroke-linecap='round'%3E%3Cpath d='M8 17 11 7M13 17l3-10'/%3E%3Ccircle cx='18.5' cy='7' r='1.2' fill='%230f2c26'/%3E%3C/svg%3E") center / 22px no-repeat, #eaf5f0;
+  /* Logo oficial de SuarEx (isotipo + nombre), versión clara sobre la barra oscura */
+  content: "SUAREX"; display: block; margin: 2px auto 16px; padding-top: 34px; width: 100%;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 75'%3E%3Cline x1='50' y1='2' x2='50' y2='14' stroke='%23fff' stroke-width='5' stroke-linecap='round'/%3E%3Cpolygon points='2,24 50,58 98,24 93,18 50,50 7,18' fill='%23fff'/%3E%3Cpolygon points='22,28 50,46 78,28 74,23 50,40 26,23' fill='%23fff'/%3E%3C/svg%3E") top center / 38px no-repeat;
+  color: #fff; font: 900 12px/1 "Inter", system-ui, sans-serif; letter-spacing: -.01em; text-align: center;
 }
 nav.pestanas button {
   position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 4px;
@@ -291,8 +293,10 @@ button.enlace:hover:not(:disabled) { background: none; box-shadow: none; transfo
   width: 64px; height: 64px; border-radius: 20px; background: #eaf5f0; box-shadow: 0 0 40px rgba(140, 220, 190, .35);
   display: grid; place-items: center;
 }
-#splash .logo svg { width: 36px; height: 36px; }
-#splash .nombre { font-family: var(--serif); font-style: italic; font-size: 22px; opacity: .85; }
+#splash .logo { color: #1F1F1F; }
+#splash .logo svg { width: 46px; height: 35px; }
+#splash .nombre { font: 900 24px/1 "Inter", system-ui, sans-serif; letter-spacing: -.01em; margin-top: 4px; }
+#splash .lema { font: 400 10px/1 "Inter", system-ui, sans-serif; letter-spacing: .22em; text-transform: uppercase; color: #9CA3AF; margin-top: -4px; }
 #splash.revelar { animation: revela 1s var(--suave) forwards; }
 #splash.revelar .marca { animation: marca-sale .5s var(--suave) forwards; }
 #splash.rapido.revelar { animation-duration: .7s; }
@@ -310,7 +314,8 @@ body.acceso {
   background: rgba(255, 255, 255, .9); box-shadow: 0 40px 90px -30px rgba(0, 0, 0, .6);
 }
 .acceso .logo { width: 44px; height: 44px; border-radius: 14px; background: var(--deep); display: grid; place-items: center; margin-bottom: 18px; }
-.acceso .logo svg { width: 26px; height: 26px; }
+.acceso .logo { color: #fff; }
+.acceso .logo svg { width: 32px; height: 24px; }
 .acceso h1 { font-size: 24px; margin: 0 0 4px; font-weight: 650; letter-spacing: -.02em; }
 .acceso h1 .serif { color: var(--brand); font-size: 28px; }
 .acceso .campo { margin-top: 14px; }
