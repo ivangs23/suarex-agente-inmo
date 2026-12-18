@@ -20,6 +20,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const tieneF = (f) => estado?.agencia?.plan?.funciones?.[f]?.incluida ?? true;
 const enPlan = (f) => estado?.agencia?.plan?.funciones?.[f]?.planNecesarioNombre ?? "otro plan";
 const candado = (f) => `<span class="candado" title="Tu plan no lo incluye">🔒 Disponible en ${esc(enPlan(f))}</span>`;
+const NOMBRE_CANAL = { whatsapp: "WhatsApp", telegram: "Telegram", email: "Email", messenger: "Messenger", instagram: "Instagram" };
 const formato = (s) => esc(s).replace(/\*([^*\n]+)\*/g, "<b>$1</b>");
 const fmtHora = (iso) => new Date(iso).toLocaleString("es-ES", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const fmtEuros = (n) => (n == null ? "" : Number(n).toLocaleString("es-ES") + " €");
@@ -264,13 +265,13 @@ function pintar() {
   $("#solo-mios-fila").hidden = !puedeFiltrarMios();
   $("#solo-mios").checked = soloMios();
 
-  const nombreCanal = { whatsapp: "WhatsApp", telegram: "Telegram", email: "Email", messenger: "Messenger", instagram: "Instagram" };
+  const nombreCanal = NOMBRE_CANAL;
   const tarjetaLead = (l) => {
     const ult = l.mensajes.at(-1);
     return `<div class="lead ${l.id === actual ? "activo" : ""}" data-id="${l.id}">
-      <div class="fila"><span class="nombre">${esc(nombreLead(l))}</span><span class="chip">${nombreCanal[l.canal] ?? l.canal}</span></div>
+      <div class="fila"><span class="nombre">${esc(nombreLead(l))}</span><span class="chip" title="${(l.canales?.length ?? 0) > 1 ? "Ha escrito por varios canales: es una sola ficha" : ""}">${(l.canales?.length ? l.canales : [l.canal]).map((c) => nombreCanal[c] ?? c).join(" + ")}</span></div>
       <div class="prev">${esc(ult?.texto ?? "")}</div>
-      <div class="fila" style="margin-top:4px"><span class="chip ${l.estado}">${nombreEstado[l.estado]}</span>${l.temperatura ? `<span class="chip ${l.temperatura}">${l.temperatura}</span>` : ""}<span class="chip">${esc(l.origen)}</span>${l.notasEquipo ? `<span class="notas-n" title="Notas del equipo">✎ ${l.notasEquipo}</span>` : ""}</div>
+      <div class="fila" style="margin-top:4px"><span class="chip ${l.estado}">${nombreEstado[l.estado]}</span>${l.temperatura ? `<span class="chip ${l.temperatura}">${l.temperatura}</span>` : ""}<span class="chip">${esc(l.origen)}</span>${l.notasEquipo ? `<span class="notas-n" title="Notas del equipo">✎ ${l.notasEquipo}</span>` : ""}${l.nDuplicados ? `<span class="chip duplicado" title="Puede ser el mismo cliente que otra ficha: ábrela y mira la ficha">¿Duplicado?</span>` : ""}</div>
       ${l.crm && l.estado !== "descartado" ? `<div class="ct-nota" title="${NIVEL[l.crm.nivel]}">${barra(l)}<em>${l.crm.puntos} %</em></div>` : ""}
     </div>`;
   };
@@ -395,9 +396,18 @@ let detalle = null; // { id, version, lead }
 let pidiendoDetalle = null;
 function leadAbierto() {
   if (!actual) return undefined;
+  // Si la ficha abierta se ha unido en otra, se sigue en la que queda
+  const unidoA = estado.absorbidos?.[actual];
+  if (unidoA && !estado.leads.some((l) => l.id === actual)) {
+    actual = unidoA;
+    detalle = null;
+    const url = new URL(location.href);
+    url.searchParams.set("lead", unidoA);
+    history.replaceState(null, "", url);
+  }
   const r = estado.leads.find((l) => l.id === actual);
   if (!r) return detalle?.id === actual ? detalle.lead : undefined;
-  if (detalle?.id === r.id) return { ...r, mensajes: detalle.lead.mensajes };
+  if (detalle?.id === r.id) return { ...r, mensajes: detalle.lead.mensajes, uniones: detalle.lead.uniones, duplicados: detalle.lead.duplicados };
   return { ...r, cargando: true };
 }
 async function asegurarDetalle() {
@@ -415,12 +425,33 @@ async function asegurarDetalle() {
     const abierto = leadAbierto();
     pintarChat(abierto);
     if (!estado.leads.some((x) => x.id === id)) pintarFicha(abierto);
-  } catch {
+    else pintarUniones(abierto);
+  } catch (e) {
+    // Se ha unido en otra ficha: se abre esa
+    if (e?.unidoA && actual === id) return abrirLead(e.unidoA);
     // Contacto borrado o sin acceso: se queda como estaba
   } finally {
     if (pidiendoDetalle === clave) pidiendoDetalle = null;
   }
 }
+
+// Canales de la ficha por los que se le puede escribir, y el elegido para contestar en cada contacto
+const canalElegido = new Map();
+const canalesFicha = (l) => [l.telefono && "whatsapp", l.email && "email", l.telegramChatId && "telegram", l.messengerId && "messenger", l.instagramId && "instagram"].filter(Boolean);
+const ventanaAbierta = (l, c) => (["whatsapp", "messenger", "instagram"].includes(c) ? l.ventanas?.[c] !== false : true);
+function canalDeRespuesta(l) {
+  const disponibles = canalesFicha(l);
+  const elegido = canalElegido.get(l.id);
+  if (elegido && disponibles.includes(elegido)) return elegido;
+  if (!disponibles.length || (disponibles.includes(l.canal) && ventanaAbierta(l, l.canal))) return l.canal;
+  // Si por su último canal ya no se puede, se propone otro abierto de su ficha
+  return disponibles.find((c) => ventanaAbierta(l, c) && c !== "whatsapp") ?? (disponibles.includes(l.canal) ? l.canal : disponibles[0]);
+}
+$("#canal-respuesta").addEventListener("change", (e) => {
+  if (!actual) return;
+  canalElegido.set(actual, e.target.value);
+  pintarChat(leadAbierto());
+});
 
 function pintarChat(lead) {
   if (!lead) {
@@ -431,6 +462,7 @@ function pintarChat(lead) {
     $("#composer").hidden = true;
     $("#composer-plantilla").hidden = true;
     $("#composer-ayudas").hidden = true;
+    $("#responder-por").hidden = true;
     return;
   }
   const demo = estado.agencia.modoDemo;
@@ -445,8 +477,15 @@ function pintarChat(lead) {
     ? `<button id="devolver">Devolver al asistente</button>`
     : lead.estado !== "descartado" ? `<button id="tomar" title="El asistente deja de contestar y respondes tú">Tomar la conversación</button>` : "";
 
+  // En una ficha con varios canales, cada mensaje dice por cuál llegó o salió cuando cambia
+  const variosCanales = !lead.cargando && new Set(lead.mensajes.filter((m) => m.de !== "sistema").map((m) => m.canal)).size > 1;
+  let canalPrevio = null;
   const msgs = lead.cargando ? [`<div class="vacio">Cargando conversación…</div>`] : lead.mensajes.map((m) => {
-    const clases = ["msg", m.de, m.canal === "email" ? "email" : ""].join(" ");
+    const union = m.de === "sistema" && /^(🔗|✂)/.test(m.texto);
+    const clases = ["msg", m.de, m.canal === "email" ? "email" : "", union ? "union" : ""].join(" ");
+    const cambia = variosCanales && m.de !== "sistema" && m.canal !== canalPrevio;
+    if (m.de !== "sistema") canalPrevio = m.canal;
+    const etiqueta = cambia ? `<div class="canal-msg canal-${m.canal}">vía ${NOMBRE_CANAL[m.canal] ?? m.canal}</div>` : "";
     const quien = { lead: lead.nombre ?? "Cliente", agente: "Asistente", comercial: "Comercial", sistema: "Sistema" }[m.de];
     const cab = m.canal === "email" ? `<div class="meta">✉ ${esc(quien)}${m.asunto ? " · " + esc(m.asunto) : ""}</div>` : m.de === "comercial" ? `<div class="meta">Comercial</div>` : "";
     const pl = m.plantilla ? `<div class="plantilla">Plantilla de WhatsApp aprobada: ${esc(m.plantilla)}</div>` : "";
@@ -458,7 +497,7 @@ function pintarChat(lead) {
         : `<a class="archivo" href="${url}" target="_blank" rel="noopener">📄 ${esc(a.nombre || (a.mime === "application/pdf" ? "Documento PDF" : "Archivo"))}</a>`;
     }).join("")}</div>` : "";
     const fallo = m.error ? `<div class="no-entregado">⚠ No entregado: ${esc(m.error)}</div>` : "";
-    return `<div class="${clases}">${pl}${cab}${fotos}${formato(m.texto)}${fallo}<span class="hora">${new Date(m.en).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}</span></div>`;
+    return `<div class="${clases}">${etiqueta}${pl}${cab}${fotos}${formato(m.texto)}${fallo}<span class="hora">${new Date(m.en).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}</span></div>`;
   });
   const ult = lead.cargando ? null : lead.mensajes.at(-1);
   if (ult?.de === "lead" && !manual && !["humano", "descartado"].includes(lead.estado)) msgs.push(`<div class="escribiendo">${esc(estado.agencia.asistente)} está escribiendo…</div>`);
@@ -468,15 +507,22 @@ function pintarChat(lead) {
 
   // Con la conversación en manos de una persona se responde como agencia.
   // En modo demo, si la lleva el asistente, se escribe como si fuera el cliente.
+  // Canal por el que se contesta: el último por el que escribió, u otro de su ficha si se elige
+  const canalR = canalDeRespuesta(lead);
+  const disponibles = canalesFicha(lead);
+  $("#responder-por").hidden = !humano || lead.cargando || disponibles.length < 2;
+  if (humano && disponibles.length > 1) {
+    $("#canal-respuesta").innerHTML = disponibles.map((c) => `<option value="${c}" ${c === canalR ? "selected" : ""}>${NOMBRE_CANAL[c]}${ventanaAbierta(lead, c) ? "" : c === "whatsapp" ? " (solo plantilla)" : " (más de 24 h)"}</option>`).join("");
+  }
   // Pasadas 24 h desde su último WhatsApp (o si aún no ha escrito), Meta solo deja enviar plantillas
-  const soloPlantilla = humano && lead.fueraDeVentana;
+  const soloPlantilla = humano && canalR === "whatsapp" && !ventanaAbierta(lead, "whatsapp");
   // Messenger e Instagram no tienen plantillas: pasadas 24 h no se le puede contestar por ahí
-  const cerrada = humano && lead.ventanaCerrada;
+  const cerrada = humano && ["messenger", "instagram"].includes(canalR) && !ventanaAbierta(lead, canalR);
   $("#composer-cerrado").hidden = !cerrada;
   if (cerrada) {
-    const red = lead.canal === "instagram" ? "Instagram" : "Messenger";
-    const otra = [lead.telefono && "llamarle o escribirle por WhatsApp", lead.email && "escribirle un email"].filter(Boolean).join(" o ");
-    $("#composer-cerrado").textContent = `Han pasado más de 24 h desde su último mensaje por ${red} y Meta ya no deja contestarle por ahí. ${otra ? `Puedes ${otra}.` : "Cuando vuelva a escribir, podrás contestarle."}`;
+    const red = NOMBRE_CANAL[canalR];
+    const otra = disponibles.length > 1 ? "Elige otro canal arriba para escribirle." : [lead.telefono && "Puedes llamarle o escribirle por WhatsApp", lead.email && "escribirle un email"].filter(Boolean).join(" o ");
+    $("#composer-cerrado").textContent = `Han pasado más de 24 h desde su último mensaje por ${red} y Meta ya no deja contestarle por ahí. ${otra ? (otra.endsWith(".") ? otra : otra + ".") : "Cuando vuelva a escribir, podrás contestarle."}`;
   }
   $("#composer").hidden = soloPlantilla || cerrada || (!humano && !demo);
   $("#composer-ayudas").hidden = !humano || soloPlantilla || cerrada;
@@ -529,10 +575,53 @@ function pintarFicha(lead) {
     ${lead.notas ? `<dt>Notas del asistente</dt><dd>${esc(lead.notas)}</dd>` : ""}
   </dl><div class="fila-botones">${esAdmin() ? `<button id="operacion-lead" title="Venta o alquiler cerrado con este contacto">Registrar operación</button><button id="borrar-lead" title="Si el contacto pide que borréis sus datos">Borrar contacto y sus datos</button>` : ""}</div>`;
   pintarVisitasLead(lead);
+  pintarUniones(lead);
   cargarNotas(lead);
   pintarBusquedas(lead);
   cargarEncajan(lead);
 }
+
+// Ficha única: fichas ya unidas en esta (se pueden separar) y posibles duplicados (se pueden unir)
+function pintarUniones(lead) {
+  const caja = $("#union-lead");
+  if (!caja) return;
+  const uniones = Array.isArray(lead?.uniones) ? lead.uniones : [];
+  const dups = Array.isArray(lead?.duplicados) ? lead.duplicados : [];
+  $("#union-titulo").hidden = caja.hidden = !uniones.length && !dups.length;
+  const canalesTxt = (cs, c) => (cs?.length ? cs : [c]).map((x) => NOMBRE_CANAL[x] ?? x).join(" + ");
+  const motivoUnion = { telefono: "mismo teléfono", email: "mismo email", manual: "unidas a mano" };
+  caja.innerHTML = [
+    ...uniones.map((u) => `<div class="union-fila">
+      <div>🔗 <b>${esc(u.nombre ?? "Sin nombre")}</b> · ${esc(NOMBRE_CANAL[u.canal] ?? u.canal)}<br><span class="modo">${esc(motivoUnion[u.motivo] ?? u.motivo)}${u.quien ? " · " + esc(u.quien) : " · automático"} · ${fmtHora(u.en)}</span></div>
+      <button type="button" class="pequeno" data-separar="${u.id}" title="Si se unió por error: vuelve a ser otro contacto con su conversación">Separar</button></div>`),
+    ...dups.map((d) => `<div class="union-fila posible">
+      <div>¿Es la misma persona que <b>${esc(d.nombre ?? d.telefono ?? d.email ?? "este contacto")}</b> · ${esc(canalesTxt(d.canales, d.canal))}?<br><span class="modo">${esc(d.motivos.join(" · "))}</span></div>
+      <div class="union-botones"><button type="button" class="pequeno primario" data-unir="${d.id}" title="Una sola ficha y una sola conversación">Unir</button><button type="button" class="pequeno" data-distintos="${d.id}">No es la misma</button><button type="button" class="pequeno" data-ver="${d.id}">Ver</button></div></div>`),
+  ].join("");
+}
+$("#union-lead").addEventListener("click", seguro(async (e) => {
+  const b = e.target.closest("button");
+  if (!b || !actual) return;
+  if (b.dataset.ver) return abrirLead(b.dataset.ver);
+  if (b.dataset.unir) {
+    if (!confirm("¿Unir las dos fichas? Quedará un solo cliente con toda la conversación. Si te equivocas, podrás separarlas.")) return;
+    const r = await A(`/leads/${actual}/unir`, "POST", { con: b.dataset.unir });
+    aviso("Fichas unidas: ahora es un solo cliente");
+    detalle = null;
+    return abrirLead(r.principalId);
+  }
+  if (b.dataset.distintos) {
+    await A(`/leads/${actual}/distintos`, "POST", { con: b.dataset.distintos });
+    aviso("Hecho: no se volverán a proponer como la misma persona");
+  }
+  if (b.dataset.separar) {
+    if (!confirm("¿Separar esta ficha? Volverá a ser otro contacto con su conversación y no se unirán solas otra vez.")) return;
+    await A(`/uniones/${b.dataset.separar}/separar`, "POST");
+    aviso("Fichas separadas");
+  }
+  detalle = null;
+  pintar();
+}));
 
 // Las visitas de valoración a la vivienda de un propietario se guardan con esta referencia
 const refVisita = (ref) => (ref === "VALORACION" ? "Valoración de su vivienda" : ref);
@@ -693,9 +782,13 @@ $("#form-lead").addEventListener("submit", async (e) => {
   };
   if (f.estado.value && f.estado.value !== lead.estado) datos.estado = f.estado.value;
   try {
-    await A(`/leads/${lead.id}`, "PATCH", datos);
+    const r = await A(`/leads/${lead.id}`, "PATCH", datos);
     $("#dlg-lead").close();
-    aviso("Ficha guardada");
+    if (r?.unidoA || (r?.id && r.id !== lead.id)) {
+      aviso("Ficha guardada. Ya había otra ficha con ese teléfono o email: se han unido en un solo cliente");
+      detalle = null;
+      if (actual === lead.id) abrirLead(r.unidoA ?? r.id);
+    } else aviso("Ficha guardada");
     if ($("#dlg-cliente").open && clienteAbierto?.id === lead.id) abrirCliente(lead.id);
   } catch (err) {
     $("#error-lead").textContent = err.message;
@@ -795,7 +888,7 @@ const enviar = seguro(async () => {
   if (!texto || !lead) return;
   $("#texto").value = "";
   textoPorLead.delete(lead.id);
-  if (lead.estado === "humano" || !tieneF("ia_autonoma")) return A(`/leads/${lead.id}/responder`, "POST", { texto });
+  if (lead.estado === "humano" || !tieneF("ia_autonoma")) return A(`/leads/${lead.id}/responder`, "POST", { texto, canal: canalDeRespuesta(leadAbierto() ?? lead) });
   if ($("#canal").value === "whatsapp") await A("/sim/whatsapp", "POST", { telefono: lead.telefono, nombre: lead.nombre, texto });
   else if ($("#canal").value === "telegram") await A("/sim/telegram", "POST", { chatId: lead.telegramChatId, nombre: lead.nombre, texto });
   else if ($("#canal").value === "messenger") await A("/sim/social", "POST", { canal: "messenger", id: lead.messengerId, nombre: lead.nombre, texto });

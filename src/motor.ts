@@ -719,6 +719,7 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
       if (actual.telefono && ctx.agencia.config.whatsapp.primerContactoTrasLeadDePortal && actual.estado !== "humano") {
         await this.enviarPlantilla(ctx, actual, ctx.agencia.config.whatsapp.plantillaPrimerContacto);
       }
+      this.programarUnion(agenciaId, id);
     });
     return (await repo.lead(id))!;
   }
@@ -775,7 +776,101 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
       if (!tiene(ctx.agencia, "ia_autonoma")) return this.dejarBorrador(ctx, leadId, p.textos.join(" "));
       const agente = new Agente(ctx, this.llamar);
       await this.turnoYEnviar(ctx, leadId, `${agente.cabecera(lead.canal)}\n${p.textos.join("\n")}`, lead.canal, p.archivos);
+      // Si en esta conversación ha dado un teléfono o email que ya tenía otra ficha, se unen
+      this.programarUnion(p.agenciaId, leadId);
     });
+  }
+
+  // ---------- Ficha única: el mismo cliente por varios canales ----------
+
+  /**
+   * Une esta ficha con las que tengan su mismo teléfono o email, cuando termine lo que esté
+   * haciendo el asistente con ella. Se lanza al acabar cada turno y al editar la ficha.
+   */
+  private programarUnion(agenciaId: string, leadId: string) {
+    const p = this.unirSiCoincide(agenciaId, leadId).catch((e) => console.error("[unir fichas]", (e as Error).message));
+    this.enCurso.add(p);
+    p.finally(() => this.enCurso.delete(p));
+  }
+
+  /** Une la ficha con las que tienen su mismo teléfono o email. Devuelve la ficha con la que se queda. */
+  async unirSiCoincide(agenciaId: string, leadId: string): Promise<string> {
+    const repo = this.repo(agenciaId);
+    let actual = leadId;
+    for (const c of await repo.coincidenciasFuertes(leadId)) {
+      const r = await this.unir(agenciaId, actual, c.id, c.motivo, null).catch((e) => {
+        console.error("[unir fichas]", (e as Error).message);
+        return null;
+      });
+      if (r) actual = r.principalId;
+    }
+    return actual;
+  }
+
+  /**
+   * Une dos fichas del mismo cliente. Se queda la más antigua (el cliente de siempre) y absorbe la
+   * otra. Espera a que los dos contactos estén libres, siempre en el mismo orden para no bloquearse.
+   */
+  async unir(agenciaId: string, x: string, y: string, motivo: "telefono" | "email" | "manual", quien: string | null): Promise<{ principalId: string; absorbidoId: string } | null> {
+    if (x === y) return null;
+    const [primero, segundo] = x < y ? [x, y] : [y, x];
+    return this.encolar(primero, () =>
+      this.encolar(segundo, async () => {
+        const repo = this.repo(agenciaId);
+        const [a, b] = await Promise.all([repo.lead(x), repo.lead(y)]);
+        if (!a || !b) return null;
+        const [principal, absorbido] = Date.parse(a.creadoEn) <= Date.parse(b.creadoEn) ? [a, b] : [b, a];
+        const r = await repo.unirLeads(principal.id, absorbido.id, motivo, quien);
+        if (!r) return null;
+        // Mensajes de la absorbida que esperaban respuesta: ahora los contesta la principal
+        const pend = this.pendientes.get(absorbido.id);
+        if (pend) {
+          this.pendientes.delete(absorbido.id);
+          clearTimeout(this.temporizadores.get(absorbido.id));
+          this.temporizadores.delete(absorbido.id);
+          const destino = this.pendientes.get(principal.id) ?? { agenciaId, textos: [], archivos: [] };
+          destino.textos.push(...pend.textos);
+          destino.archivos.push(...pend.archivos);
+          this.pendientes.set(principal.id, destino);
+          clearTimeout(this.temporizadores.get(principal.id));
+          this.temporizadores.set(
+            principal.id,
+            setTimeout(() => {
+              this.temporizadores.delete(principal.id);
+              this.procesar(principal.id).catch((err) => console.error("[motor]", err));
+            }, this.opciones.agruparMs),
+          );
+        }
+        const ag = await this.agencias.porId(agenciaId);
+        if (ag) canales.notificarCrm(urlWebhook(ag), "contactos_unidos", { leadId: principal.id, unidoId: absorbido.id, motivo });
+        return { principalId: principal.id, absorbidoId: absorbido.id };
+      }),
+    );
+  }
+
+  /**
+   * Une todas las fichas que ya comparten teléfono o email (las de antes de esta función, o las que
+   * se editaron fuera del panel). Va en la vuelta de cada minuto: lo normal es que no haya ninguna.
+   */
+  async unirCoincidentes(agenciaId: string): Promise<number> {
+    let n = 0;
+    for (const [x, y, motivo] of await this.repo(agenciaId).parejasFuertes()) {
+      const r = await this.unir(agenciaId, x, y, motivo, null).catch((e) => {
+        console.error("[unir fichas]", (e as Error).message);
+        return null;
+      });
+      if (r) n++;
+    }
+    return n;
+  }
+
+  /** Deshace una unión hecha por error. */
+  async separar(agenciaId: string, unionId: string, quien: string | null) {
+    const repo = this.repo(agenciaId);
+    const u = await repo.union(unionId);
+    if (!u) return null;
+    const [primero, segundo] = u.principalId < u.absorbidoId ? [u.principalId, u.absorbidoId] : [u.absorbidoId, u.principalId];
+    return this.encolar(primero, () => this.encolar(segundo, () => repo.separarUnion(unionId, quien)));
   }
 
   /**
@@ -888,18 +983,37 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
 
   // ---------- Persona al mando ----------
 
-  async responderComoComercial(agenciaId: string, leadId: string, texto: string, quien: string) {
+  /** Canales por los que se le puede escribir según los datos de su ficha. */
+  canalesDe(lead: Lead): Canal[] {
+    return [
+      lead.telefono && "whatsapp",
+      lead.email && "email",
+      lead.telegramChatId && "telegram",
+      lead.messengerId && "messenger",
+      lead.instagramId && "instagram",
+    ].filter(Boolean) as Canal[];
+  }
+
+  /**
+   * Una persona de la agencia contesta. Por defecto, por el último canal por el que escribió el
+   * cliente; si la ficha une varios canales, puede elegir otro (p. ej. el email de quien escribió por Instagram).
+   */
+  async responderComoComercial(agenciaId: string, leadId: string, texto: string, quien: string, canalElegido?: Canal) {
     const ctx = await this.contexto(agenciaId);
     const lead = await ctx.repo.lead(leadId);
     if (!lead) throw new Error("No existe el contacto");
-    if (lead.canal === "whatsapp" && this.fueraDeVentana(lead)) {
+    const canal = canalElegido ?? lead.canal;
+    if (canalElegido && !this.canalesDe(lead).includes(canal)) {
+      throw new Error(`Este contacto no tiene ${({ whatsapp: "teléfono", email: "email", telegram: "chat de Telegram", messenger: "chat de Messenger", instagram: "chat de Instagram" } as const)[canal]}: elige otro canal.`);
+    }
+    if (canal === "whatsapp" && this.fueraDeVentana(lead, canal)) {
       throw new Error("Han pasado más de 24 h desde su último WhatsApp: Meta solo permite plantillas aprobadas.");
     }
-    if (esSocial(lead.canal) && this.fueraDeVentana(lead)) {
-      throw new Error(`Han pasado más de 24 h desde su último mensaje por ${NOMBRE_SOCIAL[lead.canal]}: Meta ya no deja contestarle por ahí. Llámale o escríbele por otra vía.`);
+    if (esSocial(canal) && this.fueraDeVentana(lead, canal)) {
+      throw new Error(`Han pasado más de 24 h desde su último mensaje por ${NOMBRE_SOCIAL[canal]}: Meta ya no deja contestarle por ahí. Llámale o escríbele por otra vía.`);
     }
     await this.encolar(leadId, async () => {
-      await this.enviar(ctx, leadId, texto, lead.canal, "comercial");
+      await this.enviar(ctx, leadId, texto, canal, "comercial");
       if (lead.borrador) await ctx.repo.actualizarLead(leadId, { borrador: null, borradorEn: null });
       await ctx.repo.anadirHistorial(
         leadId,
@@ -1046,6 +1160,7 @@ Mensaje del contacto: ${d.mensaje || "(sin mensaje)"}`;
       if (!a.activa) continue;
       await this.revisarBuzon(a.id).catch((e) => console.error(`[buzón ${a.slug}]`, (e as Error).message));
       await this.refrescarCalendarios(a).catch((e) => console.error(`[calendarios ${a.slug}]`, (e as Error).message));
+      await this.unirCoincidentes(a.id).catch((e) => console.error(`[unir fichas ${a.slug}]`, (e as Error).message));
       await this.seguimientos(a.id).catch((e) => console.error(`[seguimientos ${a.slug}]`, (e as Error).message));
       await this.recordatorios(a.id).catch((e) => console.error(`[recordatorios ${a.slug}]`, (e as Error).message));
       await this.trasVisitas(a.id).catch((e) => console.error(`[tras visita ${a.slug}]`, (e as Error).message));
