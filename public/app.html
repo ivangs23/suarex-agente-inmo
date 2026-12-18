@@ -34,6 +34,7 @@
   <button data-vista="clientes">Clientes</button>
   <button data-vista="conversaciones">Conversaciones</button>
   <button data-vista="inmuebles">Inmuebles</button>
+  <button data-vista="metricas-mes" data-admin title="Lo que SuarEx hace por la agencia cada mes">Métricas</button>
   <button data-vista="equipo" data-admin>Equipo</button>
   <button data-vista="configuracion" data-admin>Configuración</button>
   <button data-vista="integraciones" data-admin>Canales</button>
@@ -255,6 +256,49 @@
       <table><thead><tr><th>Foto</th><th>Ref.</th><th>Título</th><th>Operación</th><th>Precio</th><th>Zona</th><th>Estado</th><th>Comercial</th><th></th></tr></thead><tbody id="tabla-inmuebles"></tbody></table>
       <p class="ayuda">El asistente solo da datos que estén en la ficha. Lo que no esté, lo deja para el comercial.</p>
       <p class="ayuda">Para cargar la cartera de golpe: en Excel, <i>Guardar como → CSV</i>. Columnas: ref, titulo, operacion, precio, barrio, direccion, m2, habitaciones, banos, planta, extras, comunidad, ibi, condiciones, descripcion, estado, comercial (nombre o email) y url (enlace al anuncio). Solo son obligatorias ref y precio. Si una referencia ya existe, se actualiza. Descarga la cartera en CSV para tener la plantilla. Si vienes de InmoPC, sube el archivo .json de su cartera: entran los pisos activos con sus fotos y las demandas como contactos.</p>
+    </div>
+  </div>
+
+  <div class="vista" id="v-metricas-mes" hidden>
+    <div class="crm mt">
+      <div class="crm-hoy tarjeta mt-hero">
+        <div class="crm-hoy-texto">
+          <span class="crm-eyebrow" id="mt-periodo"></span>
+          <h2 id="mt-titular">Cargando…</h2>
+          <ul id="mt-frases"></ul>
+        </div>
+        <label class="mt-mes"><span>Mes</span><input type="month" id="mt-mes" /></label>
+      </div>
+
+      <div class="crm-kpis" id="mt-kpis"></div>
+
+      <div class="crm-medio mt-medio">
+        <div class="tarjeta">
+          <div class="crm-cab"><h3>Rapidez <small>cuánto espera un cliente desde que escribe</small></h3></div>
+          <div id="mt-rapidez"></div>
+        </div>
+        <div class="tarjeta">
+          <div class="crm-cab"><h3>De dónde llegan <small>contactos nuevos por canal</small></h3></div>
+          <div id="mt-canales"></div>
+        </div>
+      </div>
+
+      <div class="tarjeta">
+        <div class="crm-cab"><h3>Evolución <small>contactos nuevos en los últimos 6 meses</small></h3></div>
+        <div class="mt-evolucion" id="mt-evolucion"></div>
+      </div>
+
+      <details class="tarjeta mt-como">
+        <summary>¿Cómo se calcula cada cifra?</summary>
+        <ul>
+          <li><b>Contactos atendidos</b>: personas que escribieron por primera vez ese mes (WhatsApp, Telegram, email o portales). No cuenta el chat de prueba.</li>
+          <li><b>Fuera de horario</b>: su primer mensaje llegó fuera del horario de visitas de Configuración (noches, fines de semana y días sin horario).</li>
+          <li><b>Tiempo de respuesta</b>: la mediana entre el primer mensaje del cliente y la primera respuesta, del asistente o de una persona. La mediana evita que un caso raro lo distorsione.</li>
+          <li><b>Horas ahorradas</b>: es una estimación. Cada mensaje que ha enviado el asistente cuenta como <span id="mt-minutos">2</span> minutos de trabajo que nadie del equipo ha tenido que hacer.</li>
+          <li><b>Visitas agendadas</b>: visitas creadas ese mes y no canceladas. <b>Operaciones</b>: las registradas en Equipo con fecha de ese mes.</li>
+          <li>Las flechas comparan con el mes anterior. Si el mes aún no ha terminado, con los mismos días del mes anterior (del 1 a hoy), para que la comparación sea justa.</li>
+        </ul>
+      </details>
     </div>
   </div>
 

@@ -26,6 +26,7 @@ import { filasAInmuebles, inmueblesACsv } from "./importar.js";
 import { convertirInmopc, esFotoInmopc } from "./importarInmopc.js";
 import { normalizarTelefono } from "./repo.js";
 import { esquemaOperacion, informeACsv, informeMensual } from "./informe.js";
+import { metricasMes } from "./metricas.js";
 import { fechaLocal, legible } from "./tiempo.js";
 import { esquemaIncidencia, esquemaRespuesta } from "./incidencias.js";
 import { usoDelMes } from "./consumo.js";
@@ -1262,6 +1263,15 @@ export function crearApp(db: Db, opciones: { llamar?: LlamadaModelo; ahora?: () 
         return res.send("\ufeff" + informeACsv(inf));
       }
       res.json(inf);
+    }),
+  );
+  // Métricas: lo que SuarEx ha hecho por la agencia en el mes (pestaña Métricas)
+  ag.get(
+    "/metricas",
+    admin,
+    a(async (req, res) => {
+      const ag2 = (await agencias.porId(idAg(req)))!;
+      res.json(await metricasMes({ agencia: ag2, repo: motor.repo(ag2.id), mes: mesDe(req, ag2.config.horarioVisitas.zonaHoraria), ahora: reloj() }));
     }),
   );
   ag.post(

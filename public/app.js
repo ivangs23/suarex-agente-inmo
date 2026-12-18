@@ -167,6 +167,7 @@ const cargar = seguro(async () => {
   if (vista === "clientes") cargarClientes();
   if (vista === "inmuebles") pintarInmuebles();
   if (vista === "equipo") pintarEquipo();
+  if (vista === "metricas-mes") pintarMetricas();
   if (vista === "quejas") pintarQuejas();
   else if (esAdmin()) contarQuejas();
 });
@@ -239,6 +240,7 @@ function mostrarVista(v) {
   if (v === "clientes") cargarClientes();
   if (v === "inmuebles") pintarInmuebles();
   if (v === "equipo") pintarEquipo();
+  if (v === "metricas-mes") pintarMetricas();
   if (v === "quejas") pintarQuejas();
   if (v === "configuracion") {
     cargarConfig();
@@ -1190,6 +1192,94 @@ async function pintarEquipo() {
     <td><div class="botones-celda">${u.id === yo.usuario.id ? "(tú)" : `<button data-enlace-usuario="${u.id}" title="Le llega un email para poner una contraseña nueva">Enviar enlace de contraseña</button><button data-borrar-usuario="${u.id}">Quitar acceso</button>`}</div></td></tr>`).join("");
   await pintarInforme();
 }
+
+// ---------- Métricas: lo que SuarEx hace por la agencia ----------
+
+const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+const nombreMes = (m, corto) => { const n = MESES[Number(m.slice(5, 7)) - 1]; return corto ? n.slice(0, 3) : n; };
+const fmtEspera = (s) => (s == null ? "–" : s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.round(s / 360) / 10} h`.replace(".", ","));
+const plural = (n, uno, varios) => `${n.toLocaleString("es-ES")} ${n === 1 ? uno : varios}`;
+/** Flecha frente al mes anterior. `menosEsMejor` para tiempos. */
+function delta(ahora, antes, menosEsMejor = false) {
+  if (antes == null || ahora == null) return "";
+  if (!antes) return ahora ? `<em class="mt-d sube">nuevo</em>` : "";
+  const p = Math.round(((ahora - antes) / antes) * 100);
+  if (!p) return `<em class="mt-d">= que el mes pasado</em>`;
+  const bueno = menosEsMejor ? p < 0 : p > 0;
+  return `<em class="mt-d ${bueno ? "sube" : "baja"}">${p > 0 ? "▲" : "▼"} ${Math.abs(p)} %</em>`;
+}
+const CANAL_METRICAS = { whatsapp: "WhatsApp", portal: "Portales", email: "Email", telegram: "Telegram" };
+
+let metricasPeticion = 0;
+async function pintarMetricas() {
+  const sel = $("#mt-mes");
+  if (!sel.value) sel.value = new Date().toISOString().slice(0, 7);
+  const n = ++metricasPeticion;
+  const m = await A(`/metricas?mes=${sel.value}`).catch((e) => (aviso(e.message, true), null));
+  if (!m || n !== metricasPeticion) return;
+  const c = m.contactos;
+  const r = m.respuesta;
+  const anio = m.mes.slice(0, 4);
+  $("#mt-periodo").textContent = `${nombreMes(m.mes)} de ${anio}${m.enCurso ? " · hasta hoy" : ""}`;
+  $("#mt-minutos").textContent = m.minutosPorRespuesta;
+
+  // Titular y frases: lo que ha pasado, en palabras
+  $("#mt-titular").textContent = c.total
+    ? `${m.enCurso ? "Este mes" : `En ${nombreMes(m.mes)}`} habéis atendido ${plural(c.total, "contacto", "contactos")}`
+    : `${m.enCurso ? "Este mes" : `En ${nombreMes(m.mes)}`} aún no ha escrito nadie`;
+  const frases = [];
+  if (c.fueraHorario) {
+    frases.push(`<b>${c.fueraHorario}</b> escribieron fuera de vuestro horario` + (c.fueraHorarioRapida ? ` y <b>${c.fueraHorarioRapida}</b> tuvieron respuesta en menos de ${m.minutosRapida} minutos.` : "."));
+  }
+  if (r.medianaSegundos != null) frases.push(`El primer mensaje se contesta en <b>${fmtEspera(r.medianaSegundos)}</b>${m.iaAutonoma ? ", a cualquier hora" : ""}.`);
+  if (m.iaAutonoma && m.mensajes.asistente) frases.push(`El asistente ha enviado <b>${m.mensajes.asistente.toLocaleString("es-ES")}</b> mensajes: unas <b>${String(m.horasAhorradas).replace(".", ",")} h</b> que nadie del equipo ha tenido que escribir.`);
+  if (m.visitas.agendadas || m.operaciones.total) frases.push(`${plural(m.visitas.agendadas, "visita agendada", "visitas agendadas")} y ${plural(m.operaciones.total, "operación cerrada", "operaciones cerradas")}.`);
+  if (!m.iaAutonoma && c.fueraHorario) frases.push(`Con el plan Asistente, esos ${c.fueraHorario} habrían tenido respuesta al momento aunque no hubiera nadie en la oficina.`);
+  $("#mt-frases").innerHTML = frases.map((f) => `<li>${f}</li>`).join("");
+
+  // Cifras clave, con la comparación frente al mes anterior
+  const a = m.anterior;
+  const kpis = [
+    [c.total.toLocaleString("es-ES"), "contactos atendidos", delta(c.total, a.contactos)],
+    [c.fueraHorario.toLocaleString("es-ES"), "fuera de horario", `<small>${c.total ? Math.round((c.fueraHorario / c.total) * 100) : 0} % del total</small>`],
+    [fmtEspera(r.medianaSegundos), "en contestar", delta(r.medianaSegundos, a.medianaSegundos, true) || "<small>mediana</small>"],
+    m.iaAutonoma
+      ? [`${String(m.horasAhorradas).replace(".", ",")} h`, "ahorradas", delta(m.horasAhorradas, a.horasAhorradas) || "<small>estimación</small>"]
+      : [m.mensajes.equipo.toLocaleString("es-ES"), "respuestas del equipo", "<small>con respuesta sugerida</small>"],
+    [m.visitas.agendadas.toLocaleString("es-ES"), "visitas agendadas", delta(m.visitas.agendadas, a.visitas) || `<small>${m.visitas.hechas} hechas</small>`],
+    [m.operaciones.total.toLocaleString("es-ES"), "operaciones cerradas", m.operaciones.importe ? `<small>${euros(m.operaciones.importe)}</small>` : delta(m.operaciones.total, a.operaciones)],
+  ];
+  $("#mt-kpis").innerHTML = kpis.map(([v, l, s]) => `<div class="crm-kpi"><b>${v}</b><span>${l}</span>${s || ""}</div>`).join("");
+
+  // Rapidez
+  const fila = (nombre, v, total, nota) => `<div class="paso"><span class="paso-n">${nombre}</span>
+      <div class="paso-barra"><i style="width:${total ? Math.max(Math.round((v / total) * 100), v ? 4 : 0) : 0}%"></i></div>
+      <b>${v}</b><small>${nota ?? (total ? `${Math.round((v / total) * 100)} %` : "")}</small></div>`;
+  $("#mt-rapidez").innerHTML = r.medidas
+    ? fila(`< ${m.minutosRapida} min`, r.rapidas, r.medidas) +
+      fila("Más tarde", r.medidas - r.rapidas, r.medidas) +
+      `<p class="crm-consejo">${m.iaAutonoma
+        ? `<b>${r.porAsistente}</b> de ${r.medidas} contactos recibieron la primera respuesta del asistente${r.porEquipo ? ` y <b>${r.porEquipo}</b> de una persona del equipo` : ""}.`
+        : `En el plan Esencial la respuesta la envía una persona del equipo, con el borrador que deja preparado el asistente.`}</p>`
+    : `<div class="vacio">Aún no hay conversaciones con respuesta este mes.</div>`;
+
+  // Canales
+  const canales = Object.entries(c.porCanal).sort((x, y) => y[1] - x[1]);
+  $("#mt-canales").innerHTML = canales.length
+    ? canales.map(([k, v]) => fila(CANAL_METRICAS[k] ?? k, v, c.total)).join("")
+    : `<div class="vacio">Sin contactos nuevos este mes.</div>`;
+
+  // Evolución: una barra por mes (contactos), con visitas y operaciones debajo
+  const max = Math.max(1, ...m.evolucion.map((e) => e.contactos));
+  $("#mt-evolucion").innerHTML = m.evolucion.map((e) => `
+    <div class="mt-col${e.mes === m.mes ? " actual" : ""}" title="${nombreMes(e.mes)} ${e.mes.slice(0, 4)}: ${plural(e.contactos, "contacto", "contactos")}, ${plural(e.visitas, "visita", "visitas")}, ${plural(e.operaciones, "operación", "operaciones")}">
+      <b>${e.contactos}</b>
+      <div class="mt-barra"><i style="height:${e.contactos ? Math.max(Math.round((e.contactos / max) * 100), 3) : 0}%"></i></div>
+      <span>${nombreMes(e.mes, true)}</span>
+      <small>${e.visitas} vis. · ${e.operaciones} op.</small>
+    </div>`).join("");
+}
+$("#mt-mes").addEventListener("change", seguro(pintarMetricas));
 
 // ---------- Informe mensual y operaciones ----------
 
