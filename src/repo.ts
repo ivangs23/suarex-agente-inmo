@@ -561,6 +561,58 @@ export class Repo {
     return new Map(filas.map((f) => [f.comercial_id, Number(f.n)]));
   }
 
+  // ----- Métricas (pestaña Métricas) -----
+
+  /**
+   * Contactos que entraron entre dos instantes, con su primer mensaje y la primera respuesta que
+   * recibieron después (del asistente o del equipo). Sin los del chat de prueba.
+   */
+  async contactosParaMetricas(desde: Date, hasta: Date) {
+    const filas = await this.db.query(
+      `select l.id, l.canal, l.origen, l.estado, l.temperatura, l.creado_en,
+              (l.cualificacion <> '{}'::jsonb) as con_cualificacion,
+              p.en as primer_mensaje, r.en as respuesta_en, r.de as respuesta_de
+         from leads l
+         left join lateral (select en from mensajes m where m.lead_id = l.id and m.de = 'lead' order by seq limit 1) p on true
+         left join lateral (select en, de from mensajes m where m.lead_id = l.id and m.de in ('agente', 'comercial') and p.en is not null and m.en >= p.en order by seq limit 1) r on true
+        where l.agencia_id = $1 and not l.prueba and l.creado_en >= $2 and l.creado_en < $3`,
+      [this.agenciaId, desde.toISOString(), hasta.toISOString()],
+    );
+    const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
+    return filas.map((f) => ({
+      id: f.id as string,
+      canal: f.canal as string,
+      origen: f.origen as string,
+      estado: f.estado as string,
+      temperatura: (f.temperatura as string | null) ?? null,
+      creadoEn: iso(f.creado_en)!,
+      conCualificacion: Boolean(f.con_cualificacion),
+      primerMensaje: iso(f.primer_mensaje),
+      respuestaEn: iso(f.respuesta_en),
+      respuestaDe: (f.respuesta_de as "agente" | "comercial" | null) ?? null,
+    }));
+  }
+
+  /** Mensajes enviados a clientes entre dos instantes (quién y cuándo), sin el chat de prueba. */
+  async mensajesSalientes(desde: Date, hasta: Date): Promise<{ de: "agente" | "comercial"; en: string }[]> {
+    const filas = await this.db.query(
+      `select m.de, m.en from mensajes m join leads l on l.id = m.lead_id
+        where m.agencia_id = $1 and not l.prueba and m.de in ('agente', 'comercial') and m.en >= $2 and m.en < $3`,
+      [this.agenciaId, desde.toISOString(), hasta.toISOString()],
+    );
+    return filas.map((f) => ({ de: f.de, en: new Date(f.en).toISOString() }));
+  }
+
+  /** Contactos nuevos por mes local (AAAA-MM) desde un instante, para la evolución. */
+  async contactosPorMes(desde: Date, zona: string): Promise<Map<string, number>> {
+    const filas = await this.db.query(
+      `select to_char(creado_en at time zone $3, 'YYYY-MM') as mes, count(*)::int as n from leads
+        where agencia_id = $1 and not prueba and creado_en >= $2 group by 1`,
+      [this.agenciaId, desde.toISOString(), zona],
+    );
+    return new Map(filas.map((f) => [f.mes as string, Number(f.n)]));
+  }
+
   // ----- Operaciones (cierres) -----
 
   async operaciones(desde?: string, hasta?: string): Promise<Operacion[]> {
