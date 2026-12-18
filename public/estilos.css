@@ -313,9 +313,16 @@ body.acceso {
   width: min(380px, 92vw); padding: 30px 28px; animation: dialogo-entra .8s var(--suave) both;
   background: rgba(255, 255, 255, .9); box-shadow: 0 40px 90px -30px rgba(0, 0, 0, .6);
 }
-.acceso .logo { width: 44px; height: 44px; border-radius: 14px; background: var(--deep); display: grid; place-items: center; margin-bottom: 18px; }
-.acceso .logo { color: #fff; }
-.acceso .logo svg { width: 32px; height: 24px; }
+/* Logo de SuarEx encima del formulario (como en la pantalla de carga) */
+body.acceso { align-content: center; }
+.marca-acceso { display: grid; justify-items: center; gap: 10px; margin-bottom: 26px; color: #eaf5f0; animation: marca-entra .8s var(--suave) both; }
+.marca-acceso .logo {
+  width: 64px; height: 64px; border-radius: 20px; background: #eaf5f0; color: #1F1F1F;
+  display: grid; place-items: center; box-shadow: 0 0 40px rgba(140, 220, 190, .35);
+}
+.marca-acceso .logo svg { width: 46px; height: 35px; }
+.marca-acceso .nombre { font: 900 24px/1 "Inter", system-ui, sans-serif; letter-spacing: -.01em; margin-top: 4px; }
+.marca-acceso .lema { font: 400 10px/1 "Inter", system-ui, sans-serif; letter-spacing: .22em; text-transform: uppercase; color: #9CA3AF; margin-top: -4px; }
 .acceso h1 { font-size: 24px; margin: 0 0 4px; font-weight: 650; letter-spacing: -.02em; }
 .acceso h1 .serif { color: var(--brand); font-size: 28px; }
 .acceso .campo { margin-top: 14px; }
